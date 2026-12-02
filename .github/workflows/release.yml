@@ -71,6 +71,46 @@ jobs:
         if: env.TAG != ''
         run: ctest --test-dir build -C MinSizeRel --output-on-failure -E dfm-ops
 
+      # Optional Authenticode signing through SignPath, which signs open-source projects for free (https://signpath.org).
+      # A signed exe is far less likely to be stopped by SmartScreen, Windows Defender or Bitdefender than an unsigned one.
+      # Until the repository variable SIGNPATH_ORGANIZATION_ID is set, the three steps below are skipped and the release
+      # ships unsigned, as before. To turn signing on, once SignPath has accepted the project:
+      #   variable SIGNPATH_ORGANIZATION_ID     the organization's id
+      #   secret   SIGNPATH_API_TOKEN           a CI user's API token
+      #   variable SIGNPATH_PROJECT_SLUG        optional, default dio-file-manager
+      #   variable SIGNPATH_SIGNING_POLICY_SLUG optional, default release-signing
+      # The artifact configuration on SignPath's side signs dio-file-manager.exe inside the uploaded zip.
+      # Signing appends a certificate to the file; the PDB still matches it, and the release digest is computed after.
+      - name: Upload the exe for signing
+        id: unsigned
+        if: env.TAG != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: dio-file-manager-unsigned
+          path: build/MinSizeRel/dio-file-manager.exe
+          if-no-files-found: error
+
+      - name: Sign
+        if: env.TAG != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'dio-file-manager' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: build/signed
+
+      - name: Use the signed exe
+        if: env.TAG != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature build/signed/dio-file-manager.exe
+          if ($sig.Status -ne 'Valid') { throw "SignPath returned an exe whose signature is $($sig.Status): $($sig.StatusMessage)" }
+          Copy-Item build/signed/dio-file-manager.exe build/MinSizeRel/dio-file-manager.exe -Force
+          Write-Host "Signed by $($sig.SignerCertificate.Subject)"
+
       - name: Release
         if: env.TAG != ''
         env:
