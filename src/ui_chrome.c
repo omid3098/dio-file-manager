@@ -576,7 +576,23 @@ static void view_options_menu(cui_placement where) {
     for (int i = 0; i < FS_SORT_COUNT; i++)
         if (ROW(KEYS[i], .checked = A.sort_key == i)) app_set_sort(i, A.sort_desc);
     cui_menu_separator(ui);
-    if (ROW("Reversed Order", .checked = A.sort_desc)) app_set_sort(A.sort_key, !A.sort_desc);
+    /* Two toggles side by side, one row in place of two, so the menu fits a window of ordinary height. Group by Date keeps
+     * its whole label and Reversed fills the rest. Group by Date puts date headings (Today, Yesterday, ...) in the details
+     * view, with folders among the files, while sorted by Modified or Created. */
+    cui_row(ui, .width = CUI_FILL, .gap = 8) {
+        bool desc = A.sort_desc, group = fs_group_dates();
+        if (cui_button(ui, "Reversed", .variant = CUI_BUTTON_SECONDARY, .width = CUI_FILL, .icon = CUI_ICON_ARROW_DOWN,
+                       .selected = desc, .color = desc ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND)) {
+            app_set_sort(A.sort_key, !desc);
+            ui_menu_eat_activation();
+        }
+        if (cui_button(ui, "Group by Date", .variant = CUI_BUTTON_SECONDARY, .width = CUI_FIT, .icon = CUI_ICON_CALENDAR,
+                       .selected = group, .color = group ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND)) {
+            fs_set_group_dates(!group);
+            app_resort_keep();
+            ui_menu_eat_activation();
+        }
+    }
     if (ROW("Show Hidden Files", .checked = A.show_hidden, .shortcut = "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
     if (!ui_tree_shown() && app_loc_key() && (A.view_own || A.view_diff_default)) {
         cui_menu_separator(ui);

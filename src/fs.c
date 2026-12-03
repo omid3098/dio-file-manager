@@ -136,12 +136,32 @@ int fs_natural_cmp(const char *a, const char *b) {
     return *x ? 1 : (*y ? -1 : 0);
 }
 
+static volatile LONG group_dates = -1;   /* -1 until read from the registry */
+static const wchar_t GROUP_KEY[] = L"Software\\Dio File Manager", GROUP_VALUE[] = L"GroupByDate";
+
+bool fs_group_dates(void) {
+    if (group_dates < 0) {
+        DWORD v = 1, n = sizeof v;
+        if (RegGetValueW(HKEY_CURRENT_USER, GROUP_KEY, GROUP_VALUE, RRF_RT_REG_DWORD, NULL, &v, &n) != ERROR_SUCCESS) v = 1;
+        InterlockedExchange(&group_dates, v ? 1 : 0);
+    }
+    return group_dates > 0;
+}
+
+void fs_set_group_dates(bool on) {
+    DWORD v = on ? 1 : 0;
+    InterlockedExchange(&group_dates, (LONG)v);
+    RegSetKeyValueW(HKEY_CURRENT_USER, GROUP_KEY, GROUP_VALUE, REG_DWORD, &v, sizeof v);
+}
+
+bool fs_date_grouped(int sort_key) { return (sort_key == FS_SORT_MODIFIED || sort_key == FS_SORT_CREATED) && fs_group_dates(); }
+
 static fs_list *sort_list;   /* qsort has no context argument; the lock below keeps one sort at a time */
 static int cmp_entries(const void *pa, const void *pb) {
     const fs_entry *a = pa, *b = pb;
     fs_list *l = sort_list;
     bool da = (a->flags & FS_DIR) != 0, db = (b->flags & FS_DIR) != 0;
-    if (da != db && !l->mixed) return da ? -1 : 1;
+    if (da != db && !l->mixed && !l->by_date) return da ? -1 : 1;
     int c = 0;
     switch (l->sort_key) {
     case FS_SORT_SIZE: c = a->size < b->size ? -1 : a->size > b->size; break;   /* a folder carries its measured size (0 until known) and sorts by it among folders */
@@ -170,6 +190,7 @@ void fs_list_sort(fs_list *l, int key, bool desc) {
     InitOnceExecuteOnce(&sort_once, sort_init, NULL, NULL);
     EnterCriticalSection(&sort_lock);
     l->sort_key = key; l->sort_desc = desc;
+    l->by_date = group_dates > 0 && (key == FS_SORT_MODIFIED || key == FS_SORT_CREATED);
     sort_list = l;
     qsort(l->items, (size_t)l->count, sizeof(fs_entry), cmp_entries);
     LeaveCriticalSection(&sort_lock);
@@ -350,6 +371,7 @@ fs_list *fs_list_start(const char *path, int sort_key, bool desc) {
     fs_list *l = calloc(1, sizeof *l);
     if (!l) return NULL;
     snprintf(l->path, sizeof l->path, "%s", path);
+    fs_group_dates();   /* read the setting here, on the window thread, before a worker sorts */
     l->sort_key = sort_key; l->sort_desc = desc;
     l->owner = 2;
     uintptr_t t = _beginthreadex(NULL, 0, list_thread, l, 0, NULL);

@@ -54,6 +54,7 @@ typedef struct fs_list {
     size_t extra_len, extra_cap;
     int vkind;           /* 0 a folder; else FS_V_* (Recent, Starred, Trash) */
     bool mixed;          /* sort without putting folders first */
+    bool by_date;        /* the last sort mixed folders in for Group by Date (fs_date_grouped) */
 } fs_list;
 enum { FS_V_NONE = 0, FS_V_RECENT = 1, FS_V_STARRED = 2, FS_V_TRASH = 3, FS_V_FRESH = 4 };
 
@@ -66,6 +67,12 @@ int fs_list_state(const fs_list *l);
 void fs_list_release(fs_list *l);               /* frees now, or when the worker finishes */
 const char *fs_name(const fs_list *l, int i);
 void fs_list_sort(fs_list *l, int sort_key, bool desc);
+/* Group by Date (View options; on until turned off, kept in the registry): a folder sorted by Modified or Created puts its
+ * folders among its files by that date, as Explorer's date groups do, instead of first. The details view then shows date
+ * headings (ui_list.c). Read on the window thread first; the sorting workers only read the cached value. */
+bool fs_group_dates(void);
+void fs_set_group_dates(bool on);
+bool fs_date_grouped(int sort_key);   /* fs_group_dates() and a date sort */
 int fs_natural_cmp(const char *a, const char *b);
 const char *fs_error_text(int code);
 
