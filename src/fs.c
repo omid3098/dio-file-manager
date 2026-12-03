@@ -146,6 +146,7 @@ static int cmp_entries(const void *pa, const void *pb) {
     switch (l->sort_key) {
     case FS_SORT_SIZE: c = a->size < b->size ? -1 : a->size > b->size; break;   /* a folder carries its measured size (0 until known) and sorts by it among folders */
     case FS_SORT_MODIFIED: c = a->mtime < b->mtime ? -1 : a->mtime > b->mtime; break;
+    case FS_SORT_CREATED: c = a->ctime < b->ctime ? -1 : a->ctime > b->ctime; break;
     case FS_SORT_TYPE:
         c = a->kind != b->kind ? (int)a->kind - (int)b->kind
                                : _stricmp(fs_ext_of(l->names + a->name_off), fs_ext_of(l->names + b->name_off));
@@ -232,6 +233,7 @@ bool fs_list_add(fs_list *l, const char *name, uint32_t flags, uint64_t size, ui
     e->flags = flags;
     e->size = size;
     e->mtime = mtime;
+    e->ctime = 0;
     e->kind = (flags & FS_DIR) ? FS_KIND_FOLDER : kind_of(name);
     e->path_off = extra_add(l, path);
     e->id_off = extra_add(l, id);
@@ -278,15 +280,20 @@ static bool add_entry(fs_list *l, const WIN32_FIND_DATAW *f) {
     char name[1024];
     wchar_t final[300];
     uint32_t flags = 0;
+    bool added;
     if (!(f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && incoming_name(f->cFileName, final, 300) && fs_w_to_u8(final, name, sizeof name))
-        return fs_list_add(l, name, FS_INCOMING, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
-                           ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
-    if (!fs_w_to_u8(f->cFileName, name, sizeof name)) return false;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if ((f->dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || name[0] == '.') flags |= FS_HIDDEN;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) flags |= FS_LINK;
-    return fs_list_add(l, name, flags, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
-                       ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+        added = fs_list_add(l, name, FS_INCOMING, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
+                            ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+    else {
+        if (!fs_w_to_u8(f->cFileName, name, sizeof name)) return false;
+        if (f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
+        if ((f->dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || name[0] == '.') flags |= FS_HIDDEN;
+        if (f->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) flags |= FS_LINK;
+        added = fs_list_add(l, name, flags, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
+                            ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+    }
+    if (added) l->items[l->count - 1].ctime = ((uint64_t)f->ftCreationTime.dwHighDateTime << 32) | f->ftCreationTime.dwLowDateTime;
+    return added;
 }
 
 static unsigned test_list_delay_ms;

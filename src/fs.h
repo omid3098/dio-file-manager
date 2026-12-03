@@ -22,7 +22,8 @@ typedef enum {
     FS_KIND_FOLDER, FS_KIND_FILE, FS_KIND_IMAGE, FS_KIND_AUDIO, FS_KIND_VIDEO, FS_KIND_ARCHIVE,
     FS_KIND_DOC, FS_KIND_TEXT, FS_KIND_CODE, FS_KIND_SHEET, FS_KIND_EXEC, FS_KIND_COUNT
 } fs_kind;
-typedef enum { FS_SORT_NAME, FS_SORT_SIZE, FS_SORT_MODIFIED, FS_SORT_TYPE } fs_sort_key;
+/* FS_SORT_CREATED comes last so the numbers saved in view settings keep their meaning. */
+typedef enum { FS_SORT_NAME, FS_SORT_SIZE, FS_SORT_MODIFIED, FS_SORT_TYPE, FS_SORT_CREATED, FS_SORT_COUNT } fs_sort_key;
 typedef enum { FS_LOADING = 0, FS_DONE = 1, FS_FAILED = 2 } fs_state;
 
 typedef struct fs_entry {
@@ -30,6 +31,7 @@ typedef struct fs_entry {
     uint32_t flags;      /* FS_DIR | FS_HIDDEN | FS_LINK | FS_INCOMING */
     uint64_t size;
     uint64_t mtime;      /* FILETIME */
+    uint64_t ctime;      /* FILETIME of creation: for a download or a copy, when it arrived on this disk (0 = unknown) */
     uint8_t kind;        /* fs_kind */
     uint32_t path_off;   /* virtual lists: full path, offset into fs_list.extra (0 = none) */
     uint32_t id_off;     /* virtual lists: Recycle Bin item id */

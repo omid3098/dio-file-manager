@@ -12,8 +12,15 @@ enum { DETAILS_ROW_H = 36 };
 
 typedef struct colset { cui_grid_column cols[6]; int kind[6]; int n; } colset;
 
+/* While a folder or a search is sorted by Created, the time column shows and sorts by the creation time. Recent, Trash
+ * and Just Made keep their own time (Opened, Date Deleted, Started). */
+static bool created_column(void) {
+    return A.sort_key == FS_SORT_CREATED && A.loc != LOC_RECENT && A.loc != LOC_TRASH && A.loc != LOC_FRESH;
+}
+
 static int sort_key_of(int kind) {
-    return kind == C_NAME ? FS_SORT_NAME : kind == C_SIZE ? FS_SORT_SIZE : kind == C_TIME ? FS_SORT_MODIFIED : kind == C_TYPE ? FS_SORT_TYPE : -1;
+    return kind == C_NAME ? FS_SORT_NAME : kind == C_SIZE ? FS_SORT_SIZE : kind == C_TYPE ? FS_SORT_TYPE :
+           kind == C_TIME ? (created_column() ? FS_SORT_CREATED : FS_SORT_MODIFIED) : -1;
 }
 
 static void add_col(colset *s, int kind, const char *title, float w, cui_text_align al, int prio) {
@@ -43,14 +50,14 @@ static void columns_for(colset *s) {
     } else if (A.loc == LOC_FOLDER && !A.searching) {
         add_col(s, C_NAME, "Name", 380, CUI_TEXT_LEFT, 0);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
-        add_col(s, C_TIME, "Modified", 140, CUI_TEXT_LEFT, 2);
+        add_col(s, C_TIME, created_column() ? "Created" : "Modified", 140, CUI_TEXT_LEFT, 2);
         add_col(s, C_TYPE, "Type", 120, CUI_TEXT_LEFT, 3);
         add_col(s, C_STAR, "", 44, CUI_TEXT_CENTER, 0);
     } else {
         add_col(s, C_NAME, "Name", 300, CUI_TEXT_LEFT, 0);
         add_col(s, C_LOC, "Location", A.searching ? 200.0f : 230.0f, CUI_TEXT_LEFT, 2);
         add_col(s, C_SIZE, "Size", 100, CUI_TEXT_RIGHT, 1);
-        add_col(s, C_TIME, A.loc == LOC_RECENT ? "Opened" : "Modified", 140, CUI_TEXT_LEFT, 0);
+        add_col(s, C_TIME, A.loc == LOC_RECENT ? "Opened" : created_column() ? "Created" : "Modified", 140, CUI_TEXT_LEFT, 0);
         add_col(s, C_TYPE, "Type", 110, CUI_TEXT_LEFT, 3);
         add_col(s, C_STAR, "", 44, CUI_TEXT_CENTER, 0);
     }
@@ -260,7 +267,7 @@ void ui_list_view(void) {
                     else { fs_format_size(buf, sizeof buf, e->size); list_cell_text(ui, buf, true, ta); }
                     break;
                 case C_TIME:
-                    fs_format_time(buf, sizeof buf, e->mtime);
+                    fs_format_time(buf, sizeof buf, created_column() ? e->ctime : e->mtime);
                     list_cell_text(ui, buf, false, ta);
                     break;
                 case C_TYPE:

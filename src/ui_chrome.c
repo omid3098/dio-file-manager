@@ -534,7 +534,7 @@ void ui_view_mode_snapshot(FILE *f) {
 
 static void view_options_menu(cui_placement where) {
     cui_ctx *ui = A.ui;
-    static const char *const KEYS[4] = { "Name", "Size", "Modified", "Type" };
+    static const char *const KEYS[FS_SORT_COUNT] = { "Name", "Size", "Modified", "Type", "Created" };
     static const char *const names[Z_COUNT] = { "Details", "List", "Small icons", "Medium icons", "Large icons", "Extra large icons" };
     view_default_rect = (cui_rect){ 0 };
     view_reset_rect = (cui_rect){ 0 };
@@ -573,7 +573,7 @@ static void view_options_menu(cui_placement where) {
     cui_menu_separator(ui);
     menu_rows_begin("view-scroll");
     cui_menu_label(ui, "Sort by");
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < FS_SORT_COUNT; i++)
         if (ROW(KEYS[i], .checked = A.sort_key == i)) app_set_sort(i, A.sort_desc);
     cui_menu_separator(ui);
     if (ROW("Reversed Order", .checked = A.sort_desc)) app_set_sort(A.sort_key, !A.sort_desc);
