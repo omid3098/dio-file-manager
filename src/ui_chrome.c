@@ -197,7 +197,7 @@ static void main_menu(const header_plan *hp) {
                 }
                 cui_menu_separator(ui);
                 if (ui_crash_available() && ROW("Crash Report\xE2\x80\xA6", .icon = CUI_ICON_FILE_TEXT)) action = 9;
-                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) action = 8;
+                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD, .shortcut = DFM_VERSION)) action = 8;   /* the running version, at its right */
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
             cui_menu_end(ui);
