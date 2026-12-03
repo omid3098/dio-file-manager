@@ -103,7 +103,7 @@ static float clamp_icon_v(float v) {
 }
 
 static int clamp_sort_key(int k) {
-    return (k >= FS_SORT_NAME && k <= FS_SORT_TYPE) ? k : FS_SORT_NAME;
+    return (k >= FS_SORT_NAME && k < FS_SORT_COUNT) ? k : FS_SORT_NAME;
 }
 
 static int clamp_sb(int w) {
@@ -495,7 +495,7 @@ static void read_view_file(fv_state *st, int *sb, bool *icons) {
     }
     if (fgets(line, sizeof line, f)) {
         int sk = 0, sd = 0;
-        if (sscanf_s(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk <= FS_SORT_TYPE && (sd == 0 || sd == 1)) {
+        if (sscanf_s(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk < FS_SORT_COUNT && (sd == 0 || sd == 1)) {
             st->sort_key = sk;
             st->sort_desc = sd != 0;
         }
@@ -537,7 +537,7 @@ static void tab_load_file(fv_table *t) {
         if (!flags) continue;
         if (!(zv >= 0.0f && zv <= (float)(FV_Z_COUNT - 1))) continue;
         if (!(icon >= (float)FV_Z_SMALL && icon <= (float)(FV_Z_COUNT - 1))) continue;
-        if (sk < FS_SORT_NAME || sk > FS_SORT_TYPE || (sd != 0 && sd != 1)) continue;
+        if (sk < FS_SORT_NAME || sk >= FS_SORT_COUNT || (sd != 0 && sd != 1)) continue;
         wchar_t w[FS_WPATH_MAX];
         char u8[FS_PATH_MAX * 3];
         int wlen = 0;
