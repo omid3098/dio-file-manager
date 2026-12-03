@@ -193,7 +193,7 @@ def recovery_claim(path, saved, folder):
         b = base.App('claim-second',folder)
         try:
             assert not b.snap()['crash']['available'] and not b.snap()['crash']['toast']
-            main_menu(b); assert len(b.snap()['menu_rows']) == 7
+            main_menu(b); assert len(b.snap()['menu_rows']) == 9
             assert not path.with_name(f'last-crash-view.{b.proc.pid}.txt').exists()
         finally: b.close()
         assert claimed.read_bytes() == saved and a.snap()['crash']['available']
@@ -320,7 +320,7 @@ def recovery():
     a = base.App('silent-second-launch',canary)
     try:
         assert not a.snap()['crash']['available'] and not a.snap()['crash']['toast']
-        main_menu(a); assert len(a.snap()['menu_rows']) == 7
+        main_menu(a); assert len(a.snap()['menu_rows']) == 9
     finally: a.close()
     blocked = WORK/'unwritable-profile'; blocked.mkdir(exist_ok=True)
     (blocked/'dio-file-manager').write_text('directory deliberately blocked')

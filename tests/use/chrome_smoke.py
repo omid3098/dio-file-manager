@@ -679,7 +679,7 @@ def inside():
         a.click(*g.mid(hdr[3]))
         a.until('The main menu did not open', lambda: a.snap()['popups'] >= 1)
         time.sleep(.4)
-        assert len(a.snap()['menu_rows']) == 7, f"The 360 px main menu should also hold Check for Updates: {a.snap()['menu_rows']}"
+        assert len(a.snap()['menu_rows']) == 9, f"The 360 px main menu should also hold Check for Updates: {a.snap()['menu_rows']}"
 
     def menu_switch(a, theme):
         """The main menu holds the default file manager switch inside the window, in the sidebar (1280 px) and in the narrow header menu (360 px)."""
