@@ -57,7 +57,7 @@ irm https://github.com/omid3098/dio-file-manager/releases/latest/download/instal
 **From source.** You need:
 
 - Visual Studio 2022 or its Build Tools, with the "Desktop development with C++" workload (the MSVC compiler)
-- CMake 3.14 or newer
+- CMake 3.20 or newer
 - Python 3 (standard library only, used by `tools/pack_pe.py` during Release/MinSizeRel builds)
 - Git, and an internet connection for the first build: it downloads the UI library the app is built on, [CUI](https://github.com/yappologistic/CUI) (MIT licence), at a fixed commit
 
