@@ -1032,7 +1032,7 @@ bool ui_job_end_mark(cui_ctx *ui, const char *id_str, cui_status status) {
     return shown;
 }
 
-typedef struct { float v; bool danger; } pbar_paint;
+typedef struct { float v, focus; bool danger; } pbar_paint;
 
 static void paint_pbar(cui_ctx *ui, cui_node *n, void *data) {
     const pbar_paint *p = data;
@@ -1040,14 +1040,36 @@ static void paint_pbar(cui_ctx *ui, cui_node *n, void *data) {
     float rad = r.h * 0.5f, fw = r.w * cui__clampf(p->v, 0, 1);
     cui_draw_rect(ui, r, CUI_CORNERS(rad), CUI_C(ui, CONTROL_TRACK));
     if (fw > 0.5f) cui_draw_rect(ui, (cui_rect){ r.x, r.y, CUI_MAX(fw, r.h), r.h }, CUI_CORNERS(rad), p->danger ? CUI_C(ui, DANGER) : CUI_C(ui, ACCENT));
+    if (p->focus > 0.01f) cui__draw_focus_ring(ui, r, CUI_CORNERS(rad), p->focus);
 }
 
 void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger) {
     int i = cui__leaf(ui, 0, CUI_FILL, CUI_PX(height > 0 ? height : 6.0f));
     ui->nodes[i].self_align = CUI_ALIGN_STRETCH;
     pbar_paint *p = cui__frame_alloc(ui, sizeof *p);
-    p->v = value; p->danger = danger;
+    p->v = value; p->focus = 0; p->danger = danger;
     ui->nodes[i].paint = paint_pbar; ui->nodes[i].paint_data = p;
+}
+
+bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger, bool *show_pct) {
+    cui_id id = cui_make_id(ui, id_str);
+    cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
+    struct { bool key_show; float focus; } *st = cui_state(ui, id, sizeof *st);
+    if (!r.focused) st->key_show = false;
+    else if (r.keyboard_focused) {
+        if (cui_key_pressed(ui, CUI_KEY_RIGHT) || cui_key_pressed(ui, CUI_KEY_LEFT) ||
+            cui_key_pressed(ui, CUI_KEY_HOME) || cui_key_pressed(ui, CUI_KEY_END)) st->key_show = true;
+        if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) st->key_show = false;
+    }
+    cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
+    int i = cui__leaf(ui, id, CUI_FILL, CUI_PX(8));
+    ui->nodes[i].self_align = CUI_ALIGN_STRETCH;
+    cui__mark_interactive(ui, i, CUI_IF_FOCUSABLE);
+    pbar_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->v = frac; p->focus = st->focus; p->danger = danger;
+    ui->nodes[i].paint = paint_pbar; ui->nodes[i].paint_data = p;
+    if (show_pct) *show_pct = r.hovered || st->key_show;
+    return r.hovered;
 }
 
 typedef struct { float t, hover, press, focus; } chk_paint;

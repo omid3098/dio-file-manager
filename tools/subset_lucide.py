@@ -1,7 +1,7 @@
 """Subset Lucide-CUI.ttf to the exact glyphs used by Dio File Manager and its linked CUI modules.
 
 Run whenever icons are added to src/ or CUI is updated:
-    python tools/subset_lucide.py [path/to/Lucide-CUI.ttf]
+    python tools/subset_lucide.py [path/to/cui-checkout-or-Lucide-CUI.ttf]
 Writes src/lucide_subset.h (uncompressed TTF bytes; the PE packer compresses .rdata).
 """
 import glob
@@ -104,8 +104,17 @@ def quantize_glyf(font, step):
 
 
 def main():
-    cui_root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else find_cui_root()
-    ttf_path = cui_root / 'assets/fonts/Lucide-CUI.ttf'
+    if len(sys.argv) > 1:
+        arg = Path(sys.argv[1]).resolve()
+        if arg.is_file() and arg.suffix.lower() == '.ttf':
+            ttf_path = arg
+            cui_root = arg.parents[2] if len(arg.parents) > 2 and (arg.parents[2] / 'include/cui/cui_icons.h').is_file() else find_cui_root()
+        else:
+            cui_root = arg
+            ttf_path = cui_root / 'assets/fonts/Lucide-CUI.ttf'
+    else:
+        cui_root = find_cui_root()
+        ttf_path = cui_root / 'assets/fonts/Lucide-CUI.ttf'
     cps = collect_codepoints(cui_root)
 
     font = TTFont(ttf_path)

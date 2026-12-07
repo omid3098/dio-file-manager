@@ -219,11 +219,20 @@ enum {
 #define FOP(k, l) ((uint8_t)(((k) << 4) | (l)))
 
 static int unfilter_text(const stub_desc *d, uint8_t *const st[NUM_STREAMS], uint8_t *out, uint32_t out_len) {
+    if (d->streams[3].raw_size < 192U) return 0;
     const uint8_t *ms = st[0], *op1_tbl = st[3], *op2_tbl = st[3] + 128;
+    const uint8_t *s1_end = st[1] + d->streams[1].raw_size;
+    const uint8_t *s2_end = st[2] + d->streams[2].raw_size;
     uint32_t ml = d->streams[0].raw_size;
     const uint8_t *p32[7], *p8[3];
-    for (int k = 0; k < 7; k++) p32[k] = st[1] + d->s32_off[k];
-    for (int k = 0; k < 3; k++) p8[k] = st[2] + d->s8_off[k];
+    for (int k = 0; k < 7; k++) {
+        if (d->s32_off[k] > d->streams[1].raw_size) return 0;
+        p32[k] = st[1] + d->s32_off[k];
+    }
+    for (int k = 0; k < 3; k++) {
+        if (d->s8_off[k] > d->streams[2].raw_size) return 0;
+        p8[k] = st[2] + d->s8_off[k];
+    }
 
     uint32_t mi = 0, oi = 0;
     while (oi < out_len && mi < ml) {
@@ -300,12 +309,14 @@ static int unfilter_text(const stub_desc *d, uint8_t *const st[NUM_STREAMS], uin
         for (int k = 0; k < nops; k++) {
             uint8_t fk = ops[k] >> 4, fl = ops[k] & 15;
             if (fk <= F_IMM32) {
+                if (p32[fk - F_CALL] + 4 > s1_end) return 0;
                 uint32_t v = rd_be32(p32[fk - F_CALL]);
                 p32[fk - F_CALL] += 4;
                 v = (fk <= F_RIP) ? (v - oi_end) : unzz32(v);
                 wr_le32(out + oi, v);
                 oi += 4;
             } else if (fk <= F_REL8) {
+                if (p8[fk - F_DISP8] >= s2_end) return 0;
                 out[oi++] = *p8[fk - F_DISP8]++;
             } else {
                 while (fl--) out[oi++] = ms[mi++];
@@ -324,10 +335,13 @@ static __declspec(noinline) void *stub_unpack(void) {
     uint8_t *base = (uint8_t *)d - d->desc_rva;
     void **iat = (void **)(base + d->iat_rva);
     fn_VirtualProtect pVP = (fn_VirtualProtect)iat[2];
-    uint32_t probs_bytes = 65536U * sizeof(uint16_t), ws_size = probs_bytes;
-    for (int i = 0; i < NUM_STREAMS; i++) ws_size += d->streams[i].raw_size;
+    if (d->sec_count == 0 || d->sec_count > MAX_PACK_SECS) goto fail;
+    uint32_t probs_bytes = 65536U * sizeof(uint16_t);
+    uint64_t ws_size = probs_bytes;
+    for (int i = 0; i < NUM_STREAMS; i++) ws_size += (uint64_t)d->streams[i].raw_size;
+    if (ws_size > 0x10000000ULL) goto fail;
 
-    uint8_t *ws = (uint8_t *)((fn_VirtualAlloc)iat[3])(NULL, ws_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint8_t *ws = (uint8_t *)((fn_VirtualAlloc)iat[3])(NULL, (SIZE_T)ws_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!ws) goto fail;
 
     uint8_t *st_buf[NUM_STREAMS], *cur = ws + probs_bytes;
@@ -351,6 +365,8 @@ static __declspec(noinline) void *stub_unpack(void) {
             if (!unfilter_text(d, st_buf, dst, sc->raw_size)) goto fail;
         } else if (sc->prot_flags & 0x20000U) {
             uint32_t n = d->pdata_count, prev_e = 0, prev_u = 0;
+            if ((uint64_t)d->pdata_off + (uint64_t)n * 12ULL > d->streams[1].raw_size ||
+                (uint64_t)n * 12ULL > sc->raw_size) goto fail;
             const uint8_t *pb_p = st_buf[1] + d->pdata_off;
             const uint8_t *pl_p = pb_p + n * 4, *pu_p = pl_p + n * 4;
             for (uint32_t k = 0; k < n; k++) {
@@ -363,6 +379,7 @@ static __declspec(noinline) void *stub_unpack(void) {
                 wr_le32(dst + k * 12 + 8, u);
             }
         } else {
+            if ((uint64_t)s3_pos + sc->raw_size > d->streams[3].raw_size) goto fail;
             const uint8_t *src = st_buf[3] + s3_pos;
             for (uint32_t k = 0; k < sc->raw_size; k++) dst[k] = src[k];
             s3_pos += sc->raw_size;
@@ -371,6 +388,7 @@ static __declspec(noinline) void *stub_unpack(void) {
 
     int64_t delta = (int64_t)(uintptr_t)base - (int64_t)d->orig_image_base;
     if (delta != 0 && d->orig_reloc_size >= 8) {
+        if ((uint64_t)d->orig_reloc_off + d->orig_reloc_size > d->streams[3].raw_size) goto fail;
         const uint8_t *rp = st_buf[3] + d->orig_reloc_off, *re = rp + d->orig_reloc_size;
         while (rp + 8 <= re) {
             uint32_t page_rva = rd_le32(rp), blk_sz = rd_le32(rp + 4);
@@ -386,6 +404,7 @@ static __declspec(noinline) void *stub_unpack(void) {
         }
     }
 
+    if ((uint64_t)d->compact_imp_off + d->compact_imp_size > d->streams[3].raw_size) goto fail;
     const uint8_t *ip = st_buf[3] + d->compact_imp_off, *ie = ip + d->compact_imp_size;
     while (ip + 8 <= ie) {
         uint32_t iat_rva = rd_le32(ip); ip += 4;
@@ -393,17 +412,21 @@ static __declspec(noinline) void *stub_unpack(void) {
         if (!count) break;
         const char *dll = (const char *)ip;
         while (ip < ie && *ip) ip++;
+        if (ip >= ie) goto fail;
         ip++;
         HMODULE mod = ((fn_LoadLibraryA)iat[0])(dll);
         if (!mod) goto fail;
         uint64_t *thunk = (uint64_t *)(base + iat_rva);
         for (uint32_t k = 0; k < count; k++) {
+            if (ip >= ie) goto fail;
             LPCSTR spec;
             if (*ip++ == 0) {
                 spec = (LPCSTR)ip;
                 while (ip < ie && *ip) ip++;
+                if (ip >= ie) goto fail;
                 ip++;
             } else {
+                if (ip + 2 > ie) goto fail;
                 uint16_t ord = (uint16_t)(ip[0] | ((uint16_t)ip[1] << 8));
                 ip += 2;
                 spec = (LPCSTR)(uintptr_t)ord;

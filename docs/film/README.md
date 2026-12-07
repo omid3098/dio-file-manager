@@ -1,6 +1,6 @@
 # The film
 
-The 54-second film at the top of the main README (`docs/media/film.mp4`), made with HyperFrames from `index.html` and the scenes in `compositions/`.
+The 41-second film at the top of the main README (`docs/media/film.mp4`), made with HyperFrames from `index.html` and the scenes in `compositions/`.
 
 Before a render, copy `SegUIVar.ttf`, `CascadiaMono.ttf` and `consola.ttf` from `C:\Windows\Fonts\` into `assets\fonts\`. They are Microsoft's fonts and are not in this repository.
 

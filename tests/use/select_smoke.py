@@ -216,12 +216,23 @@ def inside():
         if place == 'starred' and stop == 1:
             os.environ['DFM_TEST_VIEW_SAVE_DELAY_MS'] = '650'
         a.restart()
+        def pick_ctx(label):
+            for _ in range(20):
+                a.key(40)
+                casc = a.snap().get('cascades') or []
+                if casc:
+                    lvl = casc[0]
+                    hi = lvl.get('highlight', -1)
+                    rows = lvl.get('rows') or []
+                    if 0 <= hi < len(rows) and rows[hi].get('label') == label:
+                        a.key(13)
+                        return
+            raise AssertionError(f'Context menu row {label!r} not reached: {a.snap().get("cascades")}')
+
         if place == 'starred':
             a.key(65, (17,))
             a.rclick(*cell_xy(a, 0))
-            for _ in range(8):   # Star follows the AI submenu and Move to Trash.
-                a.key(40)
-            a.key(13)
+            pick_ctx('Star')
             a.until('Star did not save all fixtures', lambda: saved.exists() and len(saved.read_text(encoding='utf-8').splitlines()) == 8)
         elif place == 'trash':
             a.key(65, (17,))
@@ -249,9 +260,7 @@ def inside():
         a.rclick(*cell_xy(a, items.index(selected[0])))
         assert sorted(a.snap()['selection']) == selected, 'Context click replaced band selection'
         # Recent: Star. Starred: Unstar. Trash: Restore.
-        for _ in range(1 if place == 'trash' else 6):
-            a.key(40)
-        a.key(13)
+        pick_ctx('Restore' if place == 'trash' else 'Unstar' if place == 'starred' else 'Star')
         if place == 'trash':
             a.until('Restore did not match band', lambda: sorted(p.name for p in files if p.exists()) == selected)
             a.until('Restore still running', lambda: not a.snap()['views'])

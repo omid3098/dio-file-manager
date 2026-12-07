@@ -1057,19 +1057,26 @@ void menu_snapshot(FILE *f) {
     int deepest = ctxmenu_is_open(A.ui) ? cascade_deepest(A.ui) : -1;
     for (int d = 0; d <= deepest; d++) {
         cascade_level *l = cascade + d;
-        fprintf(f, "%s{\"highlight\":%d,\"rect\":[%.1f,%.1f,%.1f,%.1f],\"view\":[%.1f,%.1f,%.1f,%.1f],\"rows\":[", d ? "," : "", l->highlight,
-            l->rect.x,l->rect.y,l->rect.w,l->rect.h,l->view.x,l->view.y,l->view.w,l->view.h);
+        fprintf(f, "%s{\"highlight\":%d", d ? "," : "", l->highlight);
+        ui_snap_rect(f, "rect", l->rect);
+        ui_snap_rect(f, "view", l->view);
+        fputs(",\"rows\":[", f);
         for (int i = 0; i < l->count; i++) {
             cascade_row *r = l->rows + i;
             fprintf(f, "%s{\"label\":\"", i ? "," : "");
             for (const char *c = r->label; *c; c++) { if (*c == '"' || *c == '\\') fputc('\\', f); if ((unsigned char)*c >= 32) fputc(*c, f); }
-            fprintf(f, "\",\"id\":%u,\"flags\":%u,\"submenu\":%d,\"icon\":%d,\"icon_gutter\":%d,\"r\":[%.1f,%.1f,%.1f,%.1f]}",r->id,r->flags,r->submenu,r->texture != 0,r->icon_gutter,r->rect.x,r->rect.y,r->rect.w,r->rect.h);
+            fprintf(f, "\",\"id\":%u,\"flags\":%u,\"submenu\":%d,\"icon\":%d,\"icon_gutter\":%d",r->id,r->flags,r->submenu,r->texture != 0,r->icon_gutter);
+            ui_snap_rect(f, "r", r->rect);
+            fputc('}', f);
         }
         fputs("]}", f);
     }
     fprintf(f, "],\"shell_session\":%u,\"popup_slots\":%d", shell_session, A.ui->popup_count);
-    fprintf(f, ",\"menu_row\":[%.2f,%.2f,%.2f,%.2f],\"menu_view\":[%.2f,%.2f,%.2f,%.2f],\"menu_index\":%d,\"menu_scroll\":[%.2f,%.2f,%.2f,%.2f],\"menu_rows\":[",
-            hl_row.x, hl_row.y, hl_row.w, hl_row.h, hl_view.x, hl_view.y, hl_view.w, hl_view.h, hl_index, all_view.x, all_view.y, all_view.w, all_view.h);
-    for (int i = 0; i < all_rows_n; i++) fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", all_rows[i].x, all_rows[i].y, all_rows[i].w, all_rows[i].h);
+    ui_snap_rect(f, "menu_row", hl_row);
+    ui_snap_rect(f, "menu_view", hl_view);
+    fprintf(f, ",\"menu_index\":%d", hl_index);
+    ui_snap_rect(f, "menu_scroll", all_view);
+    fputs(",\"menu_rows\":[", f);
+    for (int i = 0; i < all_rows_n; i++) { if (i) fputc(',', f); ui_snap_rect(f, NULL, all_rows[i]); }
     fputc(']', f);
 }

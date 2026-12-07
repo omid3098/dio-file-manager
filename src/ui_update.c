@@ -132,8 +132,9 @@ void ui_update_snapshot(FILE *f) {
     for (const char *p = s.error; *p && n + 2 < sizeof error; p++) { if (*p == '"' || *p == '\\') error[n++] = '\\'; error[n++] = *p; }
     error[n] = 0;
     fprintf(f, ",\"update_toast\":%d,\"update_offered\":\"%s\",\"update_notice\":%d", toast >= 0, offered, s.notice);
-    fprintf(f, ",\"update\":{\"state\":%d,\"open\":%d,\"attention\":%d,\"tag\":\"%s\",\"version\":\"%s\",\"error\":\"%s\",\"done\":%lu,\"footer\":[%.1f,%.1f,%.1f,%.1f]", s.state, open, s.attention, s.release.tag, DFM_VERSION, error, s.done, footer.x, footer.y, footer.w, footer.h);
+    fprintf(f, ",\"update\":{\"state\":%d,\"open\":%d,\"attention\":%d,\"tag\":\"%s\",\"version\":\"%s\",\"error\":\"%s\",\"done\":%lu", s.state, open, s.attention, s.release.tag, DFM_VERSION, error, s.done);
+    ui_snap_rect(f, "footer", footer);
     const cui_rect rects[] = {primary, later, skip, notes}; const char *names[] = {"primary", "later", "skip", "notes"};
-    for (int i = 0; i < 4; i++) fprintf(f, ",\"%s\":[%.1f,%.1f,%.1f,%.1f]", names[i], rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+    for (int i = 0; i < 4; i++) ui_snap_rect(f, names[i], rects[i]);
     fprintf(f, "}");
 }

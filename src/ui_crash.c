@@ -83,7 +83,7 @@ void ui_crash_frame(void) {
 void ui_crash_snapshot(FILE *f) {
     fprintf(f, ",\"crash\":{\"available\":%d,\"open\":%d,\"toast\":%d,\"summary\":\"%s\"", available, open, toast >= 0, available ? summary : "");
     cui_rect rects[] = {copy_rect,file_rect,dismiss_rect}; const char *names[] = {"copy","open_file","dismiss"};
-    for (int i=0;i<3;i++) fprintf(f, ",\"%s\":[%.1f,%.1f,%.1f,%.1f]",names[i],rects[i].x,rects[i].y,rects[i].w,rects[i].h);
+    for (int i=0;i<3;i++) ui_snap_rect(f, names[i], rects[i]);
     fprintf(f,"}");
 }
 

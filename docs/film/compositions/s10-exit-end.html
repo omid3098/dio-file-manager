@@ -130,10 +130,10 @@
           '<div class="s10-tag">Give it back <span class="s10-tag-acc">when you want.</span></div>' +
           '<div class="s10-repo">github.com/omid3098/dio-file-manager</div>' +
           '<div class="s10-cmd-card">irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex</div>' +
-          '<div class="s10-foot">&lt; 800 KB &middot; Pure C &middot; Windows 11 &middot; MIT</div>' +
+          '<div class="s10-foot">&lt; 300 KB &middot; Pure C &middot; Windows 11 &middot; MIT</div>' +
         '</div>' +
         '<div class="s10-exit-slot" data-s10-exit="true">' +
-          DK.buildSpineHTML(7, { forExit: true }) +
+          DK.buildSpineHTML(6, { forExit: true }) +
         '</div>';
 
       const exitSlot = q('[data-s10-exit="true"]');
@@ -141,25 +141,25 @@
       const rail = q('[data-dk-rail="true"]');
       const railWrap = q(".dk-rail-wrap");
       const railBlur = q('[data-dk-rail-blur="true"]');
-      const pill7 = q('[data-dk-pill="7"]');
-      const pill7Cobalt = q('[data-dk-cobalt="7"]');
-      const pill7Text = q('[data-dk-text="7"]');
-      const pill7TextAct = q('[data-dk-text-act="7"]');
-      const pill7Sub = q('[data-dk-sub="true"]');
+      const pillLast = q('[data-dk-pill="6"]');
+      const pillLastCobalt = q('[data-dk-cobalt="6"]');
+      const pillLastText = q('[data-dk-text="6"]');
+      const pillLastTextAct = q('[data-dk-text-act="6"]');
+      const pillLastSub = q('[data-dk-sub="true"]');
       const endCard = q('[data-s10-end="true"]');
 
-      // Match active cobalt Local CLI AI (08/08) with completed ✓ pills left
-      const settledRailX = DK.CENTER_X - DK.PILLS[7].cx;
+      // Match active cobalt Either Keyboard (07/07) with completed ✓ pills left
+      const settledRailX = DK.CENTER_X - DK.PILLS[6].cx;
       gsap.set(rail, { x: settledRailX, y: 0, opacity: 1 });
-      gsap.set(pill7, {
+      gsap.set(pillLast, {
         y: -4,
         borderColor: "#5A6DF5",
         boxShadow: "0 18px 42px rgba(90, 109, 245, 0.28)"
       });
-      if (pill7Cobalt) gsap.set(pill7Cobalt, { opacity: 1 });
-      if (pill7TextAct) gsap.set(pill7TextAct, { opacity: 1 });
-      if (pill7Text) gsap.set(pill7Text, { opacity: 0 });
-      if (pill7Sub) gsap.set(pill7Sub, { opacity: 0 });
+      if (pillLastCobalt) gsap.set(pillLastCobalt, { opacity: 1 });
+      if (pillLastTextAct) gsap.set(pillLastTextAct, { opacity: 1 });
+      if (pillLastText) gsap.set(pillLastText, { opacity: 0 });
+      if (pillLastSub) gsap.set(pillLastSub, { opacity: 0 });
 
       // Apply the same SVG directional motion blur filter to chrome (Toolkit + 08/08) as well
       const blurFilterStyle = railWrap ? railWrap.style.filter : "";

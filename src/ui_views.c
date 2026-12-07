@@ -239,16 +239,7 @@ void drive_usage_text(const fs_drive *d, char *out, size_t cap) {
     snprintf(out, cap, "%s %s of %s %s used (%d%%)", used, unit, total, unit, (int)((double)(d->total - d->free) * 100.0 / (double)d->total + 0.5));
 }
 
-typedef struct { float frac; bool danger; } meter_data;
-static void paint_drive_bar(cui_ctx *ui, cui_rect r, void *user) {
-    const meter_data *m = user;
-    float rad = r.h * 0.5f;
-    cui_draw_rect(ui, r, CUI_CORNERS(rad), CUI_TOKEN_COLOR(CUI_TOKEN_CONTROL_TRACK));
-    float fw = r.w * (m->frac < 0 ? 0 : m->frac > 1 ? 1 : m->frac);
-    if (fw > 0.5f) cui_draw_rect(ui, (cui_rect){ r.x, r.y, fw, r.h }, CUI_CORNERS(rad), m->danger ? CUI_COLOR_DANGER : CUI_COLOR_ACCENT);
-}
-
-/* The used space of a drive: accent bar, danger above 90% used; hover readout matches the meter format. */
+/* The used space of a drive: accent bar, danger above 90% used; hover and keyboard (Tab + arrows/Home) show percentage. */
 static bool drive_meter(cui_ctx *ui, const fs_drive *d) {
     double div; const char *unit, *fmt;
     char used_s[32], total_s[32], readout[64];
@@ -257,24 +248,20 @@ static bool drive_meter(cui_ctx *ui, const fs_drive *d) {
     float frac = d->total ? (float)((double)(d->total - d->free) / (double)d->total) : 0;
     snprintf(used_s, sizeof used_s, fmt, used_v);
     snprintf(total_s, sizeof total_s, fmt, total_v);
-    cui_id bid = cui_make_id(ui, "used");
-    cui_rect prev = cui_get_rect(ui, bid);
-    cui_vec2 mp = cui_mouse_pos(ui);
-    bool bar_hot = prev.w > 0 && mp.x >= prev.x && mp.x < prev.x + prev.w && mp.y >= prev.y && mp.y < prev.y + prev.h;
-    if (bar_hot) snprintf(readout, sizeof readout, "Used \xC2\xB7 %s %s \xC2\xB7 %d%%", used_s, unit, (int)(frac * 100.0f + 0.5f));
+    bool *prev_show = cui_state(ui, cui_make_id(ui, "used-show"), sizeof *prev_show);
+    if (*prev_show) snprintf(readout, sizeof readout, "Used \xC2\xB7 %s %s \xC2\xB7 %d%%", used_s, unit, (int)(frac * 100.0f + 0.5f));
     else snprintf(readout, sizeof readout, "%s / %s %s", used_s, total_s, unit);
-    bool hovered = false;
-    meter_data md = { frac, frac > 0.9f };
+    bool hovered = false, show_pct = false;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_left = 68, .pad_right = 20, .pad_top = 11) {
         cui_column(ui, .width = CUI_FILL, .max_width = DRIVE_BAR_MAX, .gap = 10) {
             cui_row(ui, .width = CUI_FILL) {
                 cui_spacer(ui);
                 cui_text(ui, readout, .color = CUI_COLOR_TEXT_SECONDARY);
             }
-            cui_canvas_result cr = cui_canvas(ui, "used", CUI_FILL, CUI_PX(8), paint_drive_bar, &md, sizeof md);
-            hovered = cr.hovered;
+            hovered = ui_drive_meter_bar(ui, "used", frac, frac > 0.9f, &show_pct);
         }
     }
+    if (show_pct != *prev_show) { *prev_show = show_pct; cui_request_redraw(ui); }
     return hovered;
 }
 

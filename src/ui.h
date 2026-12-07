@@ -423,6 +423,7 @@ void ui_loading_frame_begin(void);          /* start of every frame */
 void ui_radar_spinner(cui_ctx *ui, float size);
 bool ui_job_end_mark(cui_ctx *ui, const char *id_str, cui_status status);
 void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger);
+bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger, bool *show_pct);
 bool ui_checkbox(cui_ctx *ui, const char *label, bool *value);
 bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled);
 void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int *first, int *last);

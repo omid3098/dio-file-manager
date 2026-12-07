@@ -3,7 +3,7 @@
 A fast, light and smooth file manager for Windows, written in C and modelled on GNOME Files (Nautilus).
 It is a single executable of under 300 KB.
 
-![A 54-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, and search from either English or Persian keyboard](docs/media/film.webp)
+![A 41-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, and search from either English or Persian keyboard](docs/media/film.webp)
 
 [Watch the film with sound (MP4)](docs/media/film.mp4)
 

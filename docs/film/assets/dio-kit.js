@@ -16,8 +16,7 @@
     { id: "tree", num: "04", label: "Disk Tree", w: 436, sub: "Ctrl+3" },
     { id: "justmade", num: "05", label: "Just Made", w: 448, sub: "Move to Trash \u00b7 Ctrl+Z" },
     { id: "compare", num: "06", label: "Blink Compare", w: 484, sub: null },
-    { id: "keyboard", num: "07", label: "Either Keyboard", w: 516, sub: null },
-    { id: "ai", num: "08", label: "Local CLI AI", w: 468, sub: "Your installed CLI \u00b7 Zero bundled models \u00b7 Zero API keys" }
+    { id: "keyboard", num: "07", label: "Either Keyboard", w: 516, sub: null }
   ];
 
   // Precompute exact pill center coordinates along rail space (pill 0 centered at x = 0)
@@ -879,7 +878,7 @@
     parts.push('  <div class="dk-studio-grid" data-layout-ignore="true"></div>');
     parts.push('  <div class="dk-spine-chrome" data-dk-chrome="true">');
     parts.push('    <div class="dk-toolkit">Toolkit</div>');
-    parts.push('    <div class="dk-counter" data-dk-counter="true">' + startNum + ' / 08</div>');
+    parts.push('    <div class="dk-counter" data-dk-counter="true">' + startNum + ' / 07</div>');
     parts.push('  </div>');
     parts.push('<svg width="0" height="0"><defs><filter id="' + blurId + '" x="-20%" width="140%" y="-20%" height="140%"><feGaussianBlur data-dk-rail-blur="true" stdDeviation="0 0"/></filter></defs></svg>');
     parts.push('<div class="dk-rail-wrap" style="filter:url(#' + blurId + ')" data-layout-allow-overflow="true">');
@@ -973,7 +972,7 @@
       tl.to([pick('cobalt',prev),pick('text-act',prev)],{opacity:0,duration:.06},.34);
       tl.to([pick('done-bg',prev),pick('text',prev)],{opacity:1,duration:.06},.34);
       tl.set(pick('check',prev),{opacity:1,width:34,marginRight:0},.34);
-      tl.set(q('[data-dk-counter]'),{textContent:target.num+' / 08'},.34);
+      tl.set(q('[data-dk-counter]'),{textContent:target.num+' / 07'},.34);
     }
     tl.to(pick('cobalt',activeIdx),{opacity:1,duration:.06},.34);
     tl.to(pick('text',activeIdx),{opacity:0,duration:.06},.34);

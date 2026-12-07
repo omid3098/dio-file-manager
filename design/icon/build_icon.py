@@ -241,7 +241,7 @@ def main():
     for size in SIZES:
         im = frames[size]
         if size >= 32:
-            data = make_png8(im, 16, 42, 26, 20)
+            data = make_png8(im, 15, 38, 24, 18)
         else:
             data = opt_png(im)
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), 6 + 16 * len(SIZES) + len(images))

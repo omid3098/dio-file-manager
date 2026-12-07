@@ -909,15 +909,19 @@ void act_dismiss_popups(void) {
 
 /* Observation only: input still goes through the window. */
 void act_jobs_snapshot(FILE *f) {
-    fprintf(f, ",\"job_button\":[%.2f,%.2f,%.2f,%.2f],\"job_pop\":%d,\"job_mark\":%d,\"jobs\":[", G.job_rect.x, G.job_rect.y, G.job_rect.w, G.job_rect.h, G.job_pop_open, (int)G.job_mark);
+    ui_snap_rect(f, "job_button", G.job_rect);
+    fprintf(f, ",\"job_pop\":%d,\"job_mark\":%d,\"jobs\":[", G.job_pop_open, (int)G.job_mark);
     bool comma = false;
     for (file_job *j = G.jobs; j; j = j->next) {
-        fprintf(f, "%s{\"id\":%d,\"done\":%llu,\"total\":%llu,\"waiting\":%d,\"cancel\":[%.2f,%.2f,%.2f,%.2f]}",
+        fprintf(f, "%s{\"id\":%d,\"done\":%llu,\"total\":%llu,\"waiting\":%d",
                 comma ? "," : "", j->id, (unsigned long long)j->st.bytes_done, (unsigned long long)j->st.bytes_total,
-                j->st.waiting_conflict, j->cancel_rect.x, j->cancel_rect.y, j->cancel_rect.w, j->cancel_rect.h);
+                j->st.waiting_conflict);
+        ui_snap_rect(f, "cancel", j->cancel_rect);
+        fputc('}', f);
         comma = true;
     }
-    fprintf(f, "],\"conflict_keep\":[%.2f,%.2f,%.2f,%.2f]", G.conflict_buttons[1].x, G.conflict_buttons[1].y, G.conflict_buttons[1].w, G.conflict_buttons[1].h);
+    fputc(']', f);
+    ui_snap_rect(f, "conflict_keep", G.conflict_buttons[1]);
 }
 
 /* Runs every frame, inside the content stack: it owns the anchor of the popovers. */
@@ -1052,7 +1056,7 @@ void act_test_snapshot(FILE *f) {
     cui_rect rects[] = { G.job_rect, cancel, G.conflict_buttons[0], G.conflict_buttons[1], G.conflict_buttons[2], G.delete_buttons[0], G.delete_buttons[1], G.pop_create, G.pop_cancel };
     fprintf(f, ",\"job\":{\"active\":%d,\"popover\":%d,\"done\":%llu,\"total\":%llu},\"action_rects\":[",
             G.jobs != NULL, G.job_pop_open, (unsigned long long)done, (unsigned long long)total);
-    for (int i = 0; i < 9; i++) fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+    for (int i = 0; i < 9; i++) { if (i) fputc(',', f); ui_snap_rect(f, NULL, rects[i]); }
     fprintf(f, "],\"lnk\":{\"item\":%d,\"last\":\"%s\"},\"dialog_text\":\"", lnk_item_shown(), G.lnk_last ? G.lnk_last : "");
     for (const char *c = G.dialog_text; *c; c++) { if (*c == '"' || *c == '\\') fputc('\\', f); fputc(*c, f); }
     fprintf(f, "\"");

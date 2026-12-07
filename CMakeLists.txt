@@ -4,6 +4,9 @@ project(dio_file_manager C RC)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE MinSizeRel)
 endif()
+if(MSVC)
+  string(REPLACE "/O2" "/O1 /Os" CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
+endif()
 
 include(FetchContent)
 set(CUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -53,23 +56,20 @@ set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/u
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
-# Whole-program optimization keeps the app and CUI inside the sub-300 KB budget.
+# Whole-program optimization keeps the app and CUI inside the sub-300 KB budget for both Release and MinSizeRel.
+set(DFM_SHIP "$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>")
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
-target_compile_options(dio-file-manager PRIVATE /Gw /Gy /GF /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
-# These inlining levels help keep the MinSizeRel executable within the size cap.
-set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob0>)
-target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob0> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
-target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=10>)
+set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+target_compile_options(dio-file-manager PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob2> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi>)
+# These inlining levels help keep the shipping executable within the size cap.
+set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<${DFM_SHIP}:/Ob0>)
+target_compile_options(cui PRIVATE /Gw /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi>)
+target_link_options(dio-file-manager PRIVATE $<${DFM_SHIP}:/DEBUG:FULL> $<${DFM_SHIP}:/PDBALTPATH:dio-file-manager.pdb> $<${DFM_SHIP}:/NOCOFFGRPINFO> $<${DFM_SHIP}:/EMITTOOLVERSIONINFO:NO> $<${DFM_SHIP}:/INCREMENTAL:NO> $<${DFM_SHIP}:/OPT:REF> $<${DFM_SHIP}:/OPT:ICF=10>)
 cui_app_target(dio-file-manager)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# CRT-less, position-independent W^X PE section decompressor stub embedded by tools/pack_pe.py.
-add_executable(dfm-stub src/stub/stub.c)
-target_compile_options(dfm-stub PRIVATE /O1 /Os /Ob0 /GS- /Oi- /Gy /Zl /W4)
-target_link_options(dfm-stub PRIVATE /NODEFAULTLIB /SUBSYSTEM:WINDOWS /ENTRY:stub_entry
-  /MERGE:.stbd=.text /OPT:REF /OPT:ICF /DEBUG:NONE /INCREMENTAL:NO)
-set_target_properties(dfm-stub PROPERTIES INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL FALSE)
+add_subdirectory(src/stub)
 add_dependencies(dio-file-manager dfm-stub)
 
 # Pack Release and MinSizeRel executables in place and enforce the sub-300 KB budget.

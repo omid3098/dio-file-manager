@@ -1,4 +1,4 @@
-"""Deterministic 54s / 130 BPM kinetic launch score, numpy and stdlib only.
+"""Deterministic 41.2s / 130 BPM kinetic launch score, numpy and stdlib only.
 
 Render with python build_audio.py. Master gain is calibrated with ffmpeg ebur128.
 No samples, external APIs, voice, or broadband whoosh layers.
@@ -9,7 +9,7 @@ import wave
 import numpy as np
 
 SR=48000
-DURATION=54.0
+DURATION=41.2
 BPM=130
 BEAT=60/BPM
 N=int(SR*DURATION)
@@ -75,28 +75,28 @@ def build():
         buf[offset:offset+length,1]+=x*math.sin(angle)
         if echo:
             add(buf,at+BEAT*.75,sig,gain*.15,-pan)
-    # Dmaj9 / Bm9 / Gmaj9 / A6, 29 bars, with the final bar cut at the outro.
+    # Dmaj9 / Bm9 / Gmaj9 / A6, 22 bars, with the final bar cut at the outro.
     chords=[([62,66,69,73,76],38),([59,62,66,69,73],35),([55,59,62,66,69],31),([57,61,64,66,71],33)]
-    for bar in range(29):
+    for bar in range(23):
         at=bar*4*BEAT;notes,root=chords[bar%4]
         # Syncopated mallet/synth pulse begins on frame zero and drives the opener.
         for step in [0,2,3,6,8,10,11,14]:
             when=at+step*BEAT/4
-            if when>52.8:continue
+            if when>40.0:continue
             note=notes[(step//2+bar)%len(notes)]+12
             add(music,when,pluck(note),.17 if when<4.95 else .14,pan=(-.35 if step%4 else .35),echo=True)
         for step in [0,3,6,8,11,14]:
             when=at+step*BEAT/4
-            if when>=4.95 and when<52.8:
+            if when>=4.95 and when<40.0:
                 add(music,when,bass(root+(12 if step==11 else 0)),.30)
         for beat in [.75,2.5]:
             when=at+beat*BEAT
-            if when>52.6:continue
+            if when>39.8:continue
             for j,note in enumerate(notes[1:]):
                 add(music,when,rhodes(note),.055,pan=(j-1.5)*.16)
     # Drum phase is anchored to the spring latch, exactly 4.95s.
     k=0
-    while 4.95+k*BEAT/4<52.90:
+    while 4.95+k*BEAT/4<40.10:
         at=4.95+k*BEAT/4
         add(music,at,hat(1 if k%4==0 else .55),.055,pan=.20 if k%2 else -.20)
         if k%4==0:add(music,at,kick(),.64)
@@ -104,30 +104,29 @@ def build():
         if k%16==14:add(music,at,kick(),.25)
         k+=1
     # Pill glides, opaque UI wipes, and all return wipes use harmonic air only.
-    starts=[3.2,7.6,14.1,18.3,22.5,28.2,33.2,37.4]
+    starts=[3.2,7.6,14.1,18.3,22.5,28.2,33.2]
     for i,at in enumerate(starts):
-        d=1.45 if i==7 else 1.25
+        d=1.25
         add(effects,at+.14,sweep(.26),.10,pan=-.15)
         add(effects,at+d-.15,sweep(.15,False),.08,pan=.2)
         add(effects,at+.40,pluck(86,.16),.055)
-    for end in [3.2,7.6,14.1,18.3,22.5,28.2,33.2,37.4,50.2]:
+    for end in [3.2,7.6,14.1,18.3,22.5,28.2,33.2,37.4]:
         add(effects,end-.15,sweep(.15),.06,pan=-.15)
     for at in [.10,.24,.38,.52]:add(effects,at,key(1+(at%1)*.2),.34)
     add(effects,4.95,key(.85),.46);add(effects,4.972,key(1.25),.40)
     add(effects,4.95,pluck(78,.20),.13)
     # Continuous resonant fader glide follows the entire 1.65s left-to-right drag.
     add(effects,10.25,sweep(1.65),.035,pan=.3)
-    for at in [15.85,19.9,24.65,31.15,39.95,41.5,43.75,47.0]:add(effects,at,key(),.20)
+    for at in [15.85,19.9,24.65,31.15]:add(effects,at,key(),.20)
     add(effects,24.65,thud(),.30)
-    for at in [26.15,42.70]:
+    for at in [26.15]:
         add(effects,at,key(1.2),.28)
         for j,n in enumerate([74,78,81]):add(effects,at+j*.045,pluck(n,.27),.14,pan=(j-1)*.16)
     for at in [31.15,31.57,31.99,32.41]:add(effects,at,rim(),.035)
     for j,at in enumerate([34.65,34.82,34.99,35.15]):add(effects,at,key(1+j*.07),.38)
-    for n in [62,66,69,73,76]:add(music,38.85,rhodes(n,1.0),.065,echo=True)
-    add(effects,50.65,sweep(.60,False),.17,pan=-.30)
-    for n in [50,57,62,66,69,76]:add(music,51.30,rhodes(n,2.50),.12,echo=True)
-    add(effects,51.30,pluck(86,1.25,0),.14)
+    add(effects,37.85,sweep(.60,False),.17,pan=-.30)
+    for n in [50,57,62,66,69,76]:add(music,38.50,rhodes(n,2.50),.12,echo=True)
+    add(effects,38.50,pluck(86,1.25,0),.14)
     # Gentle bus saturation controls transients, then fixed headroom and gain.
     mixed=(music+effects)
     mixed=np.tanh(mixed*1.45)/1.45
@@ -135,12 +134,12 @@ def build():
     # Soft knee catches only isolated latch/kick coincidences, ceiling -1.94 dBFS.
     absolute=np.abs(mixed)
     mixed=np.sign(mixed)*np.where(absolute>.70,.70+.10*np.tanh((absolute-.70)/.10),absolute)
-    # Short fade reaches mathematical zero exactly at 53.85s; retain 150ms PCM tail.
-    fade=np.clip((53.85-np.arange(N)/SR)/.24,0,1)
+    # Short fade reaches mathematical zero exactly at 41.05s; retain 150ms PCM tail.
+    fade=np.clip((41.05-np.arange(N)/SR)/.24,0,1)
     mixed*=fade[:,None]
     peak=float(np.abs(mixed).max())
     assert np.isfinite(mixed).all() and peak<.84, peak
-    assert mixed.shape==(2592000,2)
+    assert mixed.shape==(N,2)
     assert np.max(np.abs(mixed[round(4.95*SR):round(5.05*SR)]))>.1
     return mixed
 
