@@ -179,16 +179,6 @@ bool resident_running(void) {
     return m != NULL;
 }
 
-void resident_start(const wchar_t *launcher, const wchar_t *extra) {
-    wchar_t cmd[1200], sys[MAX_PATH];
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi;
-    if (in_resident || resident_running()) return;
-    command_text(cmd, launcher, extra);
-    GetSystemDirectoryW(sys, MAX_PATH);   /* it never holds a folder of ours open */
-    if (CreateProcessW(launcher, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, sys, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
-}
-
 static HWND resident_window(void) {
     wchar_t title[300];
     object_name(title, 300, L"DioFmResident");
@@ -203,6 +193,20 @@ static int ask_process(UINT msg) {
     DWORD_PTR r = 0;
     if (!w || !SendMessageTimeoutW(w, msg, 0, 0, SMTO_ABORTIFHUNG, 3000, &r)) return -1;
     return (int)r;
+}
+
+void resident_start(const wchar_t *launcher, const wchar_t *extra) {
+    wchar_t cmd[1200], sys[MAX_PATH];
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (in_resident || resident_running()) return;
+    command_text(cmd, launcher, extra);
+    GetSystemDirectoryW(sys, MAX_PATH);   /* it never holds a folder of ours open */
+    if (CreateProcessW(launcher, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, sys, &si, &pi)) {
+        for (int i = 0; i < 100 && ask_process(WM_NULL) < 0 && WaitForSingleObject(pi.hProcess, 10) == WAIT_TIMEOUT; i++) {}
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
 }
 
 /* The bridge ends when the Explorer that was running at turn-off ends: the new Explorer registers its hotkeys while it
