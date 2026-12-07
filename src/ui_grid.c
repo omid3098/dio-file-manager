@@ -705,7 +705,7 @@ void ui_column_view(void) {
     ui_thumb_begin();
     for (int col = first; col < last; col++) {
         cui_push_id_int(ui, col);
-        cui_column(ui, .width = CUI_PX(240), .height = CUI_FILL) {
+        ui_box_s(ui, CUI_COLUMN, CUI_PX(240), CUI_FILL, 0) {
             for (int row = 0; row < rows; row++) {
                 int idx = col * rows + row;
                 if (idx >= A.vis_n) break;
@@ -737,7 +737,7 @@ void ui_grid_skeleton(void) {
     if (rows > SKEL_ROWS_MAX) rows = SKEL_ROWS_MAX;
     bool compact = A.zoom == Z_SMALL;
     cui_skeleton_group(ui) {
-        cui_column(ui, .width = CUI_FILL, .gap = 0) {
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 0) {
             for (int r = 0; r < rows; r++) {
                 cui_row(ui, .width = CUI_FILL, .height = CUI_PX(ch), .pad_x = GPAD, .gap = 0) {
                     for (int c = 0; c < cols; c++) {
@@ -770,7 +770,7 @@ void ui_columns_skeleton(void) {
     cui_skeleton_group(ui) {
         cui_row(ui, .width = CUI_FILL, .pad_y = 16, .gap = 0) {
             for (int c = 0; c < cols; c++)
-                cui_column(ui, .width = CUI_PX(240), .gap = 0) {
+                ui_box_s(ui, CUI_COLUMN, CUI_PX(240), CUI_FIT, 0) {
                     for (int r = 0; r < rows; r++)
                         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(32), .align = CUI_ALIGN_CENTER, .gap = 8, .pad_left = 12) {
                             cui_skeleton(ui, CUI_PX(16), 16);

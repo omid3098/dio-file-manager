@@ -59,9 +59,9 @@ void ui_crash_frame(void) {
     int action = 0;
     if (ui_motion_dialog_begin(ui, "Crash Report", &open, &(cui_dialog_opts){.width = 304,
         .description = "Saved on this PC. No file names or paths are included."})) {
-        cui_column(ui, .width = CUI_FILL, .gap = 8) {
-            cui_text(ui, summary, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = false);
-            cui_row(ui, .gap = 8) {
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
+            ui_txt(ui, summary, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
+            ui_box_s(ui, CUI_ROW, CUI_FIT, CUI_FIT, 8) {
                 if (ui_btn(ui, "Copy Report", CUI_BUTTON_PRIMARY, CUI_SIZE_SM, false)) action = 1; copy_rect = cui_last_rect(ui);
                 if (ui_btn(ui, "Open File", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) action = 2; file_rect = cui_last_rect(ui);
                 if (ui_btn(ui, "Dismiss", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) action = 3; dismiss_rect = cui_last_rect(ui);

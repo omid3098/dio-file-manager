@@ -52,6 +52,9 @@ typedef LPVOID  (WINAPI *fn_VirtualAlloc)(LPVOID, SIZE_T, DWORD, DWORD);
 typedef BOOL    (WINAPI *fn_VirtualFree)(LPVOID, SIZE_T, DWORD);
 typedef BOOL    (WINAPI *fn_FlushInstructionCache)(HANDLE, LPCVOID, SIZE_T);
 typedef VOID    (WINAPI *fn_ExitProcess)(UINT);
+typedef HANDLE  (WINAPI *fn_CreateThread)(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE, LPVOID, DWORD, LPDWORD);
+typedef DWORD   (WINAPI *fn_WaitForSingleObject)(HANDLE, DWORD);
+typedef BOOL    (WINAPI *fn_CloseHandle)(HANDLE);
 
 typedef struct {
     const uint8_t *src;
@@ -60,24 +63,21 @@ typedef struct {
     uint32_t code;
 } rc_t;
 
-static void rc_norm(rc_t *rc) {
+static __forceinline void rc_norm(rc_t *rc) {
     if (rc->range < 0x01000000U) {
         rc->range <<= 8;
         rc->code = (rc->code << 8) | (rc->src < rc->src_end ? *rc->src++ : 0U);
     }
 }
-static uint32_t rd_be32(const uint8_t *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+static __forceinline uint32_t rd_le32(const uint8_t *p) { return *(const uint32_t *)p; }
+static __forceinline void wr_le32(uint8_t *p, uint32_t v) { *(uint32_t *)p = v; }
+static __forceinline uint32_t rd_be32(const uint8_t *p) {
+    uint32_t v = *(const uint32_t *)p;
+    return (v >> 24) | ((v >> 8) & 0xFF00U) | ((v << 8) & 0xFF0000U) | (v << 24);
 }
-static uint32_t rd_le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-static void wr_le32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-static uint32_t unzz32(uint32_t v) { return (v >> 1) ^ (0U - (v & 1U)); }
+static __forceinline uint32_t unzz32(uint32_t v) { return (v >> 1) ^ (0U - (v & 1U)); }
 
-static int rc_bit(rc_t *rc, uint16_t *p) {
+static __declspec(noinline) int rc_bit(rc_t *rc, uint16_t *p) {
     rc_norm(rc);
     uint32_t bound = (rc->range >> 11) * (*p);
     if (rc->code < bound) {
@@ -91,7 +91,7 @@ static int rc_bit(rc_t *rc, uint16_t *p) {
     return 1;
 }
 
-static uint32_t rc_tree(rc_t *rc, uint16_t *probs, int bits, int rev) {
+static __declspec(noinline) uint32_t rc_tree(rc_t *rc, uint16_t *probs, int bits, int rev) {
     uint32_t m = 1, sym = 0;
     for (int i = 0; i < bits; i++) {
         uint32_t b = (uint32_t)rc_bit(rc, &probs[m]);
@@ -114,13 +114,13 @@ static uint32_t rc_tree(rc_t *rc, uint16_t *probs, int bits, int rev) {
 #define P_REPLEN     1332
 #define P_LIT        1846
 
-static uint32_t dec_len(rc_t *rc, uint16_t *p, uint32_t ps) {
+static __declspec(noinline) uint32_t dec_len(rc_t *rc, uint16_t *p, uint32_t ps) {
     if (!rc_bit(rc, &p[0])) return rc_tree(rc, &p[2 + (ps << 3)], 3, 0);
     if (!rc_bit(rc, &p[1])) return 8 + rc_tree(rc, &p[130 + (ps << 3)], 3, 0);
     return 16 + rc_tree(rc, &p[258], 8, 0);
 }
 
-static int lzma_decode(const uint8_t *src, uint32_t src_len, uint8_t *dst, uint32_t dst_len,
+static __declspec(noinline) int lzma_decode(const uint8_t *src, uint32_t src_len, uint8_t *dst, uint32_t dst_len,
                        uint32_t props, uint16_t *probs) {
     if (src_len < 5 || props >= 225) return 0;
     uint32_t lc = props % 9, rem = props / 9, lp = rem % 5, pb = rem / 5;
@@ -330,32 +330,78 @@ static int unfilter_text(const stub_desc *d, uint8_t *const st[NUM_STREAMS], uin
     return oi == out_len && mi == ml;
 }
 
-static __declspec(noinline) void *stub_unpack(void) {
-    const stub_desc *d = &g_desc;
+typedef struct {
+    const stub_desc *d;
+    const uint8_t *base;
+    uint8_t **st_buf;
+    uint16_t *probs;
+    int ok;
+} dec_ctx;
+
+static DWORD WINAPI decode_rest_proc(LPVOID arg) {
+    dec_ctx *c = (dec_ctx *)arg;
+    c->ok = 1;
+    for (int i = 1; i < NUM_STREAMS; i++) {
+        if (c->d->streams[i].raw_size &&
+            !lzma_decode(c->base + c->d->streams[i].comp_rva, c->d->streams[i].comp_size,
+                         c->st_buf[i], c->d->streams[i].raw_size, c->d->streams[i].props, c->probs)) {
+            c->ok = 0;
+            break;
+        }
+    }
+    return 0;
+}
+
+static int in_img(uint32_t lo, uint32_t hi, uint64_t rva, uint64_t sz) {
+    return rva >= lo && sz <= hi && rva + sz <= hi;
+}
+
+static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
     uint8_t *base = (uint8_t *)d - d->desc_rva;
     void **iat = (void **)(base + d->iat_rva);
     fn_VirtualProtect pVP = (fn_VirtualProtect)iat[2];
     if (d->sec_count == 0 || d->sec_count > MAX_PACK_SECS) goto fail;
+    uint32_t img_lo = d->secs[0].rva;
+    if (img_lo < 0x1000U || d->rw_span == 0 || (uint64_t)img_lo + d->rw_span > d->desc_rva) goto fail;
+    uint32_t img_hi = img_lo + d->rw_span;
+    if (!in_img(img_lo, img_hi, d->oep_rva, 1)) goto fail;
+    for (uint32_t i = 0; i < d->sec_count; i++) {
+        const pack_sec *sc = &d->secs[i];
+        if (sc->raw_size > sc->virt_size || !in_img(img_lo, img_hi, sc->rva, sc->virt_size)) goto fail;
+    }
+
     uint32_t probs_bytes = 65536U * sizeof(uint16_t);
-    uint64_t ws_size = probs_bytes;
-    for (int i = 0; i < NUM_STREAMS; i++) ws_size += (uint64_t)d->streams[i].raw_size;
+    uint64_t ws_size = (uint64_t)probs_bytes * 2ULL;
+    for (int i = 0; i < NUM_STREAMS; i++) {
+        if (d->streams[i].comp_rva <= d->desc_rva ||
+            (uint64_t)d->streams[i].comp_rva + d->streams[i].comp_size > 0x10000000ULL) goto fail;
+        ws_size += (uint64_t)d->streams[i].raw_size;
+    }
     if (ws_size > 0x10000000ULL) goto fail;
 
     uint8_t *ws = (uint8_t *)((fn_VirtualAlloc)iat[3])(NULL, (SIZE_T)ws_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!ws) goto fail;
 
-    uint8_t *st_buf[NUM_STREAMS], *cur = ws + probs_bytes;
+    uint8_t *st_buf[NUM_STREAMS], *cur = ws + probs_bytes * 2U;
     for (int i = 0; i < NUM_STREAMS; i++) {
         st_buf[i] = cur;
         cur += d->streams[i].raw_size;
-        if (d->streams[i].raw_size &&
-            !lzma_decode(base + d->streams[i].comp_rva, d->streams[i].comp_size,
-                         st_buf[i], d->streams[i].raw_size, d->streams[i].props, (uint16_t *)ws))
-            goto fail;
     }
+    dec_ctx ctx = { d, base, st_buf, (uint16_t *)(ws + probs_bytes), 0 };
+    HANDLE th = ((fn_CreateThread)iat[7])(NULL, 0, decode_rest_proc, &ctx, 0, NULL);
+    int ok0 = !d->streams[0].raw_size ||
+              lzma_decode(base + d->streams[0].comp_rva, d->streams[0].comp_size,
+                          st_buf[0], d->streams[0].raw_size, d->streams[0].props, (uint16_t *)ws);
+    if (th) {
+        ((fn_WaitForSingleObject)iat[8])(th, INFINITE);
+        ((fn_CloseHandle)iat[9])(th);
+    } else {
+        decode_rest_proc(&ctx);
+    }
+    if (!ok0 || !ctx.ok) goto fail;
 
     DWORD old_prot = 0;
-    if (!pVP(base + d->secs[0].rva, d->rw_span, PAGE_READWRITE, &old_prot)) goto fail;
+    if (!pVP(base + img_lo, d->rw_span, PAGE_READWRITE, &old_prot)) goto fail;
 
     uint32_t s3_pos = 192;
     for (uint32_t i = 0; i < d->sec_count; i++) {
@@ -387,16 +433,19 @@ static __declspec(noinline) void *stub_unpack(void) {
     }
 
     int64_t delta = (int64_t)(uintptr_t)base - (int64_t)d->orig_image_base;
-    if (delta != 0 && d->orig_reloc_size >= 8) {
+    if (delta != 0 && d->orig_reloc_size) {
         if ((uint64_t)d->orig_reloc_off + d->orig_reloc_size > d->streams[3].raw_size) goto fail;
         const uint8_t *rp = st_buf[3] + d->orig_reloc_off, *re = rp + d->orig_reloc_size;
-        while (rp + 8 <= re) {
+        while (rp < re) {
+            if ((size_t)(re - rp) < 8) goto fail;
             uint32_t page_rva = rd_le32(rp), blk_sz = rd_le32(rp + 4);
-            if (blk_sz < 8 || rp + blk_sz > re) break;
+            if (blk_sz < 8 || (blk_sz & 1U) || (size_t)(re - rp) < blk_sz) goto fail;
             for (uint32_t k = 0; k < (blk_sz - 8) / 2; k++) {
                 uint16_t e = (uint16_t)(rp[8 + k * 2] | ((uint16_t)rp[9 + k * 2] << 8));
                 if ((e >> 12) == IMAGE_REL_BASED_DIR64) {
-                    uint64_t *slot = (uint64_t *)(base + page_rva + (e & 0x0FFF));
+                    uint64_t rva = (uint64_t)page_rva + (e & 0x0FFFU);
+                    if (!in_img(img_lo, img_hi, rva, 8)) goto fail;
+                    uint64_t *slot = (uint64_t *)(base + rva);
                     *slot = (uint64_t)((int64_t)(*slot) + delta);
                 }
             }
@@ -410,6 +459,7 @@ static __declspec(noinline) void *stub_unpack(void) {
         uint32_t iat_rva = rd_le32(ip); ip += 4;
         uint32_t count = rd_le32(ip); ip += 4;
         if (!count) break;
+        if (!in_img(img_lo, img_hi, iat_rva, (uint64_t)count * 8ULL)) goto fail;
         const char *dll = (const char *)ip;
         while (ip < ie && *ip) ip++;
         if (ip >= ie) goto fail;
@@ -456,6 +506,6 @@ int stub_entry(void) {
     /* Tail-jump directly to OEP with zero .stub frame left on the stack so Windows x64 SEH unwinding
      * (RtlDispatchException / UnhandledExceptionFilter / crash.c) sees the native OS thread frame directly. */
     typedef int (*oep_fn)(void);
-    oep_fn oep = (oep_fn)stub_unpack();
+    oep_fn oep = (oep_fn)stub_unpack(&g_desc);
     return oep();
 }

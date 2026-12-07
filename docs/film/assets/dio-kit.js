@@ -38,6 +38,9 @@
       color: #0E1424;
       user-select: none;
     }
+    .dk-scene svg {
+      shape-rendering: geometricPrecision;
+    }
 
     /* Light Studio Canvas (#F3F5FB + 40px hairline grid) */
     .dk-studio-bg {

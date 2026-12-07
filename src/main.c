@@ -804,9 +804,9 @@ static void list_body(void) {
     float fade = app_view_fade();   /* a mode switch fades the new view in over 120 ms */
     bool under = A.skel_shown && fade < 1;   /* the placeholders the items replace fade out beneath them */
     if (fade >= 1) A.skel_shown = false;
-    cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_FILL) {
+    ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_FILL, 0) {
         if (under) ui_loading_shapes(1 - fade);
-        cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_FILL) {
+        ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_FILL, 0) {
             if (fade < 1) ui_node_opacity(fade);
             if (ui_tree_shown()) ui_tree_view();
             else if (A.zoom == Z_LIST) ui_column_view();
@@ -819,11 +819,11 @@ static void content_body(void) {
     cui_ctx *ui = A.ui;
     if (A.loc == LOC_OTHER) { ui_other_locations(); return; }
     if (A.loc == LOC_TRASH) {
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_trash_bar(); list_body(); }
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 0) { ui_trash_bar(); list_body(); }
         return;
     }
     if (A.loc == LOC_FRESH) {
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_fresh_bar(); list_body(); }
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 0) { ui_fresh_bar(); list_body(); }
         return;
     }
     list_body();
@@ -928,7 +928,7 @@ static void frame(void) {
             ui_content_header();
             /* The content takes the height the header and the bottom bar leave, not what it asks for: an empty folder's picture and text
              * would otherwise push the bottom bar below the window. */
-            cui_column(ui, .width = CUI_FILL, .height = CUI_PX(A.content_h + strip), .gap = 0) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_PX(A.content_h + strip), 0) {
                 fsearch_chip();
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(A.content_h), .clip = true) {
                     if (cmp_open()) cmp_view(); else content_body();

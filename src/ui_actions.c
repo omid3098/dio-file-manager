@@ -733,8 +733,8 @@ static void name_popover(void) {
     if (ui_motion_popover_begin(ui, "actpop", &(cui_popover_opts){ .placement = CUI_PLACE_BOTTOM, .width = 320, .pad = 14, .gap = 6 },
                                 UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
         bool rename = G.pop == POP_RENAME;
-        cui_column(ui, .width = CUI_FILL, .gap = 10) {
-            cui_text(ui, rename ? "Rename" : "New Folder", .font = CUI_FONT_MEDIUM, .size = 15);
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 10) {
+            ui_txt(ui, rename ? "Rename" : "New Folder", CUI_FONT_MEDIUM, 15, (cui_color){0}, false);
             /* CUI gives a field the keyboard only the first time it sees it (autofocus), and keeps its state for about 300 frames
              * after it is last drawn. A box opened again soon after one closed found the old state and never took the keyboard.
              * A new id for each box makes each one a first sight. */
@@ -868,8 +868,8 @@ void act_job_button(void) {
     if (v < .04f) v = .04f;
     if (v > 1) v = 1;
     bool clicked = false;
-    cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
-        clicked = cui_icon_button(ui, "", .tooltip = "File Operations", .selected = G.job_pop_open);
+    ui_box_s(ui, CUI_STACK, CUI_PX(36), CUI_PX(36), 0) {
+        clicked = ui_ibtn(ui, "", "File Operations", NULL, G.job_pop_open, false, (cui_color){0});
         cui_canvas_result ring = cui_canvas(ui, "job-ring", CUI_PX(36), CUI_PX(36), paint_job_ring, &v, sizeof v);
         G.job_rect = ring.rect;
         chrome_nodrag(ring.rect);
@@ -882,11 +882,11 @@ void act_job_button(void) {
         cui_column(ui, .width = CUI_FILL, .height = count > 4 ? CUI_PX(400) : CUI_FIT, .gap = 16, .scroll_y = true) {
             for (file_job *j = G.jobs; j; j = j->next) {
                 cui_push_id_int(ui, j->id);
-                cui_column(ui, .width = CUI_FILL, .gap = 8) {
-                    cui_row(ui, .width = CUI_FILL, .gap = 8) {
-                        cui_text(ui, j->title, .font = CUI_FONT_MEDIUM);
+                ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
+                    ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
+                        ui_txt(ui, j->title, CUI_FONT_MEDIUM, 0, (cui_color){0}, false);
                         cui_spacer(ui);
-                        if (cui_icon_button(ui, CUI_ICON_X, .tooltip = "Cancel Operation")) ops_cancel(j->job);
+                        if (ui_ibtn(ui, CUI_ICON_X, "Cancel Operation", NULL, false, false, (cui_color){0})) ops_cancel(j->job);
                         j->cancel_rect = cui_last_rect(ui);
                     }
                     cui_text(ui, j->st.waiting_conflict ? "Waiting for a decision" : j->st.current_name[0] ? j->st.current_name : j->first,

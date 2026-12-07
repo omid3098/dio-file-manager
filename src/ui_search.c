@@ -156,9 +156,9 @@ void fsearch_chip(void) {
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(STRIP_H), .pad_x = 16, .align = CUI_ALIGN_CENTER) {
         cui_row(ui, .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .pad_x = 12, .pad_y = 4, .gap = 8, .align = CUI_ALIGN_CENTER) {
-            cui_text(ui, "Also read as", .color = CUI_COLOR_TEXT_SECONDARY, .nowrap = true);
-            cui_text(ui, shown, .nowrap = true);
-            bool dismiss = cui_icon_button(ui, CUI_ICON_X, .tooltip = "Search the typed text only");
+            ui_txt(ui, "Also read as", CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, true);
+            ui_txt(ui, shown, CUI_FONT_BODY, 0, (cui_color){0}, true);
+            bool dismiss = ui_ibtn(ui, CUI_ICON_X, "Search the typed text only", NULL, false, false, (cui_color){0});
             chip_x = cui_last_rect(ui);
             if (dismiss) { exact_once = true; restart(); }
         }

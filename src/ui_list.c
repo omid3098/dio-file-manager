@@ -314,7 +314,7 @@ void ui_list_skeleton(void) {
         }
         cui_box(ui, .width = CUI_FILL, .height = CUI_PX(1), .bg = CUI_COLOR_BORDER) {}
         cui_skeleton_group(ui) {
-            cui_column(ui, .width = CUI_FILL, .gap = 0) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 0) {
                 for (int r = 0; r < rows; r++) {
                     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(36), .align = CUI_ALIGN_CENTER) {
                         for (int c = 0; c < cs.n; c++) {

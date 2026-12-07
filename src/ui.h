@@ -426,6 +426,10 @@ void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger);
 bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger, bool *show_pct);
 bool ui_checkbox(cui_ctx *ui, const char *label, bool *value);
 bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled);
+bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color);
+void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap);
+void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap);
+#define ui_box_s(ui, dir, w, h, gap) CUI__SCOPE(ui_box_begin((ui), (dir), (w), (h), (gap)), cui_box_end(ui))
 void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int *first, int *last);
 void ui_vlist_end(cui_ctx *ui);
 void ui_status_pill(void);

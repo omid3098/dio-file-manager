@@ -249,7 +249,7 @@ static void file_block(int k, bool right) {
     when_text(s->mtime, when, sizeof when);
     if (s->src_w) snprintf(dims, sizeof dims, "%d \xC3\x97 %d \xC2\xB7 ", s->src_w, s->src_h);
     snprintf(meta, sizeof meta, "%s%s \xC2\xB7 %s", dims, sz, when);
-    cui_column(ui, .width = CUI_FILL, .gap = 4) {
+    ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
         cui_text(ui, s->name, .font = CUI_FONT_MEDIUM, .nowrap = true, .width = CUI_FILL, .align = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT);
         cui_text(ui, meta, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true, .width = CUI_FILL, .align = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT);
     }
@@ -271,12 +271,12 @@ void cmp_view(void) {
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 12) {
         cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
             cui_icon(ui, CUI_ICON_IMAGE, 18, CUI_COLOR_FOREGROUND);
-            cui_text(ui, "Compare", .font = CUI_FONT_MEDIUM, .size = 16);
+            ui_txt(ui, "Compare", CUI_FONT_MEDIUM, 16, (cui_color){0}, false);
             cui_spacer(ui);
             if (cui_button(ui, "Close", .variant = CUI_BUTTON_GHOST, .icon = CUI_ICON_X, .shortcut = "Esc")) cmp_close();
         }
         if (C.open) {
-            cui_row(ui, .width = CUI_FILL, .gap = 24) {
+            ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 24) {
                 file_block(0, false);
                 file_block(1, true);
             }
@@ -295,13 +295,13 @@ void cmp_view(void) {
                 if (cui_button(ui, "Split", .variant = C.blink ? CUI_BUTTON_GHOST : CUI_BUTTON_SECONDARY, .icon = CUI_ICON_PANEL_LEFT, .tooltip = "Drag across the pictures")) C.blink = false;
                 if (cui_button(ui, "Blink", .variant = C.blink ? CUI_BUTTON_SECONDARY : CUI_BUTTON_GHOST, .icon = CUI_ICON_EYE, .tooltip = "Flip between A and B")) { C.blink = true; C.blink_t0 = 0; }
                 cui_gap(ui, 8);
-                cui_text(ui, C.held ? "Space: release to go back" : "Space: hold to see B", .size = 13, .color = CUI_COLOR_TEXT_MUTED);
+                ui_txt(ui, C.held ? "Space: release to go back" : "Space: hold to see B", CUI_FONT_BODY, 13, CUI_COLOR_TEXT_MUTED, false);
                 cui_spacer(ui);
                 char d[160];
                 delta_text(d, sizeof d);
-                cui_text(ui, d, .size = 12, .color = CUI_COLOR_TEXT_MUTED);
+                ui_txt(ui, d, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
                 if (C.s[0].src_w && C.s[1].src_w && (C.s[0].src_w != C.s[1].src_w || C.s[0].src_h != C.s[1].src_h))
-                    cui_text(ui, "\xC2\xB7 sizes differ, each fitted to the pane", .size = 12, .color = CUI_COLOR_WARNING);
+                    ui_txt(ui, "\xC2\xB7 sizes differ, each fitted to the pane", CUI_FONT_BODY, 12, CUI_COLOR_WARNING, false);
             }
         }
     }

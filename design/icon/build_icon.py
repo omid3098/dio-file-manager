@@ -243,7 +243,7 @@ def main():
         if size >= 32:
             data = make_png8(im, 15, 38, 24, 18)
         else:
-            data = opt_png(im)
+            data = make_png8(im, 14, 34, 20, 16)
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), 6 + 16 * len(SIZES) + len(images))
         images += data
     out_ico.write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + entries + images)

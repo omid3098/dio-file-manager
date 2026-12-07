@@ -254,9 +254,9 @@ static bool drive_meter(cui_ctx *ui, const fs_drive *d) {
     bool hovered = false, show_pct = false;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_left = 68, .pad_right = 20, .pad_top = 11) {
         cui_column(ui, .width = CUI_FILL, .max_width = DRIVE_BAR_MAX, .gap = 10) {
-            cui_row(ui, .width = CUI_FILL) {
+            ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0) {
                 cui_spacer(ui);
-                cui_text(ui, readout, .color = CUI_COLOR_TEXT_SECONDARY);
+                ui_txt(ui, readout, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, false);
             }
             hovered = ui_drive_meter_bar(ui, "used", frac, frac > 0.9f, &show_pct);
         }
@@ -303,14 +303,14 @@ void ui_other_locations(void) {
     hover_drive = -1;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 24, .scroll_y = true, .align = CUI_ALIGN_CENTER) {
         cui_column(ui, .width = CUI_FILL, .max_width = 720, .gap = 8) {
-            cui_text(ui, "Devices", .font = CUI_FONT_MEDIUM, .size = 13, .color = CUI_COLOR_TEXT_SECONDARY);
+            ui_txt(ui, "Devices", CUI_FONT_MEDIUM, 13, CUI_COLOR_TEXT_SECONDARY, false);
             cui_gap(ui, 2);
             for (int i = 0; i < A.drive_n; i++) {
                 cui_push_id_int(ui, i);
                 cui_canvas_result c;
                 bool bar_hovered = false;   /* the meter sits over the row: it takes the pointer from the canvas */
                 if (A.drives[i].total) {
-                    cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(DRIVE_H)) {
+                    ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_PX(DRIVE_H), 0) {
                         c = cui_canvas(ui, "drive", CUI_FILL, CUI_PX(DRIVE_H), paint_drive, &i, sizeof i);
                         bar_hovered = drive_meter(ui, &A.drives[i]);
                     }

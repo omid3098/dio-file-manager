@@ -79,7 +79,7 @@ target_include_directories(dfm-update-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
 target_compile_definitions(dfm-update-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-update-tests PRIVATE /W4 /WX /utf-8)
 target_link_libraries(dfm-update-tests PRIVATE winhttp bcrypt user32 shell32)
-add_test(NAME dfm-update COMMAND dfm-update-tests $<TARGET_FILE:dio-file-manager>)
+add_test(NAME dfm-update COMMAND dfm-update-tests ${DFM_PACKED_EXE})
 find_program(DFM_POWERSHELL powershell)
 if(DFM_POWERSHELL)
   add_test(NAME dfm-install COMMAND "${DFM_POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
@@ -92,7 +92,7 @@ target_include_directories(dfm-defaultfm-tests PRIVATE ../src ${CMAKE_BINARY_DIR
 target_compile_definitions(dfm-defaultfm-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-defaultfm-tests PRIVATE /utf-8)
 target_link_libraries(dfm-defaultfm-tests PRIVATE winhttp bcrypt user32 shell32 ole32 oleaut32 uuid shlwapi advapi32)
-add_test(NAME dfm-defaultfm COMMAND dfm-defaultfm-tests $<TARGET_FILE:dio-file-manager>)
+add_test(NAME dfm-defaultfm COMMAND dfm-defaultfm-tests ${DFM_PACKED_EXE})
 
 add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c)
 target_include_directories(dfm-folderview-tests PRIVATE ../src)
@@ -106,7 +106,7 @@ target_include_directories(dfm-crash-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
 target_compile_definitions(dfm-crash-tests PRIVATE DFM_CRASH_TEST UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-crash-tests PRIVATE /W4 /WX /utf-8)
 target_link_libraries(dfm-crash-tests PRIVATE cui::cui shell32 ole32 uuid)
-add_test(NAME dfm-crash COMMAND dfm-crash-tests $<TARGET_FILE:dio-file-manager>)
+add_test(NAME dfm-crash COMMAND dfm-crash-tests ${DFM_PACKED_EXE})
 
 # Console check, no window: the use checks must never move or hold the real pointer (see tests/README.md).
 find_package(Python3 QUIET COMPONENTS Interpreter)

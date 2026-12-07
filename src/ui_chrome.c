@@ -175,14 +175,15 @@ static header_plan plan_header(void) {
     return hp;
 }
 
-#define EXPAND_(x) x   /* MSVC passes __VA_ARGS__ on as one argument unless it is expanded once more */
-#define ROW(label, ...) menu_row(label, EXPAND_(cui_menu_item(ui, label, __VA_ARGS__)))
+static bool mrow(cui_ctx *ui, const char *label, const char *icon, bool checked, const char *shortcut) {
+    return menu_row(label, cui_menu_item(ui, label, .icon = icon, .checked = checked, .shortcut = shortcut));
+}
 
 static void main_menu(const header_plan *hp) {
     cui_ctx *ui = A.ui;
     int action = 0;
     bool search = hp->tier >= 1;   /* a narrow window is at tier 0: search stays in its header */
-    cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
+    ui_box_s(ui, CUI_STACK, CUI_PX(36), CUI_PX(36), 0) {
         int trigger = ui->node_count;   /* CUI adds the trigger before the popup replaces last_node. */
         bool menu_open = ui_motion_menu_begin(ui, "Main Menu", &(cui_menu_opts){ .icon = CUI_ICON_MENU, .icon_only = true });
         dfm_menu.button = cui_last_rect(ui);
@@ -193,28 +194,24 @@ static void main_menu(const header_plan *hp) {
             menu_rows_begin("menu-scroll");
             cui_column(ui, .id = "menu-scroll", .width = CUI_FILL, .max_height = cui_viewport_size(ui).y - HEADER_H - 24, .scroll_y = true) {
                 if (search) {
-                    if (ROW("Search Current Folder", .icon = CUI_ICON_SEARCH, .shortcut = "Ctrl F", .checked = A.search_open)) action = 1;
+                    if (mrow(ui, "Search Current Folder", CUI_ICON_SEARCH, A.search_open, "Ctrl F")) action = 1;
+                    cui_menu_separator(ui);
                 }
-                if (search) cui_menu_separator(ui);
                 cui_menu_label(ui, "Theme");
-                if (ROW("System", .icon = CUI_ICON_MONITOR, .checked = A.theme_pref == 0)) action = 2;
-                if (ROW("Light", .icon = CUI_ICON_SUN, .checked = A.theme_pref == 1)) action = 3;
-                if (ROW("Dark", .icon = CUI_ICON_MOON, .checked = A.theme_pref == 2)) action = 4;
+                if (mrow(ui, "System", CUI_ICON_MONITOR, A.theme_pref == 0, NULL)) action = 2;
+                if (mrow(ui, "Light", CUI_ICON_SUN, A.theme_pref == 1, NULL)) action = 3;
+                if (mrow(ui, "Dark", CUI_ICON_MOON, A.theme_pref == 2, NULL)) action = 4;
                 cui_menu_separator(ui);
-                if (ROW("Show Hidden Files", .icon = CUI_ICON_EYE, .checked = A.show_hidden, .shortcut = "Ctrl H")) {
-                    action = 5;
-                }
-                if (ROW("Show App Icons", .icon = CUI_ICON_GRID_3X3, .checked = A.show_app_icons)) action = 10;
-                if (ROW("Match Across Keyboards", .icon = CUI_ICON_KEYBOARD, .checked = fsearch_cross())) action = 6;
+                if (mrow(ui, "Show Hidden Files", CUI_ICON_EYE, A.show_hidden, "Ctrl H")) action = 5;
+                if (mrow(ui, "Show App Icons", CUI_ICON_GRID_3X3, A.show_app_icons, NULL)) action = 10;
+                if (mrow(ui, "Match Across Keyboards", CUI_ICON_KEYBOARD, fsearch_cross(), NULL)) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
                 cui_menu_separator(ui);
                 /* the blank shortcut keeps room for the switch */
-                if (ROW("Use as Default File Manager", .icon = CUI_ICON_FOLDER_OPEN, .checked = dfm_menu.on)) {
-                    action = 7;
-                }
+                if (mrow(ui, "Use as Default File Manager", CUI_ICON_FOLDER_OPEN, dfm_menu.on, NULL)) action = 7;
                 cui_menu_separator(ui);
-                if (ui_crash_available() && ROW("Crash Report\xE2\x80\xA6", .icon = CUI_ICON_FILE_TEXT)) action = 9;
-                if (ROW(ui_update_label(), .icon = CUI_ICON_DOWNLOAD)) action = 8;
+                if (ui_crash_available() && mrow(ui, "Crash Report\xE2\x80\xA6", CUI_ICON_FILE_TEXT, false, NULL)) action = 9;
+                if (mrow(ui, ui_update_label(), CUI_ICON_DOWNLOAD, false, NULL)) action = 8;
                 dfm_menu.item = cui_get_rect(ui, cui_make_id(ui, "Use as Default File Manager"));   /* a menu item does not set the last rect */
             }
             cui_menu_end(ui);
@@ -441,7 +438,7 @@ void ui_sidebar_places(void) {
             sidebar_leaf(p, leaf, sizeof leaf);
             ui_fit_name(leaf, name_w, 14.0f, label);
             cui_push_id_int(ui, 1000 + i);
-            cui_row(ui, .width = CUI_FILL, .gap = 0) {
+            ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0) {
                 if (gone) ui_node_opacity(0.5f);
                 if (place_row(label, CUI_ICON_FOLDER, A.loc == LOC_FOLDER && sidebar_same_path(A.path, p))) app_navigate(p);
                 cui_tooltip(ui, p);
@@ -461,8 +458,8 @@ void ui_sidebar_places(void) {
             drive_key(&A.drives[i], key);
             if (sidebar_is_hidden(key)) continue;
             cui_push_id_int(ui, i);
-            cui_row(ui, .width = CUI_FILL, .gap = 0) {
-                cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL) {
+            ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0) {
+                ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_FIT, 0) {
                     float chip_w = ui_growth_prepare(&A.drives[i], name_w - 56);   /* shorten the chip before the drive's identity */
                     char dlabel[UI_NAME_BYTES];
                     if (chip_w > 0) {
@@ -485,8 +482,8 @@ void ui_sidebar_places(void) {
                     ui_growth_draw(&A.drives[i], pane.w > 0 ? pane.w : 240.0f);
                 }
                 if (A.drives[i].type == DRIVE_REMOVABLE) {
-                    cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(36), .height = CUI_PX(36)) {
-                        bool clicked = cui_icon_button(ui, "", .tooltip = "Eject Drive", .disabled = eject.thread != NULL);
+                    ui_box_s(ui, CUI_STACK, CUI_PX(36), CUI_PX(36), 0) {
+                        bool clicked = ui_ibtn(ui, "", "Eject Drive", NULL, false, eject.thread != NULL, (cui_color){0});
                         eject.buttons[i] = cui_last_rect(ui);
                         cui_canvas_result icon = cui_canvas(ui, "ejecticon", CUI_FILL, CUI_FILL, paint_eject, NULL, 0);
                         if ((clicked || icon.clicked) && !eject.thread) {
@@ -731,13 +728,13 @@ static void view_options_menu(cui_placement where) {
     menu_rows_begin("view-scroll");
     cui_menu_label(ui, "Sort by");
     for (int i = 0; i < 4; i++)
-        if (ROW(KEYS[i], .checked = A.sort_key == i)) app_set_sort(i, A.sort_desc);
+        if (mrow(ui, KEYS[i], NULL, A.sort_key == i, NULL)) app_set_sort(i, A.sort_desc);
     cui_menu_separator(ui);
-    if (ROW("Reversed Order", .checked = A.sort_desc)) app_set_sort(A.sort_key, !A.sort_desc);
-    if (ROW("Show Hidden Files", .checked = A.show_hidden, .shortcut = "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
+    if (mrow(ui, "Reversed Order", NULL, A.sort_desc, NULL)) app_set_sort(A.sort_key, !A.sort_desc);
+    if (mrow(ui, "Show Hidden Files", NULL, A.show_hidden, "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
     if (!ui_tree_shown() && app_loc_key() && (A.view_own || A.view_diff_default)) {
         cui_menu_separator(ui);
-        cui_row(ui, .width = CUI_FILL, .gap = 8) {
+        ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
             if (A.view_diff_default) {
                 if (cui_button(ui, "Set as Default", .variant = CUI_BUTTON_SECONDARY, .width = CUI_FILL)) {
                     app_set_view_as_default();
@@ -761,9 +758,9 @@ static void view_options_menu(cui_placement where) {
 /* Back and Forward, in the header of a wide window and in the bottom bar of a narrow one. */
 static void history_buttons(cui_color dim) {
     cui_ctx *ui = A.ui;
-    if (cui_icon_button(ui, CUI_ICON_CHEVRON_LEFT, .tooltip = "Back", .shortcut = "Alt Left", .disabled = A.hist_pos <= 0, .color = dim)) app_back();
+    if (ui_ibtn(ui, CUI_ICON_CHEVRON_LEFT, "Back", "Alt Left", false, A.hist_pos <= 0, dim)) app_back();
     chrome_nodrag_last();
-    if (cui_icon_button(ui, CUI_ICON_CHEVRON_RIGHT, .tooltip = "Forward", .shortcut = "Alt Right", .disabled = A.hist_pos >= A.hist_n - 1, .color = dim)) app_forward();
+    if (ui_ibtn(ui, CUI_ICON_CHEVRON_RIGHT, "Forward", "Alt Right", false, A.hist_pos >= A.hist_n - 1, dim)) app_forward();
     chrome_nodrag_last();
 }
 
@@ -809,7 +806,7 @@ void ui_content_header(void) {
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(HEADER_H), .pad_x = 8, .gap = 4) {
         cui_color dim = chrome_icon_color();
         if (app_is_narrow()) {
-            if (cui_icon_button(ui, CUI_ICON_PANEL_LEFT, .tooltip = "Sidebar", .color = dim)) A.sidebar_open = true;
+            if (ui_ibtn(ui, CUI_ICON_PANEL_LEFT, "Sidebar", NULL, false, false, dim)) A.sidebar_open = true;
             chrome_nodrag_last();
         }
         if (!hp.bottom) history_buttons(dim);
@@ -817,7 +814,7 @@ void ui_content_header(void) {
         int n = build_segments(&home_first);
         /* The path bar and the search field take the width between Forward and the actions, less some empty header to drag the
          * window by, and shrink first when the header is tight (plan_header keeps the window buttons inside the window). */
-        cui_row(ui, .width = CUI_PX(hp.path_w), .gap = 4) {
+        ui_box_s(ui, CUI_ROW, CUI_PX(hp.path_w), CUI_FIT, 4) {
         if (search_hdr.gen)
             ui_motion_inline_begin(ui, &search_hdr.motion, search_hdr.gen, UI_MOTION_SEARCH_S, UI_MOTION_SEARCH_A0, 0);
         if (A.search_open) {   /* the search field takes the place of the path bar */
@@ -874,7 +871,7 @@ void ui_content_header(void) {
         cui_spacer(ui);
         act_job_button();
         if (hp.tier < 1) {
-            if (cui_icon_button(ui, CUI_ICON_SEARCH, .tooltip = "Search", .shortcut = "Ctrl F", .selected = A.search_open, .color = dim)) app_set_search_open(!A.search_open);
+            if (ui_ibtn(ui, CUI_ICON_SEARCH, "Search", "Ctrl F", A.search_open, false, dim)) app_set_search_open(!A.search_open);
             chrome_nodrag_last();
         }
         if (!hp.bottom) view_options_menu(CUI_PLACE_BOTTOM_END);
@@ -1062,13 +1059,16 @@ bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) st->key_show = false;
     }
     cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
+    cui_rect pr = cui__prev_rect(ui, id);
+    float fill_w = pr.w * cui__clampf(frac, 0.0f, 1.0f);
+    bool over_fill = r.hovered && pr.w > 0 && fill_w > 0 && ui->mx >= pr.x && ui->mx < pr.x + fill_w;
     int i = cui__leaf(ui, id, CUI_FILL, CUI_PX(8));
     ui->nodes[i].self_align = CUI_ALIGN_STRETCH;
     cui__mark_interactive(ui, i, CUI_IF_FOCUSABLE);
     pbar_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->v = frac; p->focus = st->focus; p->danger = danger;
     ui->nodes[i].paint = paint_pbar; ui->nodes[i].paint_data = p;
-    if (show_pct) *show_pct = r.hovered || st->key_show;
+    if (show_pct) *show_pct = over_fill || st->key_show;
     return r.hovered;
 }
 
@@ -1146,6 +1146,19 @@ bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_
     return cui_button(ui, label, .variant = var, .size = sz, .disabled = disabled);
 }
 
+bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color) {
+    return cui_icon_button(ui, icon, .tooltip = tip, .shortcut = shortcut, .selected = selected, .disabled = disabled, .color = color);
+}
+
+void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap) {
+    cui_text(ui, s, .font = font, .size = size, .color = col, .nowrap = nowrap);
+}
+
+void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap) {
+    cui_box b = { .dir = dir, .width = w, .height = h, .gap = gap };
+    cui_box_begin(ui, &b);
+}
+
 void ui_vlist_end(cui_ctx *ui) {
     cui__close(ui);
     if (ui->vl_depth > 0) {
@@ -1168,7 +1181,7 @@ void ui_loading_view(void) {
 
 /* The shapes in the form of the current view, at the given opacity (below 1: fading out under the items that replace them). */
 void ui_loading_shapes(float alpha) {
-    cui_box(A.ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_FILL) {
+    ui_box_s(A.ui, CUI_STACK, CUI_FILL, CUI_FILL, 0) {
         if (alpha < 1) ui_node_opacity(alpha);
         if (A.zoom == Z_LIST) ui_columns_skeleton();
         else if (A.view == VIEW_GRID) ui_grid_skeleton();
@@ -1297,7 +1310,7 @@ void ui_status_pill(void) {
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_END, .justify = CUI_JUSTIFY_END, .pad = PILL_PAD) {
         cui_row(ui, .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .elevation = CUI_ELEVATION_FLOATING, .pad_x = 14, .pad_y = 8, .max_width = pill_room() + 30.0f) {
-            cui_text(ui, buf, .nowrap = true);
+            ui_txt(ui, buf, CUI_FONT_BODY, 0, (cui_color){0}, true);
         }
         if (toast_lift > 0.5f) cui_gap(ui, toast_lift);
         /* Where the pill is drawn, from its own parts (the row's rect is not kept): the text and 14 + 1 px / 8 + 1 px around it, in the

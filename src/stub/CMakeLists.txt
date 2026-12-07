@@ -7,7 +7,7 @@ foreach(_var CMAKE_C_FLAGS CMAKE_C_FLAGS_DEBUG CMAKE_C_FLAGS_RELWITHDEBINFO CMAK
 endforeach()
 
 add_executable(dfm-stub stub.c)
-target_compile_options(dfm-stub PRIVATE /O1 /Os /Ob0 /GS- /Oi- /Gy /Zl /W4)
+target_compile_options(dfm-stub PRIVATE /O1 /Os /Ob1 /GS- /Oi- /Gy /Zl /W4)
 target_link_options(dfm-stub PRIVATE /NODEFAULTLIB /SUBSYSTEM:WINDOWS /ENTRY:stub_entry
   /MERGE:.stbd=.text /OPT:REF /OPT:ICF /DEBUG:NONE /INCREMENTAL:NO)
 set_target_properties(dfm-stub PROPERTIES

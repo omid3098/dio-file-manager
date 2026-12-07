@@ -125,12 +125,12 @@ static void popover(const fs_drive *d, int L) {
     cui_popover_open(ui, "growth");
     if (ui_motion_popover_begin(ui, "growth", &(cui_popover_opts){ .placement = CUI_PLACE_RIGHT_START, .width = 360, .pad = 16 },
                                 UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
-        cui_column(ui, .width = CUI_FILL, .gap = 16) {
-            cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                cui_text(ui, big, .size = 28, .font = CUI_FONT_MEDIUM);
-                cui_text(ui, S.pop_since, .color = CUI_COLOR_TEXT_SECONDARY);
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 16) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
+                ui_txt(ui, big, CUI_FONT_MEDIUM, 28, (cui_color){0}, false);
+                ui_txt(ui, S.pop_since, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, false);
             }
-            cui_column(ui, .width = CUI_FILL, .gap = 8) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
                 int64_t top = v->n ? v->rows[0].bytes : 1;
                 for (int i = 0; i < v->n; i++) {
                     char label[420], amt[32], full[420];
@@ -140,12 +140,12 @@ static void popover(const fs_drive *d, int L) {
                     fs_format_size(sz, sizeof sz, (uint64_t)v->rows[i].bytes);
                     snprintf(amt, sizeof amt, "+%s", sz);
                     cui_push_id_int(ui, i);
-                    cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                        cui_row(ui, .width = CUI_FILL, .gap = 8) {
+                    ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
+                        ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
                             if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .tooltip = full)) pick = i;
                             S.row[S.rows_n++] = cui_last_rect(ui);
                             cui_spacer(ui);
-                            cui_text(ui, amt, .nowrap = true, .font = CUI_FONT_MEDIUM);
+                            ui_txt(ui, amt, CUI_FONT_MEDIUM, 0, (cui_color){0}, true);
                         }
                         ui_progress_bar(ui, (float)v->rows[i].bytes / (float)top, 3, false);
                     }
@@ -159,7 +159,7 @@ static void popover(const fs_drive *d, int L) {
                 snprintf(loss, sizeof loss, "%s", sz);
                 char line[480];
                 snprintf(line, sizeof line, "Also shrank: %s \xE2\x88\x92%s", label, loss);
-                cui_text(ui, line, .size = 12, .color = CUI_COLOR_TEXT_MUTED);
+                ui_txt(ui, line, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
             }
         }
         cui_popover_end(ui);

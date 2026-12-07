@@ -26,6 +26,9 @@ KERNEL32_FUNCS = [
     b'VirtualFree',
     b'FlushInstructionCache',
     b'ExitProcess',
+    b'CreateThread',
+    b'WaitForSingleObject',
+    b'CloseHandle',
 ]
 
 PAGE_READONLY = 0x02
@@ -505,7 +508,7 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
     assert (sec_by_name['.text']['va'] < sec_by_name['.rdata']['va'] <
             sec_by_name['.data']['va'] < sec_by_name['.pdata']['va'] <
             sec_by_name['.rsrc']['va']), 'Unexpected PE section virtual address order'
-    for idx in (0, 9, 13, 14):
+    for idx in (0, 9, 14):
         assert pe['dirs'][idx][1] == 0, f'Unsupported PE DataDirectory[{idx}] size={pe["dirs"][idx][1]}'
 
     # 1. Split .text into instruction stream + 32-bit streams + 8-bit streams and verify 100% lossless round-trip
@@ -553,6 +556,13 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
             rdata_mut[rel:rel + dbg_sz] = b'\0' * dbg_sz
     if rsds_record:
         assert rsds_record.startswith(b'RSDS'), 'Invalid RSDS CodeView debug record'
+
+    # Zero unused Load Config table inside .rdata (DataDirectory[10] is cleared in output PE).
+    lc_rva, lc_sz = pe['dirs'][10]
+    if lc_rva and lc_sz:
+        rel = lc_rva - rdata_sec['va']
+        if 0 <= rel and rel + lc_sz <= len(rdata_mut):
+            rdata_mut[rel:rel + lc_sz] = b'\0' * lc_sz
 
     # 4. Prepare .data (trim trailing zeroes; OS demand-zeroes virtual pages)
     data_sec = sec_by_name['.data']
