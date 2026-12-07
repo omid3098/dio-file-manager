@@ -15,7 +15,6 @@
 #include "ui_motion.h"
 #include "growth.h"
 #include "keymatch.h"
-#include "agent.h"
 #include "shell.h"
 #include "starred.h"
 #include "sidebar.h"
@@ -281,7 +280,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (prompt && (m == WM_ACTIVATE || m == WM_SETFOCUS || m == WM_KILLFOCUS))
         ui_delete_prompt_discard_input(A.ui);
     if (m == WM_CHAR && w == VK_SPACE && repeat && (prompt || block_space_repeat)) return 0;
-    if (m == WM_KEYDOWN && w == VK_TAB && ui_ghost_grab_tab()) return 0;
     bool key_down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
     bool key_up = m == WM_KEYUP || m == WM_SYSKEYUP;
     if (prompt && key_down && (w == VK_TAB || w == VK_LEFT || w == VK_RIGHT)) delete_focus_moved = true;
@@ -531,7 +529,7 @@ void app_navigate(const char *target) {
         if (!fs_is_dir(entry)) {
             char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
             dlg_path_fit(entry, d, sizeof d);
-            cui_toast(A.ui, "That folder does not exist", .description = d, .tone = CUI_TONE_WARNING);
+            ui_toast_s("That folder does not exist", d, CUI_TONE_WARNING, 0);
             return;
         }
     }
@@ -937,7 +935,6 @@ static void frame(void) {
                     app_count_selection();
                     if (!cmp_open()) ui_status_pill();
                     act_frame();
-                    ui_ghost_frame();
                     views_frame();
                 }
             }
@@ -1037,10 +1034,10 @@ void app_toggle_default_fm(void) {
     wchar_t extra[FS_PATH_MAX + 32] = L"";
     if (want && test_base[0]) _snwprintf_s(extra, FS_PATH_MAX + 32, _TRUNCATE, L"--test-state \"%s\"", test_base);
     ok = want ? defaultfm_enable(extra) : defaultfm_disable();
-    if (!ok) cui_toast(A.ui, want ? "Could not turn on the default file manager" : "Could not turn off the default file manager",
-                       .description = "Windows refused the change.", .tone = CUI_TONE_DANGER);
-    else if (want) cui_toast(A.ui, "Dio File Manager is now the default", .description = "Folders open here. Win+E works after you sign out and back in.", .tone = CUI_TONE_SUCCESS);
-    else cui_toast(A.ui, "Windows Explorer is the default again", .tone = CUI_TONE_SUCCESS);
+    if (!ok) ui_toast_s(want ? "Could not turn on the default file manager" : "Could not turn off the default file manager",
+                        "Windows refused the change.", CUI_TONE_DANGER, 0);
+    else if (want) ui_toast_s("Dio File Manager is now the default", "Folders open here. Win+E works after you sign out and back in.", CUI_TONE_SUCCESS, 0);
+    else ui_toast_s("Windows Explorer is the default again", NULL, CUI_TONE_SUCCESS, 0);
 }
 
 static void json_text(FILE *f, const char *s) {
@@ -1133,8 +1130,6 @@ static void test_snapshot(const char *base) {
     json_text(f, A.drive_n ? A.drives[0].root : "");
     act_test_snapshot(f);
     fprintf(f, ",\"delete_title\":"); json_text(f, ui_delete_prompt_title(A.ui));
-    ui_ghost_snapshot(f);
-    ui_what_snapshot(f);
     dnd_snapshot(f);
     act_jobs_snapshot(f);
     ui_sidebar_snapshot(f);
@@ -1312,8 +1307,6 @@ int main(void) {
         shell_test_log(opened);
         clip_test_handshake(getenv("DFM_TEST_CLIP_HANDSHAKE"));
         recent_test_source(getenv("DFM_TEST_RECENT"));
-        agent_test_hooks(getenv("DFM_TEST_AGENT"), getenv("DFM_TEST_NO_AGENTS") != NULL);
-        if (getenv("DFM_TEST_AGENT_TIMEOUT_MS")) agent_test_timeout((unsigned)atoi(getenv("DFM_TEST_AGENT_TIMEOUT_MS")));
         fs_test_drives(getenv("DFM_TEST_DRIVES"), getenv("DFM_TEST_EJECT_LOG"));
         if (getenv("DFM_TEST_LIST_DELAY_MS")) fs_test_list_delay((unsigned)atoi(getenv("DFM_TEST_LIST_DELAY_MS")));
     }

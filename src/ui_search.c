@@ -131,7 +131,8 @@ static bool chip_shown;
 static cui_rect chip_x;   /* the x of the pill, for real-input checks */
 bool fsearch_chip_shown(void) { return chip_shown; }
 void fsearch_chip_snapshot(FILE *f) {
-    fprintf(f, ",\"chip\":%d,\"chip_x\":[%.2f,%.2f,%.2f,%.2f]", chip_shown, chip_x.x, chip_x.y, chip_x.w, chip_x.h);
+    fprintf(f, ",\"chip\":%d", chip_shown);
+    ui_snap_rect(f, "chip_x", chip_x);
 }
 
 static bool chip_wanted(void) {
@@ -233,7 +234,7 @@ void fsearch_empty_view(void) {
     cui_ctx *ui = A.ui;
     if (fsearch_running()) {
         cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 14) {
-            cui_spinner(ui, 32, .style = CUI_SPINNER_RADAR, .color = CUI_COLOR_ACCENT);
+            ui_radar_spinner(ui, 32);
             cui_text(ui, "Searching\xE2\x80\xA6", .color = CUI_COLOR_TEXT_SECONDARY, .align = CUI_TEXT_CENTER, .width = CUI_FILL);
         }
         return;

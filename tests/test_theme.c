@@ -23,9 +23,6 @@ static cui_font font_memory(cui_ctx *ui, const void *data, size_t size, bool cop
 }
 static void font_role(cui_ctx *ui, cui_font role, cui_font font) { (void)ui; if (role == CUI_FONT_BODY) body_slot = font; }
 static void font_fallback(cui_ctx *ui, cui_font role, cui_font font) { (void)ui; (void)role; (void)font; }
-const unsigned char cui_font_lucide[] = {0};
-const unsigned int cui_font_lucide_size = 1, cui_font_lucide_packed = 1;
-size_t cui__inflate(const void *src, size_t size, void *dst, size_t cap) { (void)src; (void)size; (void)dst; return cap; }
 
 #define SHGetKnownFolderPath known_folder
 #define GetWindowsDirectoryW windows_directory

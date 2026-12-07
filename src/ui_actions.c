@@ -63,7 +63,7 @@ static struct {
     char **delete_paths;
     size_t delete_n;
 
-    int undo_toast;
+    int undo_toast1;               /* toast id + 1, 0 = none */
     HANDLE undo_thread;
     volatile LONG undo_state;      /* 0 idle, 1 running, 2 done */
     HRESULT undo_hr;
@@ -81,7 +81,7 @@ static struct {
     bool reselect_reveal;          /* the item to reselect also scrolls into view (Open File Location) */
     unsigned reselect_gen;         /* ...and belongs to the listing of that navigation only */
     const char *lnk_last;          /* "opened" or "missing": the last answer, for the test state */
-} G = { .undo_toast = -1 };
+} G;
 
 /* ---- small helpers ---- */
 
@@ -106,7 +106,7 @@ static void error_text(DWORD code, const char *path, char *out, size_t cap) {
 static void toast_error(const char *title, DWORD code, const char *path) {
     char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
     error_text(code, path, d, sizeof d);
-    cui_toast(A.ui, title, .description = d, .tone = CUI_TONE_DANGER, .duration = 7);
+    ui_toast_s(title, d, CUI_TONE_DANGER, 7);
 }
 
 static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && A.list && fs_list_state(A.list) == FS_DONE; }
@@ -238,7 +238,7 @@ static void job_done(file_job *j) {
         char t[DLG_TOAST_TITLE_CAP];   /* the name gives way so " moved to Trash" fits what CUI keeps */
         if (j->n == 1) dlg_quoted_leaf(j->first, " moved to Trash", t, sizeof t);
         else snprintf(t, sizeof t, trashed == 1 ? "%u item moved to Trash" : "%u items moved to Trash", trashed);
-        G.undo_toast = cui_toast(A.ui, t, .action = "Undo", .show_timer = true, .duration = 8);
+        G.undo_toast1 = cui_toast(A.ui, t, .action = "Undo", .show_timer = true, .duration = 8) + 1;
     }
     /* a move (a drop on a folder, Recent, Starred or a search result too) takes its items from where the window may be showing them */
     bool left_view = kind == OPS_MOVE && A.loc != LOC_OTHER && (A.loc != LOC_FOLDER || A.searching || same_dir(j->src, A.path));
@@ -340,8 +340,6 @@ static void do_trash(bool keyboard) {
     free_paths(p, n);
 }
 
-void act_trash_selection(void) { do_trash(false); }
-
 static void ask_delete_forever(void) {
     if (A.loc == LOC_TRASH) { views_ask_delete(true); return; }
     if (!files_view() || A.sel_n == 0 || A.loc == LOC_RECENT) return;
@@ -389,7 +387,7 @@ static void open_selected(void) {
     } else if (unassoc_n > 1) {
         char detail[96];
         snprintf(detail, sizeof detail, "%zu files have no default app. Open one file to choose an app.", unassoc_n);
-        cui_toast(A.ui, "No default app", .description = detail, .tone = CUI_TONE_WARNING, .duration = 7);
+        ui_toast_s("No default app", detail, CUI_TONE_WARNING, 7);
     }
     if (failed) toast_error("Could not open the file", (DWORD)error, failed);
     free(first_target);
@@ -439,7 +437,7 @@ static void open_file_location(void) {
     G.lnk_check = shortcut_check_start(shortcut_target(G.lnk_read));
     G.lnk_gen = A.nav_gen; G.lnk_searching = A.searching;
     snprintf(G.lnk_query, sizeof G.lnk_query, "%s", A.search);
-    if (!G.lnk_check) cui_toast(A.ui, "Can't find the item this shortcut points to.", .tone = CUI_TONE_DANGER, .duration = 7);
+    if (!G.lnk_check) ui_toast_s("Can't find the item this shortcut points to.", NULL, CUI_TONE_DANGER, 7);
 }
 
 /* Every frame: when the target answered, open its folder with it selected, or say it is gone. */
@@ -452,7 +450,7 @@ static void lnk_poll(void) {
     if (!same_place) { shortcut_release(j); return; }   /* the user went elsewhere, left and came back, or searched, while an offline path was slow */
     G.lnk_last = shortcut_exists(j) ? "opened" : "missing";
     if (!shortcut_exists(j)) {
-        cui_toast(A.ui, "Can't find the item this shortcut points to.", .tone = CUI_TONE_DANGER, .duration = 7);
+        ui_toast_s("Can't find the item this shortcut points to.", NULL, CUI_TONE_DANGER, 7);
     } else {
         char folder[FS_PATH_MAX], leaf[FS_PATH_MAX];
         shortcut_place(shortcut_input(j), folder, sizeof folder, leaf, sizeof leaf);
@@ -499,22 +497,6 @@ void act_rename(void) {
     const char *dot = strrchr(nm, '.');
     if (!(app_item(i)->flags & FS_DIR) && dot && dot != nm) stem = (int)(dot - nm);
     begin_popover(POP_RENAME, nm, p, 0, stem);
-    ui_ghost_f2(p, nm);   /* only when an agent is chosen and the name looks machine-made; never opens the picker */
-}
-
-/* A click on a grey suggestion: the rename box opens on that name for the file under it. */
-void act_rename_edit(const char *old_name, const char *suggestion) {
-    if (!in_folder()) return;
-    for (int i = 0; i < A.vis_n; i++) if (!_stricmp(app_item_name(i), old_name)) {
-        char p[FS_PATH_MAX];
-        app_path_of(i, p, sizeof p);
-        int len = (int)strlen(suggestion), stem = len;
-        const char *dot = strrchr(suggestion, '.');
-        if (!(app_item(i)->flags & FS_DIR) && dot && dot != suggestion) stem = (int)(dot - suggestion);
-        begin_popover(POP_RENAME, old_name, p, 0, stem);
-        snprintf(G.name, sizeof G.name, "%s", suggestion);
-        return;
-    }
 }
 
 void act_new_folder(void) {
@@ -578,7 +560,6 @@ void act_keys(int delete_mods) {
     cui_ctx *ui = A.ui;
     if (act_modal_open()) return;
     if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_F2) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_C) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_X) || cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_V)) ui_crash_note(CR_KEY_ACT, 0, 0);
-    ui_ghost_keys();
     if (cui_key_pressed(ui, CUI_KEY_F2)) act_rename();
     if (cui_shortcut(ui, CUI_MOD_CTRL | CUI_MOD_SHIFT, CUI_KEY_N)) act_new_folder();
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_C)) do_copy(false);
@@ -591,7 +572,7 @@ void act_keys(int delete_mods) {
     }
     if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) properties(A.sel_n > 0);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_D) && !cui_wants_keyboard(ui) && A.loc == LOC_FOLDER && !A.searching) app_sidebar_add(A.path);   /* GNOME's Add to Bookmarks */
-    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast >= 0 && !ui_ghost_took_undo()) { cui_toast_dismiss(ui, G.undo_toast); G.undo_toast = -1; start_undo(); }
+    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast1 > 0) { cui_toast_dismiss(ui, G.undo_toast1 - 1); G.undo_toast1 = 0; start_undo(); }
 }
 
 /* Call at the start of each frame: a new right click has no item until a view claims it. */
@@ -605,58 +586,50 @@ static enum ctx_act menu_items(bool *keyboard) {
     if (A.loc == LOC_TRASH) return views_trash_menu(G.ctx_item, keyboard);
     if (A.loc == LOC_FRESH) {
         if (G.ctx_item && A.sel_n > 0) {
-            if (ctxmenu_item(ui, "Open Folder", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter", .disabled = A.sel_n != 1)) act = CTX_OPEN;
-            if (ctxmenu_item(ui, "Move New Files to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_FRESH_TRASH;
-        } else if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+            if (ui_cmi("Open Folder", CUI_ICON_FOLDER_OPEN, "Enter", A.sel_n != 1)) act = CTX_OPEN;
+            if (ui_cmi("Move New Files to Trash", CUI_ICON_TRASH_2, "Delete", false)) act = CTX_FRESH_TRASH;
+        } else if (ui_cmi("Select All", CUI_ICON_CHECK_CHECK, "Ctrl A", A.vis_n == 0)) act = CTX_SELECT_ALL;
         return act;
     }
     bool folder_ok = in_folder();
     bool virt = A.loc != LOC_FOLDER || A.searching;   /* Recent, Starred or search results: items from many folders */
     if (G.ctx_item && A.sel_n > 0) {
         bool one = A.sel_n == 1;
-        if (ctxmenu_item(ui, "Open", .icon = CUI_ICON_FOLDER_OPEN, .shortcut = "Enter")) act = CTX_OPEN;
-        if (ctxmenu_item(ui, "Open With\xE2\x80\xA6", .icon = CUI_ICON_EXTERNAL_LINK, .disabled = !one)) act = CTX_OPEN_WITH;
-        if (cmp_can_open() && ctxmenu_item(ui, "Compare Pictures", .icon = CUI_ICON_LAYERS)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
-        if (lnk_item_shown() && ctxmenu_item(ui, "Open File Location", .icon = CUI_ICON_ARROW_UP_RIGHT)) act = CTX_OPEN_FILE_LOC;
-        if (virt && ctxmenu_item(ui, "Open Item Location", .icon = CUI_ICON_MAP_PIN, .disabled = !one)) act = CTX_OPEN_ITEM_LOC;
+        if (ui_cmi("Open", CUI_ICON_FOLDER_OPEN, "Enter", false)) act = CTX_OPEN;
+        if (ui_cmi("Open With\xE2\x80\xA6", CUI_ICON_EXTERNAL_LINK, NULL, !one)) act = CTX_OPEN_WITH;
+        if (cmp_can_open() && ui_cmi("Compare Pictures", CUI_ICON_LAYERS, NULL, false)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
+        if (lnk_item_shown() && ui_cmi("Open File Location", CUI_ICON_ARROW_UP_RIGHT, NULL, false)) act = CTX_OPEN_FILE_LOC;
+        if (virt && ui_cmi("Open Item Location", CUI_ICON_MAP_PIN, NULL, !one)) act = CTX_OPEN_ITEM_LOC;
         cui_menu_separator(ui);
-        if (!virt && ctxmenu_item(ui, "Cut", .icon = CUI_ICON_SCISSORS, .shortcut = "Ctrl X")) act = CTX_CUT;
-        if (ctxmenu_item(ui, "Copy", .icon = CUI_ICON_COPY, .shortcut = "Ctrl C")) act = CTX_COPY;
+        if (!virt && ui_cmi("Cut", CUI_ICON_SCISSORS, "Ctrl X", false)) act = CTX_CUT;
+        if (ui_cmi("Copy", CUI_ICON_COPY, "Ctrl C", false)) act = CTX_COPY;
         cui_menu_separator(ui);
-        if (!virt && ctxmenu_item(ui, "Rename\xE2\x80\xA6", .icon = CUI_ICON_PENCIL, .shortcut = "F2", .disabled = !one)) act = CTX_RENAME;
-        if (!virt && ctxmenu_submenu_begin(ui, "AI")) {
-            char sl[96];
-            ui_ghost_menu_label(sl, sizeof sl);
-            if (ctxmenu_item(ui, sl, .icon = CUI_ICON_SPARKLES, .shortcut = "Ctrl Shift R")) act = CTX_AI_SUGGEST;
-            if (ctxmenu_item(ui, "What is this", .icon = CUI_ICON_INFO, .disabled = !one)) act = CTX_AI_WHAT;
-            if (ctxmenu_item(ui, "Why is this here?", .icon = CUI_ICON_SPARKLES, .shortcut = "?", .disabled = !one)) act = CTX_AI_WHY;
-            ctxmenu_end(ui);
-        }
-        if (A.loc != LOC_RECENT && ctxmenu_item(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete")) act = CTX_TRASH;
-        if (A.loc == LOC_RECENT && ctxmenu_item(ui, "Remove from Recent", .icon = CUI_ICON_X)) act = CTX_REMOVE_RECENT;
+        if (!virt && ui_cmi("Rename\xE2\x80\xA6", CUI_ICON_PENCIL, "F2", !one)) act = CTX_RENAME;
+        if (A.loc != LOC_RECENT && ui_cmi("Move to Trash", CUI_ICON_TRASH_2, "Delete", false)) act = CTX_TRASH;
+        if (A.loc == LOC_RECENT && ui_cmi("Remove from Recent", CUI_ICON_X, NULL, false)) act = CTX_REMOVE_RECENT;
         cui_menu_separator(ui);
-        if (ctxmenu_item(ui, app_selection_all_starred() ? "Unstar" : "Star", .icon = CUI_ICON_STAR)) act = CTX_STAR;
+        if (ui_cmi(app_selection_all_starred() ? "Unstar" : "Star", CUI_ICON_STAR, NULL, false)) act = CTX_STAR;
         int sel0 = one ? first_selected() : -1;
         if (sel0 >= 0 && (app_item(sel0)->flags & FS_DIR)) {
             char fp[FS_PATH_MAX];
             app_path_of(sel0, fp, sizeof fp);
-            if (!app_sidebar_has(fp) && ctxmenu_item(ui, "Add to Sidebar", .icon = CUI_ICON_BOOKMARK)) act = CTX_ADD_SIDEBAR;
+            if (!app_sidebar_has(fp) && ui_cmi("Add to Sidebar", CUI_ICON_BOOKMARK, NULL, false)) act = CTX_ADD_SIDEBAR;
         }
-        if (ctxmenu_item(ui, "Copy Path", .icon = CUI_ICON_LINK, .disabled = !one)) act = CTX_COPY_PATH;
+        if (ui_cmi("Copy Path", CUI_ICON_LINK, NULL, !one)) act = CTX_COPY_PATH;
         if (G.shell_allowed) ctxmenu_shell_more();
-        if (ctxmenu_item(ui, "Properties", .icon = CUI_ICON_INFO, .shortcut = "Alt Enter", .disabled = !one)) act = CTX_PROPS;
+        if (ui_cmi("Properties", CUI_ICON_INFO, "Alt Enter", !one)) act = CTX_PROPS;
     } else if (virt) {
-        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ui_cmi("Select All", CUI_ICON_CHECK_CHECK, "Ctrl A", A.vis_n == 0)) act = CTX_SELECT_ALL;
     } else {
         bool can_paste = folder_ok && IsClipboardFormatAvailable(CF_HDROP);
-        if (ctxmenu_item(ui, "New Folder", .icon = CUI_ICON_PLUS, .shortcut = "Ctrl Shift N", .disabled = !folder_ok)) act = CTX_NEW_FOLDER;
-        if (ctxmenu_item(ui, "Paste", .icon = CUI_ICON_CLIPBOARD, .shortcut = "Ctrl V", .disabled = !can_paste)) act = CTX_PASTE;
+        if (ui_cmi("New Folder", CUI_ICON_PLUS, "Ctrl Shift N", !folder_ok)) act = CTX_NEW_FOLDER;
+        if (ui_cmi("Paste", CUI_ICON_CLIPBOARD, "Ctrl V", !can_paste)) act = CTX_PASTE;
         cui_menu_separator(ui);
-        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ui_cmi("Select All", CUI_ICON_CHECK_CHECK, "Ctrl A", A.vis_n == 0)) act = CTX_SELECT_ALL;
         cui_menu_separator(ui);
-        if (ctxmenu_item(ui, "Open in Terminal", .icon = CUI_ICON_TERMINAL)) act = CTX_TERMINAL;
+        if (ui_cmi("Open in Terminal", CUI_ICON_TERMINAL, NULL, false)) act = CTX_TERMINAL;
         if (G.shell_allowed) ctxmenu_shell_more();
-        if (ctxmenu_item(ui, "Properties", .icon = CUI_ICON_INFO)) act = CTX_PROPS;
+        if (ui_cmi("Properties", CUI_ICON_INFO, NULL, false)) act = CTX_PROPS;
     }
     return act;
 }
@@ -707,9 +680,6 @@ static void context_menu(void) {
         case CTX_CUT: do_copy(true); break;
         case CTX_COPY: do_copy(false); break;
         case CTX_RENAME: act_rename(); break;
-        case CTX_AI_SUGGEST: ui_ghost_suggest(); break;
-        case CTX_AI_WHAT: ui_what_start(); break;
-        case CTX_AI_WHY: ui_ghost_why(); break;
         case CTX_TRASH: do_trash(false); break;
         case CTX_REMOVE_RECENT: remove_recent(); break;
         case CTX_STAR: app_star_toggle_selection(); break;
@@ -775,28 +745,13 @@ static void name_popover(void) {
             }
             const char *err = name_problem();
             int f = cui_input(ui, "popname", G.name, sizeof G.name, .width = CUI_FILL, .autofocus = true, .error = err);
-            if (rename && !strcmp(G.name, G.orig)) {   /* the agent's suggestion, greyed out under the field; Tab takes it, typing ignores it */
-                bool busy;
-                const char *gs = ui_ghost_f2_text(G.target, &busy);
-                if (gs) {
-                    char l[340];
-                    snprintf(l, sizeof l, "%s   Tab", gs);
-                    cui_text(ui, l, .nowrap = true, .width = CUI_FILL, .color = CUI_COLOR_TEXT_MUTED);
-                    if (ui_ghost_f2_tab()) {
-                        snprintf(G.name, sizeof G.name, "%s", gs);
-                        const char *dot = strrchr(G.name, '.');
-                        int *s = cui_state(ui, cui_make_id(ui, "popname"), 2 * sizeof(int));
-                        s[0] = dot && dot != G.name ? (int)(dot - G.name) : (int)strlen(G.name); s[1] = 0;
-                    }
-                } else if (busy) cui_text(ui, "Looking for a better name\xE2\x80\xA6", .nowrap = true, .width = CUI_FILL, .color = CUI_COLOR_TEXT_MUTED);
-            }
             cui_pop_id(ui);
             bool unchanged = rename && !strcmp(G.name, G.orig);
             bool ok = !err && !unchanged;
             cui_row(ui, .width = CUI_FILL, .gap = 8, .justify = CUI_JUSTIFY_END) {
-                if (cui_button(ui, "Cancel", .size = CUI_SIZE_SM)) close = true;
+                if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) close = true;
                 G.pop_cancel = cui_last_rect(ui);
-                if (cui_button(ui, rename ? "Rename" : "Create", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY, .disabled = !ok)) { submit_popover(); close = true; }
+                if (ui_btn(ui, rename ? "Rename" : "Create", CUI_BUTTON_PRIMARY, CUI_SIZE_SM, !ok)) { submit_popover(); close = true; }
                 G.pop_create = cui_last_rect(ui);
             }
             if ((f & CUI_SUBMITTED) && ok) { submit_popover(); close = true; }
@@ -821,14 +776,14 @@ static void conflict_dialog(void) {
         snprintf(G.dialog_text, sizeof G.dialog_text, "%s", d);
         bool shown = true;
         if (ui_dialog_begin(ui, "Cannot move file to trash, do you want to delete immediately?", &shown, d, true, true)) {
-            if (G.conflict->n > 1) cui_checkbox(ui, "Apply this action to all files", &G.apply_all);
+            if (G.conflict->n > 1) ui_checkbox(ui, "Apply this action to all files", &G.apply_all);
             cui_dialog_footer_begin(ui);
             int ans = -1;
-            if (cui_button(ui, "Cancel")) { ops_cancel(G.conflict->job); G.conflict_open = false; G.conflict = NULL; }
+            if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) { ops_cancel(G.conflict->job); G.conflict_open = false; G.conflict = NULL; }
             G.conflict_buttons[0] = cui_last_rect(ui);
-            if (G.conflict && cui_button(ui, "Skip")) ans = OPS_SKIP;
+            if (G.conflict && ui_btn(ui, "Skip", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_SKIP;
             G.conflict_buttons[1] = cui_last_rect(ui);
-            if (G.conflict && cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER)) ans = OPS_DELETE_NOW;
+            if (G.conflict && ui_btn(ui, "Delete", CUI_BUTTON_DANGER, CUI_SIZE_MD, false)) ans = OPS_DELETE_NOW;
             G.conflict_buttons[2] = cui_last_rect(ui);
             cui_dialog_footer_end(ui);
             ui_motion_dialog_end(ui, shown && G.conflict_open && ans < 0);
@@ -845,14 +800,14 @@ static void conflict_dialog(void) {
     snprintf(d, sizeof d, "Another file with the same name already exists in \xE2\x80\x9C%s\xE2\x80\x9D.", dnm);
     bool open = true;
     if (ui_dialog_begin(ui, t, &open, d, true, true)) {
-        cui_checkbox(ui, "Apply this action to all files", &G.apply_all);
+        ui_checkbox(ui, "Apply this action to all files", &G.apply_all);
         cui_dialog_footer_begin(ui);
         ops_answer ans = (ops_answer)-1;
-        if (cui_button(ui, "Skip")) ans = OPS_SKIP;
+        if (ui_btn(ui, "Skip", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_SKIP;
         G.conflict_buttons[0] = cui_last_rect(ui);
-        if (cui_button(ui, "Keep Both")) ans = OPS_KEEP_BOTH;
+        if (ui_btn(ui, "Keep Both", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_KEEP_BOTH;
         G.conflict_buttons[1] = cui_last_rect(ui);
-        if (cui_button(ui, "Replace", .variant = CUI_BUTTON_DANGER)) ans = OPS_REPLACE;
+        if (ui_btn(ui, "Replace", CUI_BUTTON_DANGER, CUI_SIZE_MD, false)) ans = OPS_REPLACE;
         G.conflict_buttons[2] = cui_last_rect(ui);
         cui_dialog_footer_end(ui);
         ui_motion_dialog_end(ui, open && (int)ans < 0);
@@ -883,7 +838,7 @@ static float job_progress(const ops_state *s) {
 }
 
 /* The header summarizes all active jobs; each row owns its cancel action. */
-bool act_safe_to_restart(void) { return !ui_crash_is_open() && !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active() && !ui_ghost_renaming(); }
+bool act_safe_to_restart(void) { return !ui_crash_is_open() && !G.jobs && !G.undo_thread && !G.recent_thread && !G.conflict_open && !G.delete_open && !views_modal_open() && !dnd_active(); }
 
 bool act_jobs_active(void) { return G.jobs != NULL || G.job_mark != CUI_STATUS_IDLE; }
 
@@ -894,7 +849,7 @@ void act_job_button(void) {
         bool shown = true;
         cui_row(ui, .width = CUI_PX(36), .height = CUI_PX(36), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
             cui_push_id_int(ui, G.mark_serial);
-            shown = cui_status_spinner(ui, "job-end", G.job_mark);
+            shown = ui_job_end_mark(ui, "job-end", G.job_mark);
             cui_pop_id(ui);
         }
         if (!shown) { G.job_mark = CUI_STATUS_IDLE; cui_request_redraw(ui); }   /* the header gives the 36 px back */
@@ -936,7 +891,7 @@ void act_job_button(void) {
                     }
                     cui_text(ui, j->st.waiting_conflict ? "Waiting for a decision" : j->st.current_name[0] ? j->st.current_name : j->first,
                              .nowrap = true, .size = 12, .color = CUI_COLOR_TEXT_SECONDARY);
-                    cui_progress(ui, job_progress(&j->st), .width = CUI_FILL);
+                    ui_progress_bar(ui, job_progress(&j->st), 6, false);
                 }
                 cui_pop_id(ui);
             }
@@ -1014,8 +969,8 @@ void act_frame(void) {
             if (A.loc == LOC_RECENT) app_reload();
         }
     }
-    if (G.undo_toast >= 0 && cui_toast_action_clicked(ui, G.undo_toast)) {
-        G.undo_toast = -1;
+    if (G.undo_toast1 > 0 && cui_toast_action_clicked(ui, G.undo_toast1 - 1)) {
+        G.undo_toast1 = 0;
         start_undo();
     }
     lnk_poll();
@@ -1060,7 +1015,6 @@ void act_frame(void) {
         cui_canvas(ui, "popanchor", CUI_PX(aw), CUI_PX(ah), paint_none, NULL, 0);
         ui_anchor_passthrough(ui);
     }
-    ui_what_frame();
     name_popover();
     context_menu();
     conflict_dialog();
@@ -1086,7 +1040,6 @@ void act_shutdown(void) {
     for (file_job *j = G.jobs; j; j = j->next) ops_cancel(j->job);
     while (G.jobs) { file_job *j = G.jobs; G.jobs = j->next; ops_free(j->job); free(j); }
     if (G.recent_thread) { WaitForSingleObject(G.recent_thread, INFINITE); CloseHandle(G.recent_thread); free_paths(G.recent_paths, G.recent_n); }
-    ui_ghost_shutdown();
     if (G.undo_thread) { WaitForSingleObject(G.undo_thread, INFINITE); CloseHandle(G.undo_thread); }
     shortcut_release(G.lnk_read); shortcut_release(G.lnk_check);   /* a worker still waiting on a network path ends with the process */
     G.lnk_read = G.lnk_check = NULL;

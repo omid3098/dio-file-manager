@@ -231,9 +231,9 @@ def deterministic(theme,size):
         after=len(frames.read_bytes().splitlines()); percent=(c1-c0)/100000/elapsed
         assert after==before and percent<.5,(after-before,percent)
         assert all(ticks==0 for ticks in helper_ticks.values()),helper_ticks
-        a.rclick(*a.cell_xy(0)); hover(a,'AI')
-        a.until('AI hover did not open',lambda:len(snap(a))==2)
-        shots.append(capture(a,f'{theme}-{size}-ai'))
+        a.rclick(*a.cell_xy(0)); hover(a,'More Options')
+        a.until('More Options hover did not open',lambda:len(snap(a))==2)
+        shots.append(capture(a,f'{theme}-{size}-more'))
         a.key(27); a.key(27)
         shift_click(a,1); assert a.snap()['selection']==['b-folder'],a.snap()['selection']
         shots.append(capture(a,f'{theme}-{size}-shift'))
@@ -303,7 +303,7 @@ def leaf_hover():
     try:
         a.rclick(*a.cell_xy(0))
         copy=next(r for r in snap(a)[0]['rows'] if r['label']=='Copy')['r']
-        highlight(a,'AI');a.key(39);assert len(snap(a))==2
+        highlight(a,'More Options');a.key(39);assert len(snap(a))==2
         time.sleep(1)
         before=frames.read_text().splitlines()
         time.sleep(.25)
@@ -314,13 +314,13 @@ def leaf_hover():
         time.sleep(.65)
         ticks=ticks_since(before)
         assert len(ticks)>=2 and .10<=ticks[-1]-ticks[0]<.5,('Missing autonomous dwell frame',ticks)
-        assert len(snap(a))==1,'Stationary Copy hover left AI open'
+        assert len(snap(a))==1,'Stationary Copy hover left More Options open'
         evidence=dict(stationary_close='passed',natural_frames=len(ticks),dwell_seconds=ticks[-1]-ticks[0],shot=capture(a,'leaf-hover-closed'))
         # Keep keyboard ownership until Right, then move inside the grace triangle.
-        rows=snap(a)[0]['rows'];ai=next(r['r'] for r in rows if r['label']=='AI')
-        below=next(r['r'] for r in rows if r['label']=='Move to Trash')
-        apex=(ai[0]+20,ai[1]+ai[3]/2)
-        a.msg(0x200,0,a.point(*apex));a.key(38);highlight(a,'AI')
+        rows=snap(a)[0]['rows'];mo=next(r['r'] for r in rows if r['label']=='More Options')
+        below=next(r['r'] for r in rows if r['label']=='Properties')
+        apex=(mo[0]+20,mo[1]+mo[3]/2)
+        a.msg(0x200,0,a.point(*apex));a.key(38);highlight(a,'More Options')
         started=time.monotonic();a.msg(0x100,39,1);a.msg(0x101,39,0xC0000001)
         levels=snap(a);assert len(levels)==2
         child=levels[1]['rect'];x,y,w,h=below;point=(x+w-24,y+2)
@@ -332,20 +332,20 @@ def leaf_hover():
         time.sleep(.65)
         ticks=ticks_since(before)
         assert len(ticks)>=3 and .10<=ticks[-1]-ticks[0]<.5,('Missing grace expiry frame',ticks)
-        assert len(snap(a))==1,'Keyboard-open in-triangle stationary hover left AI open'
+        assert len(snap(a))==1,'Keyboard-open in-triangle stationary hover left More Options open'
         evidence.update(keyboard_grace_close='passed',keyboard_grace_entry_seconds=entered,keyboard_grace_frames=ticks,keyboard_grace_shot=capture(a,'leaf-hover-keyboard-grace-closed'))
-        # A lower leaf is visited after AI was already added to the closing frame.
+        # A lower leaf is visited after More Options was already added to the closing frame.
         x,y,w,h=copy;a.msg(0x200,0,a.point(x+w/2,y+h/2));time.sleep(.05)
-        highlight(a,'AI');a.key(39);assert len(snap(a))==2
+        highlight(a,'More Options');a.key(39);assert len(snap(a))==2
         time.sleep(1)
-        below=next(r for r in snap(a)[0]['rows'] if r['label']=='Move to Trash')['r']
+        below=next(r for r in snap(a)[0]['rows'] if r['label']=='Properties')['r']
         time.sleep(.5);before=frames.read_text().splitlines();time.sleep(.25)
         assert frames.read_text().splitlines()==before,'Springs have not settled'
         x,y,w,h=below;a.msg(0x200,0,a.point(x+w/2,y+h/2))
         time.sleep(.65)
         ticks=ticks_since(before)
         assert len(ticks)>=3 and .10<=ticks[-2]-ticks[0]<.5 and ticks[-1]-ticks[-2]<.05,('Missing clean follow-up frame',ticks)
-        assert len(snap(a))==1,'Stationary lower leaf left AI open'
+        assert len(snap(a))==1,'Stationary lower leaf left More Options open'
         evidence.update(below_close='passed',below_frames=ticks,below_shot=capture(a,'leaf-hover-below-closed'))
         return evidence
     finally:a.close()

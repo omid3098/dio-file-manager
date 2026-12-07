@@ -264,15 +264,6 @@ static void discard_focus(cui_ctx *ui, int start, cui_id layer, bool by_layer) {
     ui->focus_count = kept;
 }
 
-void ui_motion_discard_only_child(cui_ctx *ui, int focus_start) {
-    cui_node *child = &ui->nodes[cui__current(ui)];
-    cui_node *parent = &ui->nodes[child->parent];
-    parent->first = parent->last = -1;
-    parent->child_count = 0;
-    discard_focus(ui, focus_start, 0, false);
-    strip = true;
-}
-
 /* The actual flip/clamp is known after layout and before the floats paint. */
 static void orient_popups(cui_ctx *ui, cui_node *root, void *data) {
     (void)root; (void)data;

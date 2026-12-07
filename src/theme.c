@@ -5,10 +5,7 @@
 #include "ui.h"
 #include <shlobj.h>
 
-/* Pinned CUI assets; the linker drops the four unused embedded text fonts. */
-extern const unsigned char cui_font_lucide[];
-extern const unsigned int cui_font_lucide_size, cui_font_lucide_packed;
-extern size_t cui__inflate(const void *src, size_t src_len, void *dst, size_t dst_cap);
+#include "lucide_subset.h"
 
 typedef struct palette {
     unsigned bg, surface, raised, fg, muted, subtle, line_base, accent, accent_fg;
@@ -125,12 +122,6 @@ void theme_load_fonts(cui_ctx *ui) {
     if (fm < 0) fm = load_first(ui, fonts, fa_med, 5);
     if (fb >= 0) cui_font_add_fallback(ui, CUI_FONT_BODY, fb);
     if (fm >= 0) cui_font_add_fallback(ui, CUI_FONT_MEDIUM, fm);
-    void *icons = malloc(cui_font_lucide_size);
-    if (icons) {
-        if (cui__inflate(cui_font_lucide, cui_font_lucide_packed, icons, cui_font_lucide_size) == cui_font_lucide_size) {
-            cui_font f = cui_font_load_memory(ui, icons, cui_font_lucide_size, true);
-            if (f >= 0) cui_font_set_role(ui, CUI_FONT_ICONS, f);
-        }
-        free(icons);
-    }
+    cui_font f = cui_font_load_memory(ui, dfm_lucide_ttf, sizeof dfm_lucide_ttf, false);
+    if (f >= 0) cui_font_set_role(ui, CUI_FONT_ICONS, f);
 }

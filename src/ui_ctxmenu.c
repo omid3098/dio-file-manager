@@ -181,6 +181,10 @@ enum ctxmenu_pick ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu
     if (cascade_depth < 0) return cui_menu_item_ex(ui, label, o) ? CTXMENU_MOUSE : CTXMENU_NONE;
     return cascade_item(ui, label, o->shortcut, o->icon, 0, (o->disabled ? SM_DISABLED : 0) | (o->checked ? SM_CHECKED : 0), false);
 }
+enum ctxmenu_pick ui_cmi(const char *label, const char *icon, const char *shortcut, bool disabled) {
+    cui_menu_item_opts o = { .icon = icon, .shortcut = shortcut, .disabled = disabled };
+    return ctxmenu_item_ex(A.ui, label, &o);
+}
 cui_rect ctxmenu_last_rect(void) {
     cascade_level *l = cascade + CUI_MAX(0, cascade_depth);
     return l->count ? l->rows[l->count - 1].rect : (cui_rect){0};
@@ -252,14 +256,14 @@ static cui_texture shell_texture(shell_level *l, unsigned index) {
 static void shell_render(unsigned slot, uint32_t token) {
     cui_ctx *ui = A.ui; shell_level *l = shell_levels + slot;
     cascade[cascade_depth].icons = false;
-    if (!shell_session) { ctxmenu_item(ui, "Could not load options", .disabled = true); return; }
+    if (!shell_session) { ui_cmi("Could not load options", NULL, NULL, true); return; }
     if (slot && l->token != token) {
         for (unsigned i = slot; i <= CASCADE_MAX; i++) shell_free_level(shell_levels + i);
         l->token = token;
     }
     l->depth = (unsigned)cascade_depth;
     if (!l->tries && shell_session) { shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; }
-    if (!l->result) { ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
+    if (!l->result) { ui_cmi("Loading\xE2\x80\xA6", NULL, NULL, true); return; }
     bool usable = false;
     for (unsigned i = 0; i < l->result->count; i++) {
         sm_row *r = l->result->rows + i;
@@ -269,10 +273,10 @@ static void shell_render(unsigned slot, uint32_t token) {
     if (!usable) {
         cascade[cascade_depth].icons = false;
         if (slot && !l->result->failed && l->tries < 2) {
-            if (ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; ctxmenu_item(ui, "Loading\xE2\x80\xA6", .disabled = true); return; }
+            if (ui->time - l->requested > .15) { free(l->result); l->result = NULL; shellmenu_expand(shell_session, token); l->tries++; l->requested = ui->time; ui_cmi("Loading\xE2\x80\xA6", NULL, NULL, true); return; }
             cui_request_wakeup(ui, .15f);
         }
-        ctxmenu_item(ui, l->result->failed ? "Could not load options" : "No options available", .disabled = true); return;
+        ui_cmi(l->result->failed ? "Could not load options" : "No options available", NULL, NULL, true); return;
     }
     for (unsigned i = 0; i < l->result->count; i++) {
         sm_row *r = l->result->rows + i;
@@ -613,11 +617,6 @@ void ctxmenu_end(cui_ctx *ui) {
         cui__scroll_end_ex(ui); cascade_depth--;
     }
     cui__popup_end(ui);
-}
-
-/* CUI menu items close all popups on choice; a submenu keeps its parent open. */
-bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label) {
-    return cascade_submenu(ui, label, CUI_ICON_SPARKLES, 0, 0);
 }
 
 bool ctxmenu_is_open(cui_ctx *ui) {
@@ -961,7 +960,7 @@ void ui_band_begin(void) {
         /* Scrollbar and floating controls keep their own press, even over empty space. */
         bool bar = (A.zoom == Z_LIST && ui->my >= view.y + view.h - 12) ||
                    (A.zoom != Z_LIST && ui->mx >= view.x + view.w - 12);
-        if (!content && !bar && !ui_sidebar_edge_held() && !ui_ghost_bar_at(ui->mx, ui->my) && (!ui->hot_layer) && (hit >= 0 || !ui->active || ui->hot == n->id || A.zoom == Z_DETAILS)) {
+        if (!content && !bar && !ui_sidebar_edge_held() && (!ui->hot_layer) && (hit >= 0 || !ui->active || ui->hot == n->id || A.zoom == Z_DETAILS)) {
             ui_band_cancel();
             band.saved = calloc((size_t)A.vis_n, sizeof *band.saved);
             if (!band.saved) return;

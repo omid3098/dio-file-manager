@@ -1,7 +1,7 @@
 /* Frozen Stage 2 interface contract for Piece 2 (ui-animations).
  * Owned by Slice A (src/ui_motion.h, src/ui_motion.c).
  * Consumed verbatim by Slice B (ui_chrome.c, ui_actions.c, ui_dialog.c,
- * ui_views.c, ui_ghost.c, ui_what.c, ui_growth.c, ui_crash.c, ui_update.c).
+ * ui_views.c, ui_growth.c, ui_crash.c, ui_update.c).
  */
 #ifndef DFM_UI_MOTION_H
 #define DFM_UI_MOTION_H
@@ -18,13 +18,12 @@
 #define UI_MOTION_DIALOG_S    0.135  /* Modal dialogs (Delete, Conflict, Update, Crash) */
 #define UI_MOTION_SHEET_S     0.150  /* Narrow sidebar overlay sheet (< 683 px) */
 #define UI_MOTION_SEARCH_S    0.100  /* Search header in-place fade */
-#define UI_MOTION_CARD_S      0.130  /* Why / Ghost floating bar & card */
 
 /* Standard travel magnitudes (points, scale strictly 1.0f) */
 #define UI_MOTION_PANEL_DY    5.0f   /* Main Menu, View Options, File Operations */
 #define UI_MOTION_POP_DY      4.0f   /* Right-click root, Rename/New Folder, auxiliary popovers */
 #define UI_MOTION_CASCADE_DX  4.0f   /* Child cascades (multiplied by -dir) */
-#define UI_MOTION_DIALOG_DY   6.0f   /* Dialogs & Why/Ghost card (+6 -> 0 upward settle) */
+#define UI_MOTION_DIALOG_DY   6.0f   /* Dialogs (+6 -> 0 upward settle) */
 
 /* High-floor opacity starts (avoids CUI per-vertex bleed-through over bright icons) */
 #define UI_MOTION_PANEL_A0    0.72f
@@ -75,14 +74,12 @@ bool ui_motion_sheet_begin(cui_ctx *ui, const char *id, bool *open,
                            const cui_sheet_opts *opts);
 void ui_motion_sheet_end(cui_ctx *ui, bool open);
 
-/* Inline / non-overlay entrance helper (Search header fade, Why/Ghost card rise+fade).
+/* Inline / non-overlay entrance helper (Search header fade).
  * Applies opacity & optional paint-only Y offset to the current CUI node via ui_motion_step
  * and requests a redraw while active. When dy is nonzero, registers hit un-shift for
  * the node's hit layer if needed. */
 void ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
                             double duration, float a0, float dy);
-/* Discard a completed inline subtree that is the only child of its wrapper. */
-void ui_motion_discard_only_child(cui_ctx *ui, int focus_start);
 
 /* Frame lifecycle hooks called by main.c:
  * - ui_motion_finish_frame: call after app UI build, BEFORE cui_end_frame.

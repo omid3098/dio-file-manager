@@ -206,7 +206,6 @@ void ui_list_view(void) {
             if (r == first) A.first_rect = row_r;
             if (row_hot && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT)) { if (!A.sel[r]) app_select_only(r); A.cursor = r; A.ctx_item = true; }
             const char *name = app_item_name(r);
-            const char *gh = ui_ghost_for(name);
             float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, A.sel[r]);
             cui_color name_c = cui_color_of(ui, CUI_COLOR_FOREGROUND);
             if (ta < 0.999f) name_c = cui_alpha(name_c, ta);
@@ -223,14 +222,7 @@ void ui_list_view(void) {
                         draw_list_icon(ui, &art, ia);
                     else
                         cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
-                    {
-                        if (!gh) cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c, .direction = CUI_DIRECTION_LTR);
-                        else {   /* the grey suggestion follows the name; a click on it edits it */
-                            cui_text(ui, name, .nowrap = true, .color = name_c, .direction = CUI_DIRECTION_LTR);
-                            cui_text(ui, gh, .nowrap = true, .width = CUI_FILL, .color = cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), .direction = CUI_DIRECTION_LTR);
-                            ui_ghost_hit(gh, cui_last_rect(ui));
-                        }
-                    }
+                    cui_text(ui, name, .nowrap = true, .width = CUI_FILL, .color = name_c, .direction = CUI_DIRECTION_LTR);
                     cui_box_end(ui);
                     {   /* last frame's layout: the icon and the name text are the part of the row that is not blank */
                         cui_rect nr = cui_get_rect(ui, name_id);

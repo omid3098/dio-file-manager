@@ -35,7 +35,6 @@ endif()
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
 add_executable(dio-file-manager ${DFM_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/dio-file-manager.rc)
-target_sources(dio-file-manager PRIVATE ${cui_SOURCE_DIR}/src/cui_font_data.c ${cui_SOURCE_DIR}/src/cui_inflate.c)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(DFM_LOCAL_UPDATE_FEED "" CACHE STRING "Loopback-only local bootstrap feed (never for releases)")
 if(DFM_LOCAL_UPDATE_FEED)
@@ -50,23 +49,37 @@ add_dependencies(dio-file-manager dfm-version)
 target_include_directories(dio-file-manager PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # The file views use the pinned CUI internals for their row layout, popup input and sidebar hit strip.
 # The internal context layout must match the text-shaping build of CUI.
-set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_update.c src/ui_dialog.c src/ui_motion.c src/ui_ghost.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
+set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_update.c src/ui_dialog.c src/ui_motion.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(dio-file-manager PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
-# Whole-program optimization keeps the updater inside the existing 800 KB budget.
+# Whole-program optimization keeps the app and CUI inside the sub-300 KB budget.
 set_property(TARGET dio-file-manager cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
-target_compile_options(dio-file-manager PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
+target_compile_options(dio-file-manager PRIVATE /Gw /Gy /GF /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob2> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
 # These inlining levels help keep the MinSizeRel executable within the size cap.
 set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<$<CONFIG:MinSizeRel>:/Ob0>)
 target_compile_options(cui PRIVATE /Gw /Zc:inline $<$<CONFIG:MinSizeRel>:/Ob0> $<$<CONFIG:MinSizeRel>:/Oi> $<$<CONFIG:MinSizeRel>:/Zi>)
-target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=5>)
+target_link_options(dio-file-manager PRIVATE $<$<CONFIG:MinSizeRel>:/DEBUG:FULL> $<$<CONFIG:MinSizeRel>:/PDBALTPATH:dio-file-manager.pdb> $<$<CONFIG:MinSizeRel>:/NOCOFFGRPINFO> $<$<CONFIG:MinSizeRel>:/EMITTOOLVERSIONINFO:NO> $<$<CONFIG:MinSizeRel>:/INCREMENTAL:NO> $<$<CONFIG:MinSizeRel>:/OPT:REF> $<$<CONFIG:MinSizeRel>:/OPT:ICF=10>)
 cui_app_target(dio-file-manager)
 
-# Keep Release and MinSizeRel executables under 819,200 bytes (docs/design.md).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# CRT-less, position-independent W^X PE section decompressor stub embedded by tools/pack_pe.py.
+add_executable(dfm-stub src/stub/stub.c)
+target_compile_options(dfm-stub PRIVATE /O1 /Os /Ob0 /GS- /Oi- /Gy /Zl /W4)
+target_link_options(dfm-stub PRIVATE /NODEFAULTLIB /SUBSYSTEM:WINDOWS /ENTRY:stub_entry
+  /MERGE:.stbd=.text /OPT:REF /OPT:ICF /DEBUG:NONE /INCREMENTAL:NO)
+set_target_properties(dfm-stub PROPERTIES INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL FALSE)
+add_dependencies(dio-file-manager dfm-stub)
+
+# Pack Release and MinSizeRel executables in place and enforce the sub-300 KB budget.
 add_custom_command(TARGET dio-file-manager POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -DCONFIG=$<CONFIG> -DPYTHON=${Python3_EXECUTABLE}
+          -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_pe.py
+          -DEXE=$<TARGET_FILE:dio-file-manager> -DSTUB=$<TARGET_FILE:dfm-stub>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/pack_exe.cmake
   COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:dio-file-manager> -DCONFIG=$<CONFIG>
-          -DMAX_BYTES=819199 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
+          -DMAX_BYTES=299999 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
   VERBATIM)
 
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)

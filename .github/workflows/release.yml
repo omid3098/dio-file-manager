@@ -13,6 +13,7 @@ on:
       - 'src/**'
       - 'CMakeLists.txt'
       - 'cmake/**'
+      - 'tools/pack_pe.py'
       - 'install.ps1'
     tags: ['v*']
   workflow_dispatch:

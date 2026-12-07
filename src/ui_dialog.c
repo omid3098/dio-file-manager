@@ -75,9 +75,9 @@ bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_del
     /* A focus move must show a single settled ring in the frame that handles the key. */
     float motion = ui->theme.motion;
     ui->theme.motion = 0;
-    bool cancel = cui_button(ui, "Cancel");
+    bool cancel = ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false);
     if (buttons) buttons[0] = cui_last_rect(ui);
-    bool confirm = cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER);
+    bool confirm = ui_btn(ui, "Delete", CUI_BUTTON_DANGER, CUI_SIZE_MD, false);
     if (buttons) buttons[1] = cui_last_rect(ui);
     ui->theme.motion = motion;
     cui_dialog_footer_end(ui);

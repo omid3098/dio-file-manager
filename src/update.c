@@ -208,8 +208,9 @@ static bool gui_executable(const void *data, DWORD size) {
         memcpy(&section, p + table + i * sizeof section, sizeof section);
         DWORD span = section.Misc.VirtualSize > section.SizeOfRawData ? section.Misc.VirtualSize : section.SizeOfRawData;
         if ((uint64_t)section.VirtualAddress + span > image.SizeOfImage) return false;
-        if (section.SizeOfRawData && (section.PointerToRawData < image.SizeOfHeaders ||
-            (uint64_t)section.PointerToRawData + section.SizeOfRawData > size)) return false;
+        if ((section.SizeOfRawData || section.PointerToRawData) &&
+            (section.PointerToRawData < image.SizeOfHeaders ||
+             (uint64_t)section.PointerToRawData + section.SizeOfRawData > size)) return false;
         if (section.SizeOfRawData && (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) &&
             (!image.AddressOfEntryPoint || (image.AddressOfEntryPoint >= section.VirtualAddress &&
              image.AddressOfEntryPoint - section.VirtualAddress < section.SizeOfRawData))) entry = true;

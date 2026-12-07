@@ -13,7 +13,7 @@ enum { NAME_LINES = 2 };   /* GNOME Files 47: lines = 3; with 3 the taller cell 
 /* The size is continuous: icon, tile width, label width and spacing follow the slider value. */
 static float icon_size(void) { return app_icon_size(); }
 static float min_cell_w(void) { return A.zoom == Z_SMALL ? 240 : icon_size() + 48; }
-static float cell_height(void) { return A.zoom == Z_SMALL ? icon_size() + 16 + (ui_ghost_active() ? 12 : 0) : icon_size() + 12 + 8 + NAME_LINES * LINE_H + 10 + (ui_ghost_active() ? LINE_H : 0); }
+static float cell_height(void) { return A.zoom == Z_SMALL ? icon_size() + 16 : icon_size() + 12 + 8 + NAME_LINES * LINE_H + 10; }
 
 /* ---- name layout: GNOME Files 47's grid label (nautilus-grid-cell.ui: wrap-mode word-char, ellipsize middle, lines 3;
  * here NAME_LINES). Every line but the last is whole; a name that needs more keeps its start and its end on its last line, so the
@@ -397,24 +397,6 @@ static void glide_plan(cui_ctx *ui, int cols) {
 }
 
 /* The grey suggestion under a name: the muted colour, one line, shortened in the middle; a click on it edits it. */
-static void ghost_line(cui_ctx *ui, const char *gh, float x, float y, float width, bool centred) {
-    char t[UI_NAME_BYTES];
-    int len = (int)strlen(gh), n = fit_prefix(ui, gh, len, width);
-    snprintf(t, sizeof t, "%s", gh);
-    if (n < len) {   /* too long: the start, an ellipsis, then the extension, so the kind of file stays readable */
-        const char *dot = strrchr(gh, '.');
-        int el = dot && dot != gh && len - (int)(dot - gh) <= 8 ? len - (int)(dot - gh) : 0;   /* a line of text ends with the ellipsis */
-        n = fit_prefix(ui, gh, len - el, width - text_w(ui, "\xE2\x80\xA6", 3) - (el ? text_w(ui, gh + len - el, el) : 0));
-        if (n > (int)sizeof t - 16) n = (int)sizeof t - 16;
-        memcpy(t, gh, (size_t)n); memcpy(t + n, "\xE2\x80\xA6", 3);
-        memcpy(t + n + 3, gh + len - el, (size_t)el); t[n + 3 + el] = 0;
-    }
-    float w = text_w(ui, t, (int)strlen(t));
-    cui_vec2 p = { centred ? x - w * 0.5f : x, y + 1 };
-    ui_draw_text_ltr(ui, CUI_FONT_BODY, 12.0f, p, cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.45f), t, -1);
-    ui_ghost_hit(gh, (cui_rect){ p.x - 2, y, w + 4, LINE_H });
-}
-
 /* Opaque surface colour behind a tile's icon so dimmed vector icons pre-blend cleanly with zero overlap seams. */
 static cui_color tile_bg(cui_ctx *ui, bool sel, bool hov) {
     if (sel) return cui_color_of(ui, CUI_TOKEN_COLOR(CUI_TOKEN_ACTIVE));
@@ -451,11 +433,9 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (G.label_cut > .99f) return;
     bool lfx = G.label_cut > .001f;
     if (lfx) ui_push_alpha(1 - G.label_cut);
-    const char *gh = ui_ghost_for(full);
     cui_color tc = cui_color_of(ui, CUI_COLOR_FOREGROUND);
     if (ta < 0.999f) tc = cui_alpha(tc, ta);
-    ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - (gh ? 15 : 7) }, tc, name, -1);
-    if (gh) ghost_line(ui, gh, r.x + icon + 20, cy + 2, width, false);
+    ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ r.x + icon + 20, cy - 7 }, tc, name, -1);
     if (lfx) ui_pop_alpha();
 }
 
@@ -552,8 +532,6 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
             else ui_draw_text_ltr(ui, CUI_FONT_BODY, NAME_SIZE, (cui_vec2){ p.x, p.y + 1 }, tc, nl.line[k], -1);
             if (boost) ui_pop_alpha();
         }
-        const char *gh = ui_ghost_for(name);
-        if (gh) ghost_line(ui, gh, cx, ty + nl.n * LINE_H, cw - 10, true);
         if (lfx) ui_pop_alpha();
     } while (0);
 }
@@ -595,7 +573,7 @@ static int item_input(int idx, bool on_item, bool clicked, cui_rect cell) {
                 A.last_click_idx = idx;
                 A.last_click_t = now;
             }
-        } else if (!(cui_key_mods(ui) & (CUI_MOD_SHIFT | CUI_MOD_CTRL)) && !ui_ghost_bar_at(cui_mouse_pos(ui).x, cui_mouse_pos(ui).y)) {
+        } else if (!(cui_key_mods(ui) & (CUI_MOD_SHIFT | CUI_MOD_CTRL))) {
             app_clear_selection();
         }
     }
@@ -682,7 +660,7 @@ void ui_grid_view(void) {
     G.collecting = G.on;
     A.probe_idx = -1;
     ui_thumb_begin();
-    cui_virtual_list_begin(ui, "grid", rows, A.cell_h, CUI_FILL, &first, &last);
+    ui_vlist_begin(ui, "grid", rows, A.cell_h, &first, &last);
     A.first_row = first; A.last_row = last;
     ui_band_begin();
     if (G.on) ui_overlay_set(paint_glide);
@@ -701,7 +679,7 @@ void ui_grid_view(void) {
         cui_pop_id(ui);
         if (open_idx >= 0) { app_open_vis(open_idx); break; }
     }
-    cui_virtual_list_end(ui);
+    ui_vlist_end(ui);
     if (G.collecting) {
         for (int k = 0; k < G.cnt; k++)   /* items that are only drawn as ghosts still need their picture data */
             if (G.it[k].ng && !data_of(G.base + k) && G.nextra < GL_MAX) G.extra[G.nextra++] = (cell_rec){ G.base + k, make_data(G.base + k) };

@@ -44,7 +44,11 @@ void ui_update_footer(void) {
     cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
         /* Local identities are longer; while an offer exists the release tag carries the version. */
         cui_text(ui, cue ? "Update" : DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
-        if (cue) { cui_spacer(ui); cui_badge(ui, S.release.tag, .tone = CUI_TONE_ACCENT); }
+        if (cue) {
+            cui_spacer(ui);
+            cui_row(ui, .pad_x = 8, .pad_y = 2, .radius = 999, .bg = CUI_COLOR_ACCENT_SUBTLE, .align = CUI_ALIGN_CENTER)
+                cui_text(ui, S.release.tag, .size = 11, .font = CUI_FONT_MEDIUM, .color = CUI_COLOR_ACCENT, .nowrap = true);
+        }
     }
     if (hover && cui_mouse_clicked(ui, CUI_MOUSE_LEFT)) ui_update_open();
 }
@@ -77,15 +81,15 @@ void ui_update_frame(void) {
         if (S.preview) cui_text(ui, "Local update preview", .size = 12, .color = CUI_COLOR_TEXT_MUTED);
         if (S.state == UP_DOWNLOADING) {
             char percent[64]; snprintf(percent, sizeof percent, "%lu%% downloaded", S.release.size ? S.done * 100 / S.release.size : 0);
-            cui_text(ui, percent); cui_progress(ui, S.release.size ? (float)S.done / S.release.size : 0, .width = CUI_FILL);
+            cui_text(ui, percent); ui_progress_bar(ui, S.release.size ? (float)S.done / S.release.size : 0, 6, false);
         }
         cui_row(ui, .gap = 8) {
         if (!busy()) {
             const char *label = S.state == UP_AVAILABLE ? "Download Update" : S.state == UP_READY ? "Restart to Update" : S.state == UP_ERROR ? (S.read_only ? "Open Releases" : "Try Again") : "Check for Updates";
-            bool hit = cui_button(ui, label, .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM); primary = cui_last_rect(ui);
+            bool hit = ui_btn(ui, label, CUI_BUTTON_PRIMARY, CUI_SIZE_SM, false); primary = cui_last_rect(ui);
             if (hit) {
                 if (S.state == UP_READY) {
-                    if (!act_safe_to_restart()) { cui_toast(ui, "Finish file work before updating", .duration = 6); }
+                    if (!act_safe_to_restart()) { ui_toast_s("Finish file work before updating", NULL, CUI_TONE_NEUTRAL, 6); }
                     else {
                         wchar_t arg[8192], path[FS_PATH_MAX], test[FS_PATH_MAX], quoted[FS_PATH_MAX * 2 + 3];
                         fs_u8_to_w(A.path, path, FS_PATH_MAX); fs_u8_to_w(app_test_base(), test, FS_PATH_MAX);
@@ -109,13 +113,13 @@ void ui_update_frame(void) {
                 else { notice = true; update_request(UP_CHECK); }
             }
         }
-        if (S.state == UP_DOWNLOADING) { if (cui_button(ui, "Cancel", .size = CUI_SIZE_SM)) update_cancel(); primary = cui_last_rect(ui); }
-        if (S.state != UP_APPLYING) { if (cui_button(ui, "Later", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) open = false; later = cui_last_rect(ui); }
+        if (S.state == UP_DOWNLOADING) { if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) update_cancel(); primary = cui_last_rect(ui); }
+        if (S.state != UP_APPLYING) { if (ui_btn(ui, "Later", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) open = false; later = cui_last_rect(ui); }
         }
         if (S.state == UP_AVAILABLE) {
             cui_row(ui, .gap = 8) {
-                if (cui_button(ui, "Skip Version", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) { update_request(UP_SKIP); open = false; } skip = cui_last_rect(ui);
-                if (S.release.notes[0]) { if (cui_button(ui, "Release Notes", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) shell_open((HWND)A.hwnd, S.release.notes); notes = cui_last_rect(ui); }
+                if (ui_btn(ui, "Skip Version", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) { update_request(UP_SKIP); open = false; } skip = cui_last_rect(ui);
+                if (S.release.notes[0]) { if (ui_btn(ui, "Release Notes", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) shell_open((HWND)A.hwnd, S.release.notes); notes = cui_last_rect(ui); }
             }
         }
         }

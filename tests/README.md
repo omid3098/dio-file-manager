@@ -84,7 +84,7 @@ input is sent. Results and any failure reason are written to results.json. These
 Action/sidebar/crash checks select changed rows by label instead of relying on their old positions.
 
 `queue_check.py typecheck` builds the candidate in MinSizeRel, including the
-800 KB post-build limit. `changed-safe` builds and runs `input_smoke.py`,
+sub-300 KB (299,999-byte) post-build limit. `changed-safe` builds and runs `input_smoke.py`,
 `search_smoke.py` and `actions_smoke.py`;
 `full-safe` also runs `persian_input_smoke.py` (Persian typed into the text boxes; the guard of the CUI fork, see `docs/architecture.md`) and all CTest console checks on the hidden desktop with clipboard
 preservation and the shared `Local\DioFileManagerClipboardTest` mutex.
@@ -150,7 +150,7 @@ owns confirmations for permanent delete and Empty Trash.
 
 Paths use UTF-8. Win32 calls receive UTF-16. Extended `\\?\` paths are accepted;
 ordinary long paths depend on the application's Windows long-path manifest.
-The complete 800 KB application budget must be checked by the main build once
+The complete sub-300 KB application budget must be checked by the main build once
 the window and these modules are linked together.
 
 ## Release checks
@@ -510,12 +510,6 @@ private desktop (tiling, nested children, Persian names, select / open / back, C
 leaving while measuring, empty and denied folders, a path over 260 characters). `tests/use/tree_budget.py PATH...` measures the
 budgets of `docs/design.md` "Disk tree" on real folders (message delay, idle CPU, working set, time to the first rectangles);
 `DFM_TB_VIEW=list` measures the Details view of the same folder as the baseline.
-
-## Agent names
-
-`test_agent.c` (CTest `dfm-agent`, a console program on `agent.c` alone, its choice file in a sandbox APPDATA): what an answer may do to a name (illegal characters, a path, device names, direction controls, an overlong name, the extension kept, the same name refused, Persian kept), which names count as machine-made, reading answers (fence, chatter, cut off, `\u` escapes, the room given), the Persian start of a text file in the prompt, and the runner with `findstr` as the stand-in agent (600 KB in and out without a stall, the timeout, Cancel, a missing program).
-
-`use/ghost_smoke.py` runs 14 checks on the private desktop with `use/stub_agent.py` as the stand-in (modes ok, broken, slow, collide, illegal; the real agents stay hidden; the choice file is written before the app starts): none installed, first use picks once, Accept all with Tab and Undo, Esc, name collisions, illegal characters, broken JSON, timeout, Cancel (the process is gone), F2 on a machine-made name, F2 on a normal name, F2 never opens the picker, List view, and a click on Accept all. `DFM_BUDGET=1` (or `USE_ONLY=15`) adds check 15, about 5 minutes: idle CPU with suggestions on screen and while a run goes (`cpu_budget.py`, at most 0.5 %), the window's answer time while a run goes (95th percentile under 50 ms), and the working set, written to `ghost-budgets.json`. `DFM_USE_WORK` must be an absolute path without `..`. Not covered by the stand-in: a real agent's answer; run Claude Code by hand once on a folder of machine-named files.
 
 ## What grew
 

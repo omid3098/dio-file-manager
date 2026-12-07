@@ -186,7 +186,7 @@ static struct {
     IDataObject *test_obj;
     int drops, drags; DWORD last_effect, last_preferred; int last_n; char last_dest[FS_PATH_MAX]; bool last_move;
     char **drag_paths; size_t drag_n; char **drag_back; size_t drag_back_n;
-} D = { .press = -1, .item = -1, .drawn_item = -1, .frame_hover = -1 };
+} D;
 
 bool dnd_active(void) { return D.session; }
 
@@ -602,6 +602,7 @@ void dnd_run(void) {
 /* ---- setup ---- */
 
 void dnd_init(void *hwnd, bool test_mode) {
+    D.press = D.item = D.drawn_item = D.frame_hover = -1;
     D.hwnd = (HWND)hwnd; D.test = test_mode;
     D.target.lpVtbl = &target_vtbl;
     CoCreateInstance(&DFM_CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &DFM_IID_IDropTargetHelper, (void **)&D.th);

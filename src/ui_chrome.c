@@ -55,10 +55,20 @@ static bool restore_hidden_rows(void) {
     return ok;
 }
 
+int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur) {
+    cui_toast_opts o = { .description = desc, .tone = tone, .duration = dur };
+    return cui_toast_ex(A.ui, title, &o);
+}
+
+void ui_snap_rect(FILE *f, const char *key, cui_rect r) {
+    if (key) fprintf(f, ",\"%s\":[%.2f,%.2f,%.2f,%.2f]", key, r.x, r.y, r.w, r.h);
+    else fprintf(f, "[%.2f,%.2f,%.2f,%.2f]", r.x, r.y, r.w, r.h);
+}
+
 void app_sidebar_add(const char *path) {
-    if (app_sidebar_has(path)) { cui_toast(A.ui, "Already in the Sidebar"); return; }
-    if (sidebar_add(path)) cui_toast(A.ui, "Added to Sidebar");
-    else cui_toast(A.ui, sidebar_has(path) ? "Could not save the sidebar" : "The sidebar is full", .tone = CUI_TONE_DANGER);
+    if (app_sidebar_has(path)) { ui_toast_s("Already in the Sidebar", NULL, CUI_TONE_NEUTRAL, 0); return; }
+    if (sidebar_add(path)) ui_toast_s("Added to Sidebar", NULL, CUI_TONE_NEUTRAL, 0);
+    else ui_toast_s(sidebar_has(path) ? "Could not save the sidebar" : "The sidebar is full", NULL, CUI_TONE_DANGER, 0);
 }
 
 /* The right-click menu of a row: what it removes ("" for none), and whether it was opened this frame. */
@@ -71,16 +81,20 @@ static cui_rect smenu_remove, smenu_show;
 static cui_rect version_rect;
 
 void ui_sidebar_rows_snapshot(FILE *f) {
-    fprintf(f, ",\"build_version\":\"%s\",\"version_rect\":[%.2f,%.2f,%.2f,%.2f]", DFM_VERSION,
-            version_rect.x, version_rect.y, version_rect.w, version_rect.h);
+    fprintf(f, ",\"build_version\":\"%s\"", DFM_VERSION);
+    ui_snap_rect(f, "version_rect", version_rect);
     fprintf(f, ",\"sbrows\":[");
     for (int i = 0; i < srow_n; i++) {
         fprintf(f, "%s{\"key\":\"", i ? "," : "");
         for (const char *p = srow[i].key; *p; p++) { if (*p == '"' || *p == '\\') fputc('\\', f); fputc(*p, f); }
-        fprintf(f, "\",\"dim\":%d,\"r\":[%.2f,%.2f,%.2f,%.2f]}", srow[i].dim, srow[i].r.x, srow[i].r.y, srow[i].r.w, srow[i].r.h);
+        fprintf(f, "\",\"dim\":%d", srow[i].dim);
+        ui_snap_rect(f, "r", srow[i].r);
+        fputc('}', f);
     }
-    fprintf(f, "],\"sbmenu\":{\"remove\":[%.2f,%.2f,%.2f,%.2f],\"show\":[%.2f,%.2f,%.2f,%.2f]}", smenu_remove.x, smenu_remove.y, smenu_remove.w, smenu_remove.h,
-            smenu_show.x, smenu_show.y, smenu_show.w, smenu_show.h);
+    fprintf(f, "],\"sbmenu\":{\"remove\":");
+    ui_snap_rect(f, NULL, smenu_remove);
+    ui_snap_rect(f, "show", smenu_show);
+    fputc('}', f);
 }
 
 static bool in_rect(cui_rect r, cui_vec2 m) { return m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h; }
@@ -104,13 +118,13 @@ static void row_menu(void) {
     cui_ctx *ui = A.ui;
     memset(&smenu_remove, 0, sizeof smenu_remove); memset(&smenu_show, 0, sizeof smenu_show);
     if (!ctxmenu_begin(ui, "sbmenu", sbm.open_here)) return;
-    bool remove = sbm.key[0] && ctxmenu_item(ui, "Remove from Sidebar", .icon = CUI_ICON_X);
+    bool remove = sbm.key[0] && ui_cmi("Remove from Sidebar", CUI_ICON_X, NULL, false);
     if (sbm.key[0]) smenu_remove = ctxmenu_last_rect();
-    bool show = sidebar_any_hidden() && ctxmenu_item(ui, "Show Hidden Places", .icon = CUI_ICON_EYE);
+    bool show = sidebar_any_hidden() && ui_cmi("Show Hidden Places", CUI_ICON_EYE, NULL, false);
     if (sidebar_any_hidden()) smenu_show = ctxmenu_last_rect();
     ctxmenu_end(ui);
-    if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
-    if (show && !restore_hidden_rows()) cui_toast(ui, "Could not save the sidebar", .tone = CUI_TONE_DANGER);
+    if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
+    if (show && !restore_hidden_rows()) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
 }
 
 /* ---- the header's width budget ----
@@ -126,11 +140,11 @@ enum { PATH_PREF = 144, PATH_MIN = 116, PATH_FLOOR = 40, DRAG_MIN = 32, ICON_BTN
 static struct { bool on, was_open; cui_rect button, item, kb_item, path_sep; } dfm_menu;
 
 void ui_default_fm_snapshot(FILE *f) {
-    fprintf(f, ",\"default_fm\":%d,\"menu_button\":[%.2f,%.2f,%.2f,%.2f],\"dfm_item\":[%.2f,%.2f,%.2f,%.2f],\"kb_item\":[%.2f,%.2f,%.2f,%.2f]", app_default_fm(),
-            dfm_menu.button.x, dfm_menu.button.y, dfm_menu.button.w, dfm_menu.button.h,
-            dfm_menu.item.x, dfm_menu.item.y, dfm_menu.item.w, dfm_menu.item.h,
-            dfm_menu.kb_item.x, dfm_menu.kb_item.y, dfm_menu.kb_item.w, dfm_menu.kb_item.h);
-    fprintf(f, ",\"path_submenu\":[%.2f,%.2f,%.2f,%.2f]", dfm_menu.path_sep.x, dfm_menu.path_sep.y, dfm_menu.path_sep.w, dfm_menu.path_sep.h);
+    fprintf(f, ",\"default_fm\":%d", app_default_fm());
+    ui_snap_rect(f, "menu_button", dfm_menu.button);
+    ui_snap_rect(f, "dfm_item", dfm_menu.item);
+    ui_snap_rect(f, "kb_item", dfm_menu.kb_item);
+    ui_snap_rect(f, "path_submenu", dfm_menu.path_sep);
 }
 
 /* tier 0: everything in the header; 1: search in the menu (a wide window only: a narrow one is always tier 0). */
@@ -278,9 +292,41 @@ void ui_sidebar_slide_begin(float shown, float full, float height) {
 
 void ui_sidebar_slide_end(void) { cui__close(A.ui); }
 
+static bool nav_row(cui_ctx *ui, const char *label, const char *icon, bool selected, const char *badge) {
+    cui_id id = cui_make_id(ui, label) ^ 0x4A570005u;
+    cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
+    struct { float hover, focus; cui_spring press; } *st = cui_state(ui, id, sizeof *st);
+    cui__tween(ui, &st->hover, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+    cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
+    if (st->press.x == 0 && st->press.v == 0) st->press.x = 1.0f;
+    cui__spring(ui, &st->press, r.pressed ? CUI__PRESS_WIDE : 1.0f, CUI_SPRING_SNAPPY);
+    int i = cui__node_new(ui, id);
+    cui_node *n = &ui->nodes[i];
+    n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 10;
+    n->h = CUI_PX(32); n->pad[1] = n->pad[3] = 10;
+    n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH;
+    n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
+    n->bg = selected ? CUI_C(ui, ACTIVE) : cui_alpha(CUI_C(ui, HOVER), st->hover);
+    n->scale = st->press.x;
+    cui__mark_interactive(ui, i, CUI_IF_FOCUSABLE);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, i);
+    cui_color fg = selected ? CUI_C(ui, FOREGROUND) : cui_mix(CUI_C(ui, TEXT_SECONDARY), CUI_C(ui, FOREGROUND), st->hover * 0.6f);
+    if (icon) cui__icon_node(ui, icon, 16, selected ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_SECONDARY));
+    int t = cui__text_node(ui, label, cui__display_len(label), selected ? CUI_FONT_MEDIUM : CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), fg, false);
+    ui->nodes[t].line_height = 1.3f; ui->nodes[t].w = CUI_FILL;
+    if (badge) {
+        int b = cui__text_node(ui, badge, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_xs), CUI_C(ui, TEXT_SECONDARY), false);
+        ui->nodes[b].flags |= CUI_NF_TABULAR; ui->nodes[b].line_height = 1.2f;
+    }
+    cui__close(ui);
+    cui__focus_ring(ui, i, st->focus);
+    ui->last_id = id;
+    return r.clicked;
+}
+
 static bool place_row(const char *label, const char *icon, bool selected) {
-    /* Each selected place is its own group, so its highlight appears in place instead of gliding from the one before. */
-    return cui_nav_item(A.ui, label, .icon = icon, .selected = selected, .group = selected ? label : "places");
+    return nav_row(A.ui, label, icon, selected, NULL);
 }
 
 static struct {
@@ -334,14 +380,14 @@ void ui_sidebar_places(void) {
         if (InterlockedCompareExchange(&eject.done, 0, 0)) {
             ui_sidebar_shutdown(); InterlockedExchange(&eject.done, 0);
             if (eject.error) {
-                cui_toast(ui, "Could not eject drive", .description = "The drive may be in use. Close its files and try again.", .tone = CUI_TONE_DANGER);
+                ui_toast_s("Could not eject drive", "The drive may be in use. Close its files and try again.", CUI_TONE_DANGER, 0);
                 if (A.loc == LOC_FOLDER && !_strnicmp(A.path, eject.root, 3)) app_watch_resume();   /* the drive stays: follow the folder again */
             } else {
                 for (int i = 0; i < A.drive_n; i++) if (!strcmp(A.drives[i].root, eject.root)) {
                     memmove(&A.drives[i], &A.drives[i + 1], (A.drive_n - i - 1) * sizeof A.drives[0]); A.drive_n--; break;
                 }
                 if (A.loc == LOC_FOLDER && !_strnicmp(A.path, eject.root, 3)) app_navigate(A.places[0]);
-                cui_toast(ui, "Drive ejected");
+                ui_toast_s("Drive ejected", NULL, CUI_TONE_NEUTRAL, 0);
             }
         }
     }
@@ -363,7 +409,7 @@ void ui_sidebar_places(void) {
             top++;
             char fb[16];
             snprintf(fb, sizeof fb, "%d", fresh_group_total() > 99 ? 99 : fresh_group_total());
-            if (cui_nav_item(A.ui, "Just Made", .icon = CUI_ICON_SPARKLES, .selected = A.loc == LOC_FRESH, .group = A.loc == LOC_FRESH ? "Just Made" : "places", .badge = fresh_group_total() > 0 ? fb : NULL)) app_navigate("@5");
+            if (nav_row(A.ui, "Just Made", CUI_ICON_SPARKLES, A.loc == LOC_FRESH, fresh_group_total() > 0 ? fb : NULL)) app_navigate("@5");
             row_rclick(cui_last_rect(ui), "fresh", false);
         }
         if (!sidebar_is_hidden("starred")) {
@@ -383,7 +429,7 @@ void ui_sidebar_places(void) {
             top++;
             char tb[16];
             snprintf(tb, sizeof tb, "%d", A.trash_n);
-            if (cui_nav_item(ui, "Trash", .icon = CUI_ICON_TRASH_2, .selected = A.loc == LOC_TRASH, .group = A.loc == LOC_TRASH ? "Trash" : "places", .badge = A.trash_n > 0 ? tb : NULL)) app_navigate("@3");
+            if (nav_row(ui, "Trash", CUI_ICON_TRASH_2, A.loc == LOC_TRASH, A.trash_n > 0 ? tb : NULL)) app_navigate("@3");
             row_rclick(cui_last_rect(ui), "trash", false);
             dnd_row("@3");
         }
@@ -433,7 +479,7 @@ void ui_sidebar_places(void) {
                         cui_tooltip(ui, tip);
                         float used = (float)(A.drives[i].total - A.drives[i].free) / (float)A.drives[i].total;
                         cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_left = 36, .pad_right = 10, .pad_top = 26) {
-                            cui_progress(ui, used, .height = 3, .tone = used > 0.9f ? CUI_TONE_DANGER : CUI_TONE_ACCENT);
+                            ui_progress_bar(ui, used, 3, used > 0.9f);
                         }
                     }
                     ui_growth_draw(&A.drives[i], pane.w > 0 ? pane.w : 240.0f);
@@ -447,7 +493,7 @@ void ui_sidebar_places(void) {
                             snprintf(eject.root, sizeof eject.root, "%s", A.drives[i].root);
                             if (A.loc == LOC_FOLDER && !_strnicmp(A.path, eject.root, 3)) watch_close(true);   /* the open folder's watch must not hold the drive */
                             eject.thread = CreateThread(NULL, 0, eject_proc, NULL, 0, NULL);
-                            if (!eject.thread) cui_toast(ui, "Could not eject drive", .tone = CUI_TONE_DANGER);
+                            if (!eject.thread) ui_toast_s("Could not eject drive", NULL, CUI_TONE_DANGER, 0);
                         }
                     }
 
@@ -529,10 +575,71 @@ static void paint_zoom_ticks(cui_ctx *ui, cui_rect r, void *user) {
 static cui_rect view_mode_rect, view_default_rect, view_reset_rect;   /* View Options controls while open (test state) */
 
 void ui_view_mode_snapshot(FILE *f) {
-    fprintf(f, ",\"view_mode\":[%.2f,%.2f,%.2f,%.2f],\"view_default_btn\":[%.2f,%.2f,%.2f,%.2f],\"view_reset_btn\":[%.2f,%.2f,%.2f,%.2f]",
-            view_mode_rect.x, view_mode_rect.y, view_mode_rect.w, view_mode_rect.h,
-            view_default_rect.x, view_default_rect.y, view_default_rect.w, view_default_rect.h,
-            view_reset_rect.x, view_reset_rect.y, view_reset_rect.w, view_reset_rect.h);
+    ui_snap_rect(f, "view_mode", view_mode_rect);
+    ui_snap_rect(f, "view_default_btn", view_default_rect);
+    ui_snap_rect(f, "view_reset_btn", view_reset_rect);
+}
+
+typedef struct { float t, hover, active, focus; } zslider_paint;
+
+static void paint_zslider(cui_ctx *ui, cui_node *n, void *data) {
+    const zslider_paint *p = data;
+    cui_rect r = n->rect;
+    float pad = 9.0f, x0 = r.x + pad, x1 = r.x + r.w - pad, cy = r.y + r.h * 0.5f;
+    cui_rect track = { r.x, cy - 2.0f, r.w, 4.0f };
+    cui_draw_rect(ui, track, CUI_CORNERS(2.0f), cui_mix(CUI_C(ui, CONTROL_TRACK), CUI_C(ui, CONTROL_TRACK_HOVER), p->hover));
+    float tpos = x0 + (x1 - x0) * cui__clampf(p->t, 0, 1);
+    cui_draw_rect(ui, (cui_rect){ r.x, track.y, CUI_MAX(0.0f, tpos - r.x), 4.0f }, CUI_CORNERS(2.0f), CUI_C(ui, CONTROL_ON));
+    float ts = 18.0f * (1.0f + 0.08f * p->hover - 0.06f * p->active);
+    cui_rect tr = { tpos - ts * 0.5f, cy - ts * 0.5f, ts, ts };
+    cui_draw_shadow(ui, tr, CUI_CORNERS(ts * 0.5f), 2, 0, (cui_vec2){ 0, 1 }, cui__rgba(0, 0, 0, ui->mode == CUI_THEME_DARK ? 90 : 38));
+    cui_draw_shadow(ui, tr, CUI_CORNERS(ts * 0.5f), 6, 0, (cui_vec2){ 0, 2 }, cui__rgba(0, 0, 0, ui->mode == CUI_THEME_DARK ? 50 : 16));
+    cui_draw_rect_border(ui, tr, CUI_CORNERS(ts * 0.5f), CUI_C(ui, CONTROL_THUMB), cui__rgba(0, 0, 0, 22), 0.5f);
+    cui__draw_focus_ring(ui, tr, CUI_CORNERS(ts * 0.5f), p->focus);
+}
+
+static bool zoom_slider(cui_ctx *ui, const char *label, float *value, float min, float max) {
+    cui_id id = cui_make_id(ui, label), track_id = id ^ 0x51u;
+    cui_interact r = cui__interact(ui, track_id, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
+    struct { cui_spring thumb; float hover, focus, active; bool dragging, init; } *st = cui_state(ui, id, sizeof *st);
+    float old = *value, t = (*value - min) / (max - min);
+    if (!st->init) { st->thumb.x = t; st->init = true; }
+    cui_rect pr = cui__prev_rect(ui, track_id);
+    bool jumped = false;
+    if (r.active && ui->mdown[0] && pr.w > 18.0f) {
+        float mt = (ui->mx - (pr.x + 9.0f)) / (pr.w - 18.0f);
+        if (ui->mpressed[0]) { st->dragging = true; jumped = fabsf(mt - t) > 0.02f; }
+        t = cui__clampf(mt, 0, 1);
+    } else st->dragging = false;
+    if (r.focused) {
+        float step = (ui->mods & CUI_MOD_SHIFT) ? 0.1f : 0.01f;
+        if (cui_key_pressed(ui, CUI_KEY_LEFT) || cui_key_pressed(ui, CUI_KEY_DOWN)) t -= step;
+        if (cui_key_pressed(ui, CUI_KEY_RIGHT) || cui_key_pressed(ui, CUI_KEY_UP)) t += step;
+        if (cui_key_pressed(ui, CUI_KEY_HOME)) t = 0;
+        if (cui_key_pressed(ui, CUI_KEY_END)) t = 1;
+        t = cui__clampf(t, 0, 1);
+    }
+    *value = cui__clampf(min + t * (max - min), min, max);
+    t = (*value - min) / (max - min);
+    if (jumped || !st->dragging) cui__spring(ui, &st->thumb, t, 0.3f, 0.0f);
+    else { st->thumb.x = t; st->thumb.v = 0; }
+    cui__tween(ui, &st->hover, (r.hovered || r.active) ? 1.0f : 0.0f, CUI__T_HOVER);
+    cui__tween(ui, &st->active, r.active ? 1.0f : 0.0f, CUI__T_STATE);
+    cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
+    if (r.hovered || r.active) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    int col = cui__node_new(ui, id);
+    ui->nodes[col].gap = 6; ui->nodes[col].w = CUI_FILL;
+    cui__open(ui, col);
+    cui__label_text(ui, label, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body), CUI_C(ui, FOREGROUND));
+    int tr = cui__leaf(ui, track_id, CUI_FILL, CUI_PX(22));
+    ui->nodes[tr].self_align = CUI_ALIGN_STRETCH;
+    cui__mark_interactive(ui, tr, CUI_IF_FOCUSABLE);
+    zslider_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->t = st->thumb.x; p->hover = st->hover; p->active = st->active; p->focus = st->focus;
+    ui->nodes[tr].paint = paint_zslider; ui->nodes[tr].paint_data = p;
+    cui__close(ui);
+    ui->last_id = track_id;
+    return *value != old;
 }
 
 static void view_options_menu(cui_placement where) {
@@ -556,22 +663,66 @@ static void view_options_menu(cui_placement where) {
     if (!popover_menu_begin(ui, "view-options", where, 300, 12, 4)) return;
     ui_view_options_surface();
     cui_column(ui, .id = "view-scroll", .width = CUI_FILL, .gap = 4, .max_height = cui_viewport_size(ui).y - 80, .scroll_y = true) {
-    /* Grid or list: two linked toggles, the current one lit. A click switches the view at once and the menu stays open. */
+    /* Grid or list: three linked icon toggles, the current one lit. A click switches the view at once and the menu stays open. */
     cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER) {
         static const char *const modes[3] = { "Grid view", "List view", "Disk Tree (Ctrl 3)" };
         static const char *const mode_icons[3] = { CUI_ICON_GRID_3X3, CUI_ICON_LIST, CUI_ICON_LAYOUT_DASHBOARD };
         bool was_tree = app_tree_on();
         bool on[3] = { A.zoom >= Z_SMALL && !was_tree, A.zoom <= Z_LIST && !was_tree, was_tree };   /* the tree is a view of its own; no extra row, the popup holds 420 px */
-        if (cui_toggle_group(ui, "viewmode", modes, 3, on, .icons = mode_icons, .exclusive = true, .icon_only = true)) {
+        cui_id gid = cui_make_id(ui, "viewmode");
+        struct { float t[3], hover[3]; bool init; } *st = cui_state(ui, gid, sizeof *st);
+        bool changed = false;
+        cui_id move_from = 0, next_focus = 0;
+        float h = cui__control_height(ui, 0), inner = h - 6;
+        int row = cui__node_new(ui, gid);
+        cui_node *rn = &ui->nodes[row];
+        rn->dir = CUI_ROW; rn->align = CUI_ALIGN_CENTER; rn->gap = 2;
+        rn->pad[0] = rn->pad[1] = rn->pad[2] = rn->pad[3] = 3;
+        rn->radius = CUI_CORNERS(CUI_MIN(ui->theme.radius_control, h * 0.5f));
+        rn->border = 1; rn->border_color = CUI_C(ui, BORDER);
+        rn->bg = CUI_C(ui, SURFACE);
+        rn->self_align = CUI__ALIGN_NOSTRETCH;
+        cui__open(ui, row);
+        for (int k = 0; k < 3; k++) {
+            cui_id iid = cui__hash(&k, sizeof k, gid);
+            cui_interact r = cui__interact(ui, iid, CUI_IF_FOCUSABLE);
+            if (r.clicked) { for (int j = 0; j < 3; j++) on[j] = j == k; changed = true; }
+            if (r.focus_visible) {
+                int to = cui_key_pressed(ui, CUI_KEY_RIGHT) && k < 2 ? k + 1 : cui_key_pressed(ui, CUI_KEY_LEFT) && k > 0 ? k - 1 : -1;
+                if (to >= 0) { move_from = iid; next_focus = cui__hash(&to, sizeof to, gid); }
+            }
+            if (!st->init) st->t[k] = on[k] ? 1.0f : 0.0f;
+            cui__tween(ui, &st->t[k], on[k] ? 1.0f : 0.0f, CUI__T_STATE);
+            cui__tween(ui, &st->hover[k], r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+            int it = cui__node_new(ui, iid);
+            cui_node *in = &ui->nodes[it];
+            in->dir = CUI_ROW; in->align = CUI_ALIGN_CENTER; in->justify = CUI_JUSTIFY_CENTER;
+            in->w = in->h = CUI_PX(inner);
+            in->radius = CUI_CORNERS(CUI_MIN(ui->theme.radius_control - 3, inner * 0.5f));
+            in->bg = cui_mix(cui_alpha(CUI_C(ui, HOVER), st->hover[k]), CUI_C(ui, ACTIVE), st->t[k]);
+            cui__mark_interactive(ui, it, CUI_IF_FOCUSABLE);
+            if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+            cui__open(ui, it);
+            cui_color fg = cui_mix(cui_mix(CUI_C(ui, TEXT_SECONDARY), CUI_C(ui, FOREGROUND), st->hover[k] * 0.6f), CUI_C(ui, FOREGROUND), st->t[k]);
+            cui__icon_node(ui, mode_icons[k], 16, fg);
+            cui__close(ui);
+            cui__focus_ring(ui, it, r.focus_visible ? 1.0f : 0.0f);
+            ui->last_id = iid;
+            cui_tooltip(ui, modes[k]);
+        }
+        if (next_focus && ui->focus == move_from) { ui->focus = next_focus; ui->animating = true; }
+        st->init = true;
+        cui__close(ui);
+        if (changed) {
             if (on[2] && !was_tree) { if (A.loc == LOC_FOLDER && !A.searching) app_set_tree(true); }
             else if (!on[2]) app_set_view(on[0] ? VIEW_GRID : VIEW_LIST);   /* also leaves the disk tree */
             ui_menu_eat_activation();   /* a key that pressed a toggle must not also pick the sort row the arrow keys highlight */
         }
-        view_mode_rect = cui_get_rect(ui, cui_make_id(ui, "viewmode"));
+        view_mode_rect = cui_get_rect(ui, gid);
     }
     if (!ui_tree_shown()) {   /* the icon size means nothing for the tree */
         float value = A.zv;   /* continuous: the ticks only mark the six stops */
-        if (cui_slider(ui, "View size", &value, 0, Z_COUNT - 1, .width = CUI_FILL)) { app_set_tree(false); app_set_zoomv(value, false); }
+        if (zoom_slider(ui, "View size", &value, 0, Z_COUNT - 1)) { app_set_tree(false); app_set_zoomv(value, false); }
         A.zoom_rect = cui_last_rect(ui);
         cui_canvas(ui, "zoom-ticks", CUI_FILL, CUI_PX(4), paint_zoom_ticks, NULL, 0);
         cui_text(ui, names[A.zoom], .width = CUI_FILL, .align = CUI_TEXT_CENTER, .size = 13, .color = CUI_COLOR_TEXT_SECONDARY);
@@ -674,7 +825,7 @@ void ui_content_header(void) {
             int f = cui_search(ui, "searchfield", A.search, sizeof A.search, .placeholder = "Search Current Folder", .width = CUI_FILL, .autofocus = true, .clearable = true);
             chrome_nodrag_last();
             if (f & CUI_CHANGED) fsearch_changed();
-            if (fsearch_running()) cui_spinner(ui, 18);
+            if (fsearch_running()) cui__spinner_node(ui, 18, CUI_C(ui, TEXT_SECONDARY));
         } else {
         const char *segs[32];
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
@@ -698,7 +849,7 @@ void ui_content_header(void) {
                 else {
                     char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
                     dlg_path_fit(pr.submitted, d, sizeof d);
-                    cui_toast(ui, "That folder does not exist", .description = d, .tone = CUI_TONE_WARNING);
+                    ui_toast_s("That folder does not exist", d, CUI_TONE_WARNING, 0);
                 }
             }
             int seg;
@@ -760,6 +911,229 @@ static bool skel_still;
 
 void ui_loading_frame_begin(void) {
     if (skel_still) { cui_set_reduced_motion(A.ui, !app_animations()); skel_still = false; }
+}
+
+/* ---- dithered search radar and job-end mark (replaces CUI's 16-style cui_loading.c) ---- */
+
+typedef struct {
+    int kind;              /* 0 radar, 1 check, 2 cross */
+    float t, wake, cell, fin;
+    bool mark_on;
+    cui_color track, ink, alt;
+} dspin_paint;
+
+static float dspin_tail(float a, float head) {
+    float v = fmodf(head - a, 2.0f * CUI_PI);
+    return (v < 0 ? v + 2.0f * CUI_PI : v) / (2.0f * CUI_PI);
+}
+
+static float dspin_seg(float x, float y, float ax, float ay, float bx, float by) {
+    float vx = bx - ax, vy = by - ay;
+    float k = cui__clampf(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy), 0, 1);
+    float ex = x - ax - vx * k, ey = y - ay - vy * k;
+    return sqrtf(ex * ex + ey * ey);
+}
+
+static void paint_dspin(cui_ctx *ui, cui_node *n, void *data) {
+    const dspin_paint *p = data;
+    cui_rect r = n->rect;
+    int w = CUI_MAX(1, (int)roundf(r.w / p->cell)), h = CUI_MAX(1, (int)roundf(r.h / p->cell));
+    size_t cells = (size_t)w * (size_t)h;
+    float *buf = cui__frame_alloc(ui, sizeof(float) * cells * 3);
+    memset(buf, 0, sizeof(float) * cells * 3);
+    float *v0 = buf, *v1 = buf + cells, *v2 = buf + cells * 2;
+    float c = (w - 1) * 0.5f, R = w * 0.5f - 0.5f;
+    if (p->kind == 0) {
+        static const float blips[4][2] = { { 0.6f, 0.55f }, { 2.3f, 0.8f }, { 3.9f, 0.35f }, { 5.1f, 0.7f } };
+        float head = p->t * 2.6f, br = 1.8f * CUI_MAX(0.7f, w / 32.0f);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float dx = x - c, dy = y - c, rad = sqrtf(dx * dx + dy * dy);
+                if (rad > R) continue;
+                float d = CUI_MAX(0.0f, 1.0f - dspin_tail(atan2f(dy, dx), head) * 2.6f) * 0.8f;
+                for (int k = 0; k < 4; k++) {
+                    float bx = c + cosf(blips[k][0]) * blips[k][1] * R - x;
+                    float by = c + sinf(blips[k][0]) * blips[k][1] * R - y;
+                    if (bx * bx + by * by < br * br) d = CUI_MAX(d, 1.0f - dspin_tail(blips[k][0], head) * 1.2f);
+                }
+                if (R - rad < 0.9f || fabsf(rad - R * 0.5f) < 0.5f) v0[y * w + x] = 1.0f;
+                v1[y * w + x] = d;
+            }
+    } else {
+        static const float check[2][4] = { { -6, 0.5f, -1.5f, 5 }, { -1.5f, 5, 6.5f, -4.5f } };
+        static const float cross[2][4] = { { -4.5f, -4.5f, 4.5f, 4.5f }, { 4.5f, -4.5f, -4.5f, 4.5f } };
+        const float (*seg)[4] = p->kind == 1 ? check : cross;
+        float s = w / 28.0f, wide = 1.7f * s;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                if ((x - c) * (x - c) + (y - c) * (y - c) > R * R) continue;
+                bool on = false;
+                for (int k = 0; k < 2 && p->mark_on; k++)
+                    on |= dspin_seg((float)x, (float)y, c + seg[k][0] * s, c + seg[k][1] * s, c + seg[k][2] * s, c + seg[k][3] * s) < wide;
+                (on ? v2 : v1)[y * w + x] = p->fin;
+            }
+    }
+    cui__dither d;
+    memset(&d, 0, sizeof d);
+    d.cell = p->cell;
+    d.origin = (cui_vec2){ r.x + (r.w - w * p->cell) * 0.5f, r.y + (r.h - h * p->cell) * 0.5f };
+    cui_color cols[3] = { p->track, p->ink, p->alt };
+    float *vs[3] = { v0, v1, v2 };
+    for (int k = 0; k < 3; k++) { d.color = cols[k]; cui__draw_dither_cells(ui, &d, 0, 0, w, h, vs[k]); }
+    if (p->wake > 0) cui__wakeup_after(ui, p->wake);
+}
+
+void ui_radar_spinner(cui_ctx *ui, float size) {
+    dspin_paint *p = cui__frame_alloc(ui, sizeof *p);
+    memset(p, 0, sizeof *p);
+    p->cell = size < 32.0f ? 1.0f : 2.0f;
+    p->ink = CUI_C(ui, ACCENT);
+    p->track = cui_alpha(p->ink, 0.12f);
+    if (ui->theme.motion > 0) {
+        double steps = floor(ui->time * 24.0);
+        p->wake = (float)((steps + 1.0) / 24.0 - ui->time);
+        p->t = (float)fmod(steps / 24.0, 3600.0);
+    } else p->t = 1.1f;
+    int i = cui__leaf(ui, 0, CUI_PX(size), CUI_PX(size));
+    ui->nodes[i].paint = paint_dspin;
+    ui->nodes[i].paint_data = p;
+    ui->nodes[i].self_align = CUI_ALIGN_CENTER;
+}
+
+bool ui_job_end_mark(cui_ctx *ui, const char *id_str, cui_status status) {
+    struct { cui_status status; double since; bool init; } *st = cui_state(ui, cui_make_id(ui, id_str), sizeof *st);
+    if (!st->init || st->status != status) { st->status = status; st->since = ui->time; st->init = true; }
+    dspin_paint *p = cui__frame_alloc(ui, sizeof *p);
+    memset(p, 0, sizeof *p);
+    p->cell = 1.0f;
+    bool shown = status == CUI_STATUS_SUCCESS || status == CUI_STATUS_ERROR;
+    if (shown) {
+        float e = (float)(ui->time - st->since), end = 2.4f;
+        p->kind = status == CUI_STATUS_SUCCESS ? 1 : 2;
+        p->ink = status == CUI_STATUS_SUCCESS ? CUI_C(ui, SUCCESS) : CUI_C(ui, DANGER);
+        p->alt = CUI_C(ui, BACKGROUND);
+        if (ui->theme.motion <= 0) {
+            p->fin = 1.0f; p->mark_on = true;
+            shown = e < end;
+            p->wake = shown ? end - e : 0;
+        } else {
+            float t = floorf(e * 30.0f) / 30.0f, wake = t + (1.0f / 30.0f) - e;
+            p->mark_on = t >= 0.2f;
+            if (t < 0.35f) { p->fin = t / 0.35f; p->wake = wake; }
+            else if (t < 1.8f) { p->fin = 1.0f; p->wake = 1.8f - e; }
+            else if (t < end) { p->fin = 1.0f - (t - 1.8f) / 0.6f; p->wake = wake; }
+            else shown = false;
+        }
+    }
+    int i = cui__leaf(ui, 0, CUI_PX(20), CUI_PX(20));
+    ui->nodes[i].paint = shown ? paint_dspin : NULL;
+    ui->nodes[i].paint_data = p;
+    ui->nodes[i].self_align = CUI_ALIGN_CENTER;
+    return shown;
+}
+
+typedef struct { float v; bool danger; } pbar_paint;
+
+static void paint_pbar(cui_ctx *ui, cui_node *n, void *data) {
+    const pbar_paint *p = data;
+    cui_rect r = n->rect;
+    float rad = r.h * 0.5f, fw = r.w * cui__clampf(p->v, 0, 1);
+    cui_draw_rect(ui, r, CUI_CORNERS(rad), CUI_C(ui, CONTROL_TRACK));
+    if (fw > 0.5f) cui_draw_rect(ui, (cui_rect){ r.x, r.y, CUI_MAX(fw, r.h), r.h }, CUI_CORNERS(rad), p->danger ? CUI_C(ui, DANGER) : CUI_C(ui, ACCENT));
+}
+
+void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger) {
+    int i = cui__leaf(ui, 0, CUI_FILL, CUI_PX(height > 0 ? height : 6.0f));
+    ui->nodes[i].self_align = CUI_ALIGN_STRETCH;
+    pbar_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->v = value; p->danger = danger;
+    ui->nodes[i].paint = paint_pbar; ui->nodes[i].paint_data = p;
+}
+
+typedef struct { float t, hover, press, focus; } chk_paint;
+
+static void paint_chk(cui_ctx *ui, cui_node *n, void *data) {
+    const chk_paint *p = data;
+    cui_rect r = n->rect;
+    cui_color on = CUI_C(ui, CONTROL_ON), glyph = CUI_C(ui, CONTROL_GLYPH);
+    float t = cui__clampf(p->t, 0, 1);
+    float k = (1.0f - 0.06f * p->press) * (1.0f + 0.35f * CUI_MAX(0.0f, p->t - 1.0f));
+    float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+    r = (cui_rect){ cx - r.w * 0.5f * k, cy - r.h * 0.5f * k, r.w * k, r.h * k };
+    cui_corners rad = CUI_CORNERS(5);
+    cui_draw_rect_border(ui, r, rad, cui_mix(CUI_C(ui, SURFACE), on, t), cui_mix(cui__control_edge(ui, p->hover), on, t), 1);
+    cui__draw_sheen(ui, r, rad, 0.55f * t);
+    cui__draw_check(ui, r, t, 1.9f, glyph);
+    cui__draw_focus_ring(ui, r, rad, p->focus);
+}
+
+bool ui_checkbox(cui_ctx *ui, const char *label, bool *value) {
+    cui_id id = cui_make_id(ui, label) ^ 0xC0EC0001u;
+    cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
+    struct { float hover, focus; cui_spring on, press; bool init; } *st = cui_state(ui, id, sizeof *st);
+    float target = *value ? 1.0f : 0.0f;
+    if (!st->init) { st->on.x = target; st->init = true; }
+    if (r.clicked) target = 1.0f - target;
+    cui__tween(ui, &st->hover, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+    cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
+    cui__spring(ui, &st->on, target, 0.24f, target > 0.5f ? 0.2f : 0.0f);
+    cui__spring(ui, &st->press, r.pressed ? 1.0f : 0.0f, CUI_SPRING_SNAPPY);
+    int row = cui__node_new(ui, id);
+    cui_node *rn = &ui->nodes[row];
+    rn->dir = CUI_ROW; rn->gap = 10; rn->align = CUI_ALIGN_CENTER; rn->self_align = CUI__ALIGN_NOSTRETCH;
+    cui__mark_interactive(ui, row, CUI_IF_FOCUSABLE);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, row);
+    int ctl = cui__leaf(ui, 0, CUI_PX(18), CUI_PX(18));
+    chk_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->t = st->on.x; p->hover = st->hover; p->press = st->press.x; p->focus = st->focus;
+    ui->nodes[ctl].paint = paint_chk; ui->nodes[ctl].paint_data = p;
+    int lt = cui__text_node(ui, label, cui__display_len(label), CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), CUI_C(ui, FOREGROUND), true);
+    ui->nodes[lt].line_height = 1.3f;
+    cui__close(ui);
+    ui->last_id = id;
+    if (r.clicked) { *value = !*value; return true; }
+    return false;
+}
+
+void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int *first, int *last) {
+    cui_id id = cui_make_id(ui, id_str);
+    cui_scroll_state *st = cui_state(ui, id, sizeof *st);
+    cui_box b = { .width = CUI_FILL, .height = CUI_FILL };
+    if (row_h <= 0) row_h = 36;
+    count = CUI_MAX(0, count);
+    float view_h = st->view_h > 0 ? st->view_h : 400;
+    st->content_h = count * row_h;
+    float max_y = CUI_MAX(0.0f, st->content_h - st->view_h);
+    st->y = CUI_MIN(st->y, max_y); st->ty = CUI_MIN(st->ty, max_y);
+    cui__scroll_begin_ex(ui, id, &b, false);
+    float y = ui->nodes[cui__current(ui)].scroll_y;
+    int f = CUI_MAX(0, (int)floorf(y / row_h) - 2), l = CUI_MIN(count, (int)ceilf((y + view_h) / row_h) + 2);
+    if (f > l) f = l;
+    *first = f; *last = l;
+    if (f > 0) cui__leaf(ui, 0, CUI_FILL, CUI_PX(f * row_h));
+    cui__vlist_build *vb = &ui->vl_stack[ui->vl_depth < 8 ? ui->vl_depth : 7];
+    if (ui->vl_depth < 8) ui->vl_depth++;
+    vb->count = count; vb->row_h = row_h; vb->first = f;
+    int rows = cui__node_new(ui, 0);
+    ui->nodes[rows].w = CUI_FILL; ui->nodes[rows].h = CUI_PX((l - f) * row_h);
+    cui__open(ui, rows);
+}
+
+bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled) {
+    return cui_button(ui, label, .variant = var, .size = sz, .disabled = disabled);
+}
+
+void ui_vlist_end(cui_ctx *ui) {
+    cui__close(ui);
+    if (ui->vl_depth > 0) {
+        cui__vlist_build *vb = &ui->vl_stack[--ui->vl_depth];
+        int rows = ui->nodes[cui__current(ui)].last;
+        float shown = rows >= 0 ? ui->nodes[rows].h.value : 0;
+        float rest = vb->count * vb->row_h - vb->first * vb->row_h - shown;
+        if (rest > 0) cui__leaf(ui, 0, CUI_FILL, CUI_PX(rest));
+    }
+    cui__scroll_end_ex(ui);
 }
 
 void ui_loading_view(void) {

@@ -24,7 +24,7 @@ Wake commands use a bitmask so notification bookkeeping cannot replace consent c
 
 Each GUI holds a shared installation lease. Restart takes the path-hashed Local\DioFmUpdate mutex and an exclusive lease;
 new windows wait at the same gate. `act_safe_to_restart` covers file jobs, undo, Recent removal, conflict/delete dialogs,
-view dialogs, drag/drop and the Ghost rename worker, while excluding the completion ring's fade.
+view dialogs and drag/drop, while excluding the completion ring's fade.
 A persistent installing dialog and the action/drop guards prevent new work during the swap.
 `defaultfm_quiesce` joins the launcher refresh before applying. Launcher and resident paths wait up to twelve seconds
 on the swap gate, then hold it across recovery, testing the app path and CreateProcess. They never disable registration while the gate is busy.
@@ -46,8 +46,12 @@ Rollback retries transient file locks five times and removes failed staging afte
 `DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
 Shipping builds ignore runtime feed overrides except `DFM_TEST_UPDATE_FEED` together with --test-state.
 The update smoke additionally uses the test-state-only DFM_TEST_UPDATE_CRASH hook.
-MinSizeRel keeps /GL + /LTCG, /Gw, /Oi, /OPT:REF and /OPT:ICF=5. The app uses /Ob2;
-CUI keeps its default /Ob1. /Zi and /DEBUG:FULL produce a release PDB without changing the executable size cap.
+MinSizeRel keeps /GL + /LTCG, /Gw, /Gy, /GF, /Oi, /OPT:REF and /OPT:ICF=10. The app uses /Ob2
+(/Ob0 on `main.c` and `ui_motion.c`); CUI uses /Ob0. /Zi and /DEBUG:FULL produce a release PDB while
+`cmake/pack_exe.cmake` invokes `tools/pack_pe.py` with the CRT-less W^X stub `dfm-stub` (`src/stub/stub.c`)
+to compress `.text`, `.rdata`, `.data` and `.pdata` in place (x64 instruction-field splitting + 4-stream LZMA1)
+while keeping exact section RVAs, uncompressed `.rsrc`, `.pdata` exception directory and uncompressed RSDS PDB
+identity in `.stub`. The post-build guard enforces a 299,999-byte cap (under 300 KB).
 `ui_update.c` owns consent, toast, footer, narrow indicator and dialog; the core never calls CUI or writes the real
 installation in a test. The first-update preview must serve a separately built production target.
 
@@ -63,9 +67,9 @@ CMake stops at configure time when CUI lacks `cui__paint_edit_shaped`, and `test
 When #12 is merged upstream, pin an upstream commit that contains it and drop the fork.
 
 CUI_DEFAULT_FONTS=OFF avoids embedding unused Inter/Geist text fonts. `theme_load_fonts` loads text roles
-from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI). The app compiles the pinned CUI font-data/inflate
-sources, inflates only the existing Lucide asset, loads it with copy=true and frees the decode buffer.
-/Gw and /OPT:REF discard the unused text arrays. The cached CUI source and icon glyphs are unchanged.
+from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI) and loads the embedded 59-glyph Lucide subset
+(`src/lucide_subset.h`, generated from the pinned CUI Lucide asset by `tools/subset_lucide.py`).
+/Gw and /OPT:REF discard unused CUI modules and data arrays.
 
 ## Menu dispatch and crash diagnostics
 
@@ -91,7 +95,7 @@ kept in an explicit baseline; EOF and the 30-second idle timer may exit only aft
 Shutdown drains already queued actions before closing pipes. A subsequent menu uses a fresh helper after invocation.
 Unstarted expansions are coalesced to the latest hover and discarded before Invoke or Close, retaining action order.
 
-`ui_ctxmenu.c` adapts Halo rows for AI and shell menus, reusing one popup and scroll state per depth (five children).
+`ui_ctxmenu.c` adapts Halo rows for shell menus, reusing one popup and scroll state per depth (five children).
 Row IDs hash menu/shell session, depth, row index and original command, never captions. Keyboard input belongs to
 the deepest open popup. A new overlapping child ignores a stationary parent pointer until it moves. Geometry,
 clipped row rectangles, labels and IDs are included in test-state snapshots. Shell fixtures require --test-state.
@@ -159,8 +163,8 @@ It prints each resolvable module offset as a function and numeric source file:li
 | `src/search.c`, `src/search.h` | Recursive search below a folder on a worker thread. |
 | `src/fresh.c`, `src/fresh.h` | Just Made: one worker thread with an I/O completion port and `ReadDirectoryChangesW` handles (names only) on every fixed drive (one recursive handle per top folder, or one for a drive with more than 150 top folders); a record per new file in a hash table (at most 60,000), pending until a batched stat (one directory listing per run of four or more files of a folder); groups built on demand by sorting the records, sibling and subfolder groups merged upward; the window is woken only when the list is open or the badge changes. |
 | `src/recent.c`, `src/recent.h` | Recent files from the Windows Recent folder. |
-| `src/agent.c`, `src/agent.h`, `src/ui_ghost.c` | Agent names. `agent.c` has no UI: it looks for `claude`, `codex`, `gemini`, `ollama` on PATH and in the usual install folders (`agent_detect`, run when the feature is first used and when the picker opens, never at start), keeps the choice in `%APPDATA%\dio-file-manager\agent.txt`, builds the prompt (`agent_build_prompt`, with a snippet of plain text files), runs one job as one hidden process in a Job Object (prompt on stdin from a writer thread, answer from stdout, 3 minute timeout, Cancel kills the tree, a posted `WM_NULL` wakes the window on the end), reads the answer (`agent_parse_names`, tolerates fences and chatter) and makes names safe (`agent_clean_name`, `agent_looks_machine_made`). Why is this here: `agent_build_why_prompt` and `agent_parse_why` (agent.c), `ui_ghost_why`, `why_watch` (the 4 s offer) and `why_card` (ui_ghost.c), `act_trash_selection` (ui_actions.c); the offer switch is `why_offer=0` in agent.txt. `ui_ghost.c` owns the bar, the picker popover, the grey names (`ui_ghost_for`, `ui_ghost_hit`), accept all as one batch on a worker thread with an Undo toast, and the F2 suggestion. Tab is taken in the window procedure (`ui_ghost_grab_tab`; `ui_ghost_f2_tab` in the F2 box). The bar's rectangle (`ui_ghost_bar_at`) is excluded from the selection box (`ui_band_begin`, `ui_ctxmenu.c`) and from the grid's clear-selection. Test hooks (test mode only): `DFM_TEST_AGENT` (command line of a stand-in agent), `DFM_TEST_NO_AGENTS` (hide the real ones), `DFM_TEST_AGENT_TIMEOUT_MS`; the snapshot gets a `ghost` part. |
-| `src/ui_what.c` | What is this: one explicit request, shared agent evidence and picker, a wrapped popover beside the item; no storage or background generation. |
+| `src/stub/stub.c`, `tools/pack_pe.py`, `cmake/pack_exe.cmake` | In-place W^X PE32+ section decompressor stub (CRT-less, zero-relocation, strict W^X `VirtualProtect` transitions) and Python stdlib-only x64 instruction-field splitter + 4-stream LZMA1 packer that preserves exact section RVAs, `.rsrc`, `.pdata`, and RSDS PDB identity. |
+| `src/lucide_subset.h`, `tools/subset_lucide.py` | 59-glyph TrueType subset of the pinned CUI Lucide icon font containing only the icons used by the app. |
 | `src/shell.c`, `src/shell.h` | Open, Open With, Open in Terminal, Properties, Copy Path. Open in Terminal starts its process on a worker thread (`act_open_terminal`, `ui_actions.c`), so the window answers the whole time; a failure comes back as `WM_APP+20` (`WM_DFM_TERMINAL`) and the window shows the toast. |
 | `src/defaultfm.c`, `src/defaultfm.h` | Use as Default File Manager: HKCU registration with exact restore, the launcher, Explorer-style requests, the Explorer fallback. |
 | `tests/` | Console tests of the non-window parts, on a sandbox under `.agent-work/`. |
@@ -226,7 +230,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config MinSizeRel -j 8
 ```
 
-The post-build guard refuses an executable over 819,200 bytes (800 KB).
+The post-build guard refuses an executable of 300,000 bytes or more (budget 299,999 bytes).
 Install for the current Windows user. No administrator access is needed:
 
 ```powershell

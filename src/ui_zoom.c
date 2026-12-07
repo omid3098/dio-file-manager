@@ -222,7 +222,7 @@ void app_set_view_as_default(void) {
     fv_state cur = { zv, iv, A.sort_key, A.sort_desc };
     fv_set_as_default(loc, cur);
     refresh_flags(loc);
-    cui_toast(A.ui, "Default view updated");
+    ui_toast_s("Default view updated", NULL, CUI_TONE_NEUTRAL, 0);
 }
 
 void app_reset_folder_view(void) {
@@ -264,7 +264,7 @@ static float next_stop(float v, int dir) {
 
 void ui_zoom_keys(void) {
     cui_ctx *ui = A.ui;
-    if (fv_take_save_error()) cui_toast(ui, "Could not save the view", .tone = CUI_TONE_WARNING);
+    if (fv_take_save_error()) ui_toast_s("Could not save the view", NULL, CUI_TONE_WARNING, 0);
     static float wheel;
     float dy = app_zoom_wheel();
     if (cui_wants_keyboard(ui) || act_modal_open() || ui_popup_open_any(ui) || ui_growth_open() ||
