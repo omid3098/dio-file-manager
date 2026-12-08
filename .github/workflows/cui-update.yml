@@ -1,0 +1,200 @@
+name: CUI update
+
+on:
+  schedule:
+    - cron: '0 8 * * 1,4'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cui-update
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.check.outputs.base_sha }}
+      cui_sha: ${{ steps.check.outputs.cui_sha }}
+      update_needed: ${{ steps.check.outputs.update_needed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Find a CUI update
+        id: check
+        shell: bash
+        run: |
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          status=0
+          result=$(python tools/update_cui.py --check) || status=$?
+          printf '%s\n' "$result"
+          case "$status" in
+            0)
+              echo 'update_needed=false' >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+            2)
+              echo '::warning::Could not reach upstream yappologistic/CUI to check freshness'
+              echo 'update_needed=false' >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+            10) ;;
+            *) exit "$status" ;;
+          esac
+
+          # Use the same ls-remote HEAD result that reported the pin stale.
+          cui_sha=$(sed -n 's/^Upstream HEAD: //p' <<< "$result")
+          if [[ ! $cui_sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Invalid upstream CUI HEAD SHA'
+            exit 1
+          fi
+          echo "cui_sha=$cui_sha" >> "$GITHUB_OUTPUT"
+
+          pulls_url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls"
+          pr_sha=$(curl --fail-with-body --silent --show-error --get "$pulls_url" \
+            --data-urlencode 'base=main' --data-urlencode 'state=open' \
+            --data-urlencode "head=$GITHUB_REPOSITORY_OWNER:chore/update-cui" |
+            jq -r '[.[] | select(.user.login == "github-actions[bot]")][0].head.sha // empty')
+          if [[ $pr_sha =~ ^[0-9a-f]{40}$ ]]; then
+            pin=$(curl --fail-with-body --silent --show-error --get \
+              -H 'Accept: application/vnd.github.raw+json' --data-urlencode "ref=$pr_sha" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/cmake/cui-pin.cmake")
+            if grep -Fxq 'set(DFM_CUI_REPOSITORY "https://github.com/yappologistic/CUI.git")' <<< "$pin" &&
+               grep -Fxq "set(DFM_CUI_COMMIT \"$cui_sha\")" <<< "$pin"; then
+              echo "An open bot PR already targets CUI $cui_sha."
+              echo 'update_needed=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo 'update_needed=true' >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: check
+    if: needs.check.outputs.update_needed == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.check.outputs.base_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Pin the selected CUI commit
+        env:
+          CUI_SHA: ${{ needs.check.outputs.cui_sha }}
+        run: python tools/update_cui.py "$env:CUI_SHA" --no-queue-tree
+
+      - name: Test CUI updater offline
+        run: python -m unittest discover -s tests -p test_update_cui.py
+
+      - name: Test merge queue offline
+        run: python -m unittest discover -s tests -p test_queue_check.py
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build MinSizeRel (packed + size gate + tests)
+        run: cmake --build build --config MinSizeRel -j 4
+
+      - name: Test MinSizeRel
+        run: ctest --test-dir build -C MinSizeRel --output-on-failure -E dfm-ops
+
+      - name: Smoke packed MinSizeRel executable
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'build/MinSizeRel/dio-file-manager.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList '--default-fm','status' -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 10) { throw "Packed startup check failed with exit code $($p.ExitCode)" }
+          $shot = Join-Path (Resolve-Path 'build') 'ci-smoke.png'
+          $p2 = Start-Process -FilePath $exe -ArgumentList '--path', (Get-Location).Path, '--shot', $shot, '--size', '1280x800' -Wait -PassThru -WindowStyle Hidden
+          if ($p2.ExitCode -ne 0 -or -not (Test-Path $shot) -or (Get-Item $shot).Length -lt 1000) { throw "Packed --shot smoke failed (exit=$($p2.ExitCode))" }
+          Remove-Item -Force $shot
+
+      - name: Build Release (packed + size gate)
+        run: cmake --build build --config Release --target dio-file-manager -j 4
+
+      - name: Build Debug
+        run: cmake --build build --config Debug --target dio-file-manager -j 4
+
+  publish:
+    needs: [check, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Publish the validated pin
+        shell: bash
+        env:
+          BASE_SHA: ${{ needs.check.outputs.base_sha }}
+          CUI_SHA: ${{ needs.check.outputs.cui_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $(git rev-parse HEAD) != "$BASE_SHA" ]]; then
+            echo 'main moved after validation. Skipping publication.'
+            exit 0
+          fi
+
+          pin=cmake/cui-pin.cmake
+          python tools/update_cui.py "$CUI_SHA" --no-queue-tree
+          if [[ $(git diff --name-only) != "$pin" ]]; then
+            echo "::error::Expected only $pin to change"
+            exit 1
+          fi
+
+          branch=chore/update-cui
+          previous=$(git rev-parse --verify "refs/remotes/origin/$branch" 2>/dev/null || true)
+          if [[ -n $previous ]]; then
+            paths=$(git log --format= --name-only -m "$BASE_SHA..$previous" -- | sed '/^$/d')
+            if grep -Fxqv "$pin" <<< "$paths" && [[ -n $paths ]]; then
+              echo "::error::$branch contains commits outside $pin. Leaving the branch intact."
+              exit 1
+            fi
+          fi
+
+          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f base=main -f state=open \
+            -f "head=$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
+          main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ $main_tip != "$BASE_SHA" ]]; then
+            echo 'main moved after validation. Skipping publication.'
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$pin"
+          title="Update CUI to ${CUI_SHA:0:7}"
+          git commit -m "$title"
+          git push --force-with-lease="refs/heads/$branch:$previous" origin "HEAD:refs/heads/$branch"
+
+          body=$(printf 'CUI commit: %s\nBase commit: %s\n\nWindows validation passed the offline tests, packed builds and size checks, CTest, and packed startup and screenshot smoke checks.\n\nPull request CI may require approval because this PR is updated with GITHUB_TOKEN.\n' "$CUI_SHA" "$BASE_SHA")
+          if [[ -n $pr ]]; then
+            gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" --body "$body"
+          fi

@@ -86,17 +86,18 @@ Action/sidebar/crash checks select changed rows by label instead of relying on t
 `queue_check.py typecheck` builds the candidate in MinSizeRel, including the
 sub-300 KB (299,999-byte) post-build limit. `changed-safe` builds and runs `input_smoke.py`,
 `search_smoke.py` and `actions_smoke.py`;
-`full-safe` also runs `persian_input_smoke.py` (Persian typed into the text boxes; the guard of the CUI fork, see `docs/architecture.md`) and all CTest console checks on the hidden desktop with clipboard
+`full-safe` also runs `tests/use/persian_input_smoke.py` (Persian typing in the app, paired with the `cui__paint_edit_shaped` guard in `CMakeLists.txt`) and all CTest console checks on the hidden desktop with clipboard
 preservation and the shared `Local\DioFileManagerClipboardTest` mutex.
 All use checks pass `--test-state`, so default file opens only write `.opened`
 instead of starting a real app. The action checks use
 explicit stand-ins for file opens, Open With and Terminal; their hidden desktop
 job closes the complete process tree after the run, including on failure.
-The read-only CUI tree for the commit in the candidate's `cmake/cui-pin.cmake` is required in the main checkout's
-`.agent-work/cui-src-<first 7 characters of the commit>`; `tools/update_cui.py` makes it (the only way to move CUI,
-see `docs/architecture.md`). A missing folder stops the check with its path, and the queue never downloads it.
-`python -m unittest discover -s tests -p test_update_cui.py` tests that script offline (local repositories, no network). Build products and use-check artifacts
-use a unique folder under the main checkout's `.agent-work/merge-queue-checks/`.
+CUI is pinned directly to `yappologistic/CUI`, which merged the Persian editing fix in PR #12.
+Check the pin with `python tools/update_cui.py --check` and update it with `python tools/update_cui.py`.
+The queue needs the candidate SHA's read-only CUI tree at `.agent-work/cui-src-<first 7 characters of the commit>` in the main checkout.
+If the tree is missing, run the updater with that SHA to restore it. The queue stops with the missing path and leaves downloads to the updater.
+`python -m unittest discover -s tests -p test_update_cui.py` tests the updater offline using local Git repositories.
+Build products and use-check artifacts use a unique folder under the main checkout's `.agent-work/merge-queue-checks/`.
 Each helper run removes its own folder on success or failure and copies the
 hidden checks' output into the queue log before cleanup.
 Run the helper's focused checks with
