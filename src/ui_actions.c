@@ -969,7 +969,7 @@ void act_frame(void) {
             InterlockedExchange(&G.recent_done, 0);
             free_paths(G.recent_paths, G.recent_n); G.recent_paths = NULL;
             if (FAILED(G.recent_hr)) toast_error("Could not remove from Recent", G.recent_hr, NULL);
-            else cui_toast(ui, "Removed from Recent");
+            else ui_toast_s("Removed from Recent", NULL, CUI_TONE_NEUTRAL, 0);
             if (A.loc == LOC_RECENT) app_reload();
         }
     }

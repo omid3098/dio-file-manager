@@ -69,6 +69,7 @@ static __forceinline void rc_norm(rc_t *rc) {
         rc->code = (rc->code << 8) | (rc->src < rc->src_end ? *rc->src++ : 0U);
     }
 }
+static __forceinline uint16_t rd_le16(const uint8_t *p) { return *(const uint16_t *)p; }
 static __forceinline uint32_t rd_le32(const uint8_t *p) { return *(const uint32_t *)p; }
 static __forceinline void wr_le32(uint8_t *p, uint32_t v) { *(uint32_t *)p = v; }
 static __forceinline uint32_t rd_be32(const uint8_t *p) {
@@ -93,11 +94,26 @@ static __declspec(noinline) int rc_bit(rc_t *rc, uint16_t *p) {
 
 static __declspec(noinline) uint32_t rc_tree(rc_t *rc, uint16_t *probs, int bits, int rev) {
     uint32_t m = 1, sym = 0;
+    uint32_t range = rc->range, code = rc->code;
+    const uint8_t *src = rc->src, *src_end = rc->src_end;
     for (int i = 0; i < bits; i++) {
-        uint32_t b = (uint32_t)rc_bit(rc, &probs[m]);
+        if (range < 0x01000000U) { range <<= 8; code = (code << 8) | (src < src_end ? *src++ : 0U); }
+        uint16_t *p = &probs[m];
+        uint32_t prob = *p, bound = (range >> 11) * prob, b;
+        if (code < bound) {
+            range = bound;
+            *p = (uint16_t)(prob + ((2048 - prob) >> 5));
+            b = 0;
+        } else {
+            range -= bound;
+            code -= bound;
+            *p = (uint16_t)(prob - (prob >> 5));
+            b = 1;
+        }
         m = (m << 1) | b;
         sym |= b << i;
     }
+    rc->range = range; rc->code = code; rc->src = src;
     return rev ? sym : (m - (1U << bits));
 }
 
@@ -140,19 +156,30 @@ static __declspec(noinline) int lzma_decode(const uint8_t *src, uint32_t src_len
         if (!rc_bit(&rc, &probs[P_ISMATCH + (state << 4) + ps])) {
             uint32_t prev = pos ? dst[pos - 1] : 0U;
             uint16_t *lp_p = &probs[P_LIT + 768U * (((pos & lp_mask) << lc) + (prev >> (8 - lc)))];
-            uint32_t sym = 1;
-            if (state >= 7) {
-                uint32_t mb = (pos > rep0) ? dst[pos - rep0 - 1] : 0U;
-                do {
-                    uint32_t bit = (mb >> 7) & 1U;
-                    mb <<= 1;
-                    uint32_t b = (uint32_t)rc_bit(&rc, &lp_p[((1U + bit) << 8) + sym]);
-                    sym = (sym << 1) | b;
-                    if (bit != b) break;
-                } while (sym < 0x100U);
-            }
-            while (sym < 0x100U)
-                sym = (sym << 1) | (uint32_t)rc_bit(&rc, &lp_p[sym]);
+            uint32_t sym = 1, range = rc.range, code = rc.code;
+            const uint8_t *sp = rc.src, *se = rc.src_end;
+            uint32_t mb = (state >= 7 && pos > rep0) ? dst[pos - rep0 - 1] : 0U;
+            uint32_t offs = (state >= 7) ? 0x100U : 0U;
+            do {
+                uint32_t bit = (mb >> 7) & 1U;
+                mb <<= 1;
+                if (range < 0x01000000U) { range <<= 8; code = (code << 8) | (sp < se ? *sp++ : 0U); }
+                uint16_t *p = &lp_p[(offs ? (0x100U << bit) : 0U) + sym];
+                uint32_t prob = *p, bound = (range >> 11) * prob, b;
+                if (code < bound) {
+                    range = bound;
+                    *p = (uint16_t)(prob + ((2048 - prob) >> 5));
+                    b = 0;
+                } else {
+                    range -= bound;
+                    code -= bound;
+                    *p = (uint16_t)(prob - (prob >> 5));
+                    b = 1;
+                }
+                sym = (sym << 1) | b;
+                if (offs && bit != b) offs = 0;
+            } while (sym < 0x100U);
+            rc.range = range; rc.code = code; rc.src = sp;
             dst[pos++] = (uint8_t)sym;
             state = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
         } else {
@@ -332,37 +359,118 @@ static int unfilter_text(const stub_desc *d, uint8_t *const st[NUM_STREAMS], uin
 
 typedef struct {
     const stub_desc *d;
-    const uint8_t *base;
+    uint8_t *base;
+    void **iat;
     uint8_t **st_buf;
     uint16_t *probs;
+    uint32_t img_lo, img_hi;
     int ok;
 } dec_ctx;
-
-static DWORD WINAPI decode_rest_proc(LPVOID arg) {
-    dec_ctx *c = (dec_ctx *)arg;
-    c->ok = 1;
-    for (int i = 1; i < NUM_STREAMS; i++) {
-        if (c->d->streams[i].raw_size &&
-            !lzma_decode(c->base + c->d->streams[i].comp_rva, c->d->streams[i].comp_size,
-                         c->st_buf[i], c->d->streams[i].raw_size, c->d->streams[i].props, c->probs)) {
-            c->ok = 0;
-            break;
-        }
-    }
-    return 0;
-}
 
 static int in_img(uint32_t lo, uint32_t hi, uint64_t rva, uint64_t sz) {
     return rva >= lo && sz <= hi && rva + sz <= hi;
 }
 
+static DWORD WINAPI decode_rest_proc(LPVOID arg) {
+    dec_ctx *c = (dec_ctx *)arg;
+    const stub_desc *d = c->d;
+    uint8_t *base = c->base;
+    c->ok = 0;
+    for (int i = 1; i < NUM_STREAMS; i++) {
+        if (d->streams[i].raw_size &&
+            !lzma_decode(base + d->streams[i].comp_rva, d->streams[i].comp_size,
+                         c->st_buf[i], d->streams[i].raw_size, d->streams[i].props, c->probs))
+            return 0;
+    }
+    /* Restore non-.text sections (.rdata, .data, .pdata) and resolve static DLL imports in parallel with s0 decoding. */
+    uint32_t s3_pos = 192;
+    for (uint32_t i = 0; i < d->sec_count; i++) {
+        const pack_sec *sc = &d->secs[i];
+        uint8_t *dst = base + sc->rva;
+        if (sc->prot_flags & 0x10000U) continue;
+        if (sc->prot_flags & 0x20000U) {
+            uint32_t n = d->pdata_count, prev_e = 0, prev_u = 0;
+            if ((uint64_t)d->pdata_off + (uint64_t)n * 12ULL > d->streams[1].raw_size ||
+                (uint64_t)n * 12ULL > sc->raw_size) return 0;
+            const uint8_t *pb_p = c->st_buf[1] + d->pdata_off;
+            const uint8_t *pl_p = pb_p + n * 4, *pu_p = pl_p + n * 4;
+            for (uint32_t k = 0; k < n; k++) {
+                uint32_t b = prev_e + unzz32(rd_be32(pb_p + k * 4));
+                uint32_t e = b + rd_be32(pl_p + k * 4);
+                uint32_t u = prev_u + unzz32(rd_be32(pu_p + k * 4));
+                prev_e = e; prev_u = u;
+                wr_le32(dst + k * 12 + 0, b);
+                wr_le32(dst + k * 12 + 4, e);
+                wr_le32(dst + k * 12 + 8, u);
+            }
+        } else {
+            if ((uint64_t)s3_pos + sc->raw_size > d->streams[3].raw_size) return 0;
+            const uint8_t *src = c->st_buf[3] + s3_pos;
+            for (uint32_t k = 0; k < sc->raw_size; k++) dst[k] = src[k];
+            s3_pos += sc->raw_size;
+        }
+    }
+    if ((uint64_t)d->compact_imp_off + d->compact_imp_size > d->streams[3].raw_size) return 0;
+    const uint8_t *ip = c->st_buf[3] + d->compact_imp_off, *ie = ip + d->compact_imp_size;
+    while (ip + 8 <= ie) {
+        uint32_t iat_rva = rd_le32(ip); ip += 4;
+        uint32_t count = rd_le32(ip); ip += 4;
+        if (!count) break;
+        if (!in_img(c->img_lo, c->img_hi, iat_rva, (uint64_t)count * 8ULL)) return 0;
+        const char *dll = (const char *)ip;
+        while (ip < ie && *ip) ip++;
+        if (ip >= ie) return 0;
+        ip++;
+        HMODULE mod = ((fn_LoadLibraryA)c->iat[0])(dll);
+        if (!mod) return 0;
+        uint64_t *thunk = (uint64_t *)(base + iat_rva);
+        for (uint32_t k = 0; k < count; k++) {
+            if (ip >= ie) return 0;
+            LPCSTR spec;
+            if (*ip++ == 0) {
+                spec = (LPCSTR)ip;
+                while (ip < ie && *ip) ip++;
+                if (ip >= ie) return 0;
+                ip++;
+            } else {
+                if (ip + 2 > ie) return 0;
+                uint16_t ord = rd_le16(ip);
+                ip += 2;
+                spec = (LPCSTR)(uintptr_t)ord;
+            }
+            FARPROC fn = ((fn_GetProcAddress)c->iat[1])(mod, spec);
+            if (!fn) return 0;
+            thunk[k] = (uint64_t)(uintptr_t)fn;
+        }
+    }
+    c->ok = 1;
+    return 0;
+}
+
 static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
     uint8_t *base = (uint8_t *)d - d->desc_rva;
+    if (d->desc_rva < 0x1000U || rd_le16(base) != 0x5A4DU) goto bad;
+    uint32_t pe_off = rd_le32(base + 0x3C);
+    if (pe_off < 0x40U || pe_off > 0x0F00U || rd_le32(base + pe_off) != 0x00004550U) goto bad;
+    uint16_t num_secs = rd_le16(base + pe_off + 6);
+    uint16_t opt_sz = rd_le16(base + pe_off + 20);
+    uint32_t img_size = rd_le32(base + pe_off + 24 + 56);
+    uint32_t hdr_size = rd_le32(base + pe_off + 24 + 60);
+    if (!num_secs || opt_sz < 112U || hdr_size > img_size ||
+        (uint64_t)pe_off + 24ULL + opt_sz + (uint64_t)num_secs * 40ULL > hdr_size) goto bad;
+    const uint8_t *last_sh = base + pe_off + 24U + opt_sz + (uint32_t)(num_secs - 1U) * 40U;
+    uint32_t stub_vs = rd_le32(last_sh + 8);
+    uint32_t stub_lo = rd_le32(last_sh + 12);
+    if (stub_lo < 0x1000U || (uint64_t)stub_lo + stub_vs > img_size) goto bad;
+    uint32_t stub_hi = stub_lo + stub_vs;
+    if (!in_img(stub_lo, stub_hi, d->desc_rva, sizeof(*d)) ||
+        !in_img(stub_lo, stub_hi, d->iat_rva, 80U)) goto bad;
+
     void **iat = (void **)(base + d->iat_rva);
     fn_VirtualProtect pVP = (fn_VirtualProtect)iat[2];
     if (d->sec_count == 0 || d->sec_count > MAX_PACK_SECS) goto fail;
     uint32_t img_lo = d->secs[0].rva;
-    if (img_lo < 0x1000U || d->rw_span == 0 || (uint64_t)img_lo + d->rw_span > d->desc_rva) goto fail;
+    if (img_lo < 0x1000U || d->rw_span == 0 || (uint64_t)img_lo + d->rw_span > stub_lo) goto fail;
     uint32_t img_hi = img_lo + d->rw_span;
     if (!in_img(img_lo, img_hi, d->oep_rva, 1)) goto fail;
     for (uint32_t i = 0; i < d->sec_count; i++) {
@@ -373,11 +481,13 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
     uint32_t probs_bytes = 65536U * sizeof(uint16_t);
     uint64_t ws_size = (uint64_t)probs_bytes * 2ULL;
     for (int i = 0; i < NUM_STREAMS; i++) {
-        if (d->streams[i].comp_rva <= d->desc_rva ||
-            (uint64_t)d->streams[i].comp_rva + d->streams[i].comp_size > 0x10000000ULL) goto fail;
+        if (!in_img(stub_lo, stub_hi, d->streams[i].comp_rva, d->streams[i].comp_size)) goto fail;
         ws_size += (uint64_t)d->streams[i].raw_size;
     }
     if (ws_size > 0x10000000ULL) goto fail;
+
+    DWORD old_prot = 0;
+    if (!pVP(base + img_lo, d->rw_span, PAGE_READWRITE, &old_prot)) goto fail;
 
     uint8_t *ws = (uint8_t *)((fn_VirtualAlloc)iat[3])(NULL, (SIZE_T)ws_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!ws) goto fail;
@@ -387,7 +497,7 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
         st_buf[i] = cur;
         cur += d->streams[i].raw_size;
     }
-    dec_ctx ctx = { d, base, st_buf, (uint16_t *)(ws + probs_bytes), 0 };
+    dec_ctx ctx = { d, base, iat, st_buf, (uint16_t *)(ws + probs_bytes), img_lo, img_hi, 0 };
     HANDLE th = ((fn_CreateThread)iat[7])(NULL, 0, decode_rest_proc, &ctx, 0, NULL);
     int ok0 = !d->streams[0].raw_size ||
               lzma_decode(base + d->streams[0].comp_rva, d->streams[0].comp_size,
@@ -400,36 +510,9 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
     }
     if (!ok0 || !ctx.ok) goto fail;
 
-    DWORD old_prot = 0;
-    if (!pVP(base + img_lo, d->rw_span, PAGE_READWRITE, &old_prot)) goto fail;
-
-    uint32_t s3_pos = 192;
     for (uint32_t i = 0; i < d->sec_count; i++) {
         const pack_sec *sc = &d->secs[i];
-        uint8_t *dst = base + sc->rva;
-        if (sc->prot_flags & 0x10000U) {
-            if (!unfilter_text(d, st_buf, dst, sc->raw_size)) goto fail;
-        } else if (sc->prot_flags & 0x20000U) {
-            uint32_t n = d->pdata_count, prev_e = 0, prev_u = 0;
-            if ((uint64_t)d->pdata_off + (uint64_t)n * 12ULL > d->streams[1].raw_size ||
-                (uint64_t)n * 12ULL > sc->raw_size) goto fail;
-            const uint8_t *pb_p = st_buf[1] + d->pdata_off;
-            const uint8_t *pl_p = pb_p + n * 4, *pu_p = pl_p + n * 4;
-            for (uint32_t k = 0; k < n; k++) {
-                uint32_t b = prev_e + unzz32(rd_be32(pb_p + k * 4));
-                uint32_t e = b + rd_be32(pl_p + k * 4);
-                uint32_t u = prev_u + unzz32(rd_be32(pu_p + k * 4));
-                prev_e = e; prev_u = u;
-                wr_le32(dst + k * 12 + 0, b);
-                wr_le32(dst + k * 12 + 4, e);
-                wr_le32(dst + k * 12 + 8, u);
-            }
-        } else {
-            if ((uint64_t)s3_pos + sc->raw_size > d->streams[3].raw_size) goto fail;
-            const uint8_t *src = st_buf[3] + s3_pos;
-            for (uint32_t k = 0; k < sc->raw_size; k++) dst[k] = src[k];
-            s3_pos += sc->raw_size;
-        }
+        if ((sc->prot_flags & 0x10000U) && !unfilter_text(d, st_buf, base + sc->rva, sc->raw_size)) goto fail;
     }
 
     int64_t delta = (int64_t)(uintptr_t)base - (int64_t)d->orig_image_base;
@@ -441,7 +524,7 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
             uint32_t page_rva = rd_le32(rp), blk_sz = rd_le32(rp + 4);
             if (blk_sz < 8 || (blk_sz & 1U) || (size_t)(re - rp) < blk_sz) goto fail;
             for (uint32_t k = 0; k < (blk_sz - 8) / 2; k++) {
-                uint16_t e = (uint16_t)(rp[8 + k * 2] | ((uint16_t)rp[9 + k * 2] << 8));
+                uint16_t e = rd_le16(rp + 8 + k * 2);
                 if ((e >> 12) == IMAGE_REL_BASED_DIR64) {
                     uint64_t rva = (uint64_t)page_rva + (e & 0x0FFFU);
                     if (!in_img(img_lo, img_hi, rva, 8)) goto fail;
@@ -450,40 +533,6 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
                 }
             }
             rp += blk_sz;
-        }
-    }
-
-    if ((uint64_t)d->compact_imp_off + d->compact_imp_size > d->streams[3].raw_size) goto fail;
-    const uint8_t *ip = st_buf[3] + d->compact_imp_off, *ie = ip + d->compact_imp_size;
-    while (ip + 8 <= ie) {
-        uint32_t iat_rva = rd_le32(ip); ip += 4;
-        uint32_t count = rd_le32(ip); ip += 4;
-        if (!count) break;
-        if (!in_img(img_lo, img_hi, iat_rva, (uint64_t)count * 8ULL)) goto fail;
-        const char *dll = (const char *)ip;
-        while (ip < ie && *ip) ip++;
-        if (ip >= ie) goto fail;
-        ip++;
-        HMODULE mod = ((fn_LoadLibraryA)iat[0])(dll);
-        if (!mod) goto fail;
-        uint64_t *thunk = (uint64_t *)(base + iat_rva);
-        for (uint32_t k = 0; k < count; k++) {
-            if (ip >= ie) goto fail;
-            LPCSTR spec;
-            if (*ip++ == 0) {
-                spec = (LPCSTR)ip;
-                while (ip < ie && *ip) ip++;
-                if (ip >= ie) goto fail;
-                ip++;
-            } else {
-                if (ip + 2 > ie) goto fail;
-                uint16_t ord = (uint16_t)(ip[0] | ((uint16_t)ip[1] << 8));
-                ip += 2;
-                spec = (LPCSTR)(uintptr_t)ord;
-            }
-            FARPROC fn = ((fn_GetProcAddress)iat[1])(mod, spec);
-            if (!fn) goto fail;
-            thunk[k] = (uint64_t)(uintptr_t)fn;
         }
     }
 
@@ -498,6 +547,8 @@ static __declspec(noinline) void *stub_unpack(const stub_desc *d) {
     return base + d->oep_rva;
 fail:
     ((fn_ExitProcess)iat[6])(0xDF01);
+bad:
+    __fastfail(7);
     return NULL;
 }
 

@@ -186,33 +186,51 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 
     rows = [bytes(idxs[y * w:(y + 1) * w]) for y in range(h)]
-    best_idat = None
+    def filt_row(r, prev, f):
+        if f == 0:
+            return r
+        if f == 1:
+            return bytes((r[i] - (r[i - 1] if i else 0)) & 0xFF for i in range(w))
+        if f == 2:
+            return bytes((r[i] - prev[i]) & 0xFF for i in range(w))
+        if f == 3:
+            return bytes((r[i] - (((r[i - 1] if i else 0) + prev[i]) >> 1)) & 0xFF for i in range(w))
+        out = bytearray(w)
+        for i in range(w):
+            a = r[i - 1] if i else 0
+            b = prev[i]
+            c = prev[i - 1] if i else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            out[i] = (r[i] - (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 0xFF
+        return bytes(out)
+
+    cands = []
     for f in range(5):
         buf = bytearray()
         prev = bytes(w)
         for r in rows:
             buf.append(f)
-            if f == 0:
-                buf += r
-            elif f == 1:
-                buf += bytes((r[i] - (r[i - 1] if i else 0)) & 0xFF for i in range(w))
-            elif f == 2:
-                buf += bytes((r[i] - prev[i]) & 0xFF for i in range(w))
-            elif f == 3:
-                buf += bytes((r[i] - (((r[i - 1] if i else 0) + prev[i]) >> 1)) & 0xFF for i in range(w))
-            else:
-                out = bytearray(w)
-                for i in range(w):
-                    a = r[i - 1] if i else 0
-                    b = prev[i]
-                    c = prev[i - 1] if i else 0
-                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                    out[i] = (r[i] - (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 0xFF
-                buf += out
+            buf += filt_row(r, prev, f)
             prev = r
-        for st in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED):
+        cands.append(bytes(buf))
+    buf = bytearray()
+    prev = bytes(w)
+    for r in rows:
+        bf, bd, bs = 0, r, 10 ** 9
+        for f in range(5):
+            fr = filt_row(r, prev, f)
+            s = sum(x if x < 128 else 256 - x for x in fr)
+            if s < bs:
+                bs, bf, bd = s, f, fr
+        buf.append(bf)
+        buf += bd
+        prev = r
+    cands.append(bytes(buf))
+    best_idat = None
+    for buf in cands:
+        for st in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED, zlib.Z_RLE):
             co = zlib.compressobj(9, zlib.DEFLATED, 15, 9, st)
-            idat = co.compress(bytes(buf)) + co.flush()
+            idat = co.compress(buf) + co.flush()
             if best_idat is None or len(idat) < len(best_idat):
                 best_idat = idat
     png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)) + ch(b"PLTE", plte)
@@ -241,7 +259,7 @@ def main():
     for size in SIZES:
         im = frames[size]
         if size >= 32:
-            data = make_png8(im, 15, 38, 24, 18)
+            data = make_png8(im, 14, 34, 21, 16)
         else:
             data = make_png8(im, 14, 34, 20, 16)
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), 6 + 16 * len(SIZES) + len(images))

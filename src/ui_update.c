@@ -81,7 +81,7 @@ void ui_update_frame(void) {
         if (S.preview) ui_txt(ui, "Local update preview", CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
         if (S.state == UP_DOWNLOADING) {
             char percent[64]; snprintf(percent, sizeof percent, "%lu%% downloaded", S.release.size ? S.done * 100 / S.release.size : 0);
-            cui_text(ui, percent); ui_progress_bar(ui, S.release.size ? (float)S.done / S.release.size : 0, 6, false);
+            ui_txt(ui, percent, 0, 0, (cui_color){0}, false); ui_progress_bar(ui, S.release.size ? (float)S.done / S.release.size : 0, 6, false);
         }
         ui_box_s(ui, CUI_ROW, CUI_FIT, CUI_FIT, 8) {
         if (!busy()) {

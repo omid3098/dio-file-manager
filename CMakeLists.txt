@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 project(dio_file_manager C RC)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -87,17 +87,21 @@ else()
   set(DFM_PACKED_EXE "${CMAKE_CURRENT_BINARY_DIR}/dio-file-manager.exe")
 endif()
 
+set(DFM_STAGE_EXE "${DFM_PACKED_EXE}.stage")
+
 # Pack Release and MinSizeRel executables with explicit dependencies and enforce the sub-300 KB budget.
 add_custom_command(
   OUTPUT "${DFM_PACKED_EXE}"
   COMMAND ${CMAKE_COMMAND} -DCONFIG=$<CONFIG> -DPYTHON=${Python3_EXECUTABLE}
           -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_pe.py
           -DIN_EXE=$<TARGET_FILE:dio-file-manager-raw>
-          -DOUT_EXE=${DFM_PACKED_EXE}
+          -DOUT_EXE=${DFM_STAGE_EXE}
+          -DFINAL_EXE=${DFM_PACKED_EXE}
           -DSTUB=$<TARGET_FILE:dfm-stub>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/pack_exe.cmake
-  COMMAND ${CMAKE_COMMAND} -DEXE=${DFM_PACKED_EXE} -DCONFIG=$<CONFIG>
+  COMMAND ${CMAKE_COMMAND} -DEXE=${DFM_STAGE_EXE} -DCONFIG=$<CONFIG>
           -DMAX_BYTES=299999 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
+  COMMAND ${CMAKE_COMMAND} -E rename ${DFM_STAGE_EXE} ${DFM_PACKED_EXE}
   DEPENDS dio-file-manager-raw dfm-stub
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_pe.py"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/pack_exe.cmake"

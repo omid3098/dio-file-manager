@@ -1234,6 +1234,14 @@ static void default_fm_print(DWORD stream, const char *message) {
     WriteFile(out, message, (DWORD)strlen(message), &written, NULL);
 }
 
+/* Preload delay-loaded GUI DLLs in parallel with OLE and OpenGL initialization so normal folder open stays fast. */
+static DWORD WINAPI gui_preload_proc(LPVOID arg) {
+    (void)arg;
+    for (const char *p = "opengl32.dll\0shell32.dll\0dwmapi.dll\0shlwapi.dll\0comctl32.dll\0"; *p; p += strlen(p) + 1)
+        LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return 0;
+}
+
 static int default_fm_error(const char *message) {
     default_fm_print(STD_ERROR_HANDLE, message);
     return 1;
@@ -1294,11 +1302,12 @@ int main(void) {
     if (!update_enter(o.update_ready)) return 4;
     crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     if (o.update_ready[0]) crash_test_trigger("startup");
+    HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, NULL, 0, NULL);
     OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
                                             .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
-    if (!g_app) return 1;
+    if (!g_app) { if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); } return 1; }
     test_mode = o.test_state[0] != 0;
     shellmenu_test_mode(test_mode);
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
@@ -1405,6 +1414,7 @@ int main(void) {
     ui_sidebar_shutdown();
     ui_file_icons_shutdown();
     app_flush_view();
+    if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
     cui_app_destroy(g_app);
     return rc;
 }

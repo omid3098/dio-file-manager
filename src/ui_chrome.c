@@ -1031,12 +1031,17 @@ bool ui_job_end_mark(cui_ctx *ui, const char *id_str, cui_status status) {
 
 typedef struct { float v, focus; bool danger; } pbar_paint;
 
+static float pbar_fill_w(cui_rect r, float v) {
+    float fw = r.w * cui__clampf(v, 0.0f, 1.0f);
+    return fw > 0.5f ? CUI_MAX(fw, r.h) : 0.0f;
+}
+
 static void paint_pbar(cui_ctx *ui, cui_node *n, void *data) {
     const pbar_paint *p = data;
     cui_rect r = n->rect;
-    float rad = r.h * 0.5f, fw = r.w * cui__clampf(p->v, 0, 1);
+    float rad = r.h * 0.5f, fw = pbar_fill_w(r, p->v);
     cui_draw_rect(ui, r, CUI_CORNERS(rad), CUI_C(ui, CONTROL_TRACK));
-    if (fw > 0.5f) cui_draw_rect(ui, (cui_rect){ r.x, r.y, CUI_MAX(fw, r.h), r.h }, CUI_CORNERS(rad), p->danger ? CUI_C(ui, DANGER) : CUI_C(ui, ACCENT));
+    if (fw > 0.0f) cui_draw_rect(ui, (cui_rect){ r.x, r.y, fw, r.h }, CUI_CORNERS(rad), p->danger ? CUI_C(ui, DANGER) : CUI_C(ui, ACCENT));
     if (p->focus > 0.01f) cui__draw_focus_ring(ui, r, CUI_CORNERS(rad), p->focus);
 }
 
@@ -1060,7 +1065,7 @@ bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger
     }
     cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
     cui_rect pr = cui__prev_rect(ui, id);
-    float fill_w = pr.w * cui__clampf(frac, 0.0f, 1.0f);
+    float fill_w = pbar_fill_w(pr, frac);
     bool over_fill = r.hovered && pr.w > 0 && fill_w > 0 && ui->mx >= pr.x && ui->mx < pr.x + fill_w;
     int i = cui__leaf(ui, id, CUI_FILL, CUI_PX(8));
     ui->nodes[i].self_align = CUI_ALIGN_STRETCH;
