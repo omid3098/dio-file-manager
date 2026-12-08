@@ -12,6 +12,7 @@
 #include <wchar.h>
 #include <cui/cui_render.h>
 #include "ui.h"
+#include "ui_motion.h"
 #include "growth.h"
 #include "keymatch.h"
 #include "agent.h"
@@ -36,6 +37,8 @@
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
 #define WM_DFM_ASSOC_CHANGED (WM_APP + 24)
 #define WM_DFM_TEST_ASSOC_CHANGE (WM_APP + 25)
+#define WM_DFM_TEST_FIRST_CLICK (WM_APP + 27)
+#define TIMER_SIZEMOVE 0xDF01
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
@@ -43,6 +46,8 @@ static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_IC
 app_t A;
 static cui_app *g_app;
 static WNDPROC test_window_proc;
+static bool in_size_move;
+static UINT size_move_timer;   /* 0 is off, 1 is redraw-driven, otherwise the wakeup interval in ms */
 static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChanged";
 static UINT file_icons_message;
 static ULONG assoc_notify;
@@ -69,6 +74,7 @@ void app_toggle_file_icons(void) {
 static bool test_mode;
 static unsigned test_minimizations;
 static unsigned test_icon_wakes;
+static LPARAM test_first_click;
 static wchar_t typed[16];       /* letters typed while no field has the keyboard; they open the search */
 static int typed_n;
 static float zoom_wheel;
@@ -99,12 +105,86 @@ static void nav_press(int dir) {
 
 static bool keep_place;   /* a window on the desktop (not a screenshot or a check) leaves its place for the next one */
 
+static void stop_size_move_timer(HWND h) {
+    if (size_move_timer) {
+        KillTimer(h, TIMER_SIZEMOVE);
+        size_move_timer = 0;
+    }
+}
+
+static void update_size_move_timer(HWND h, bool tick) {
+    bool fired = tick;
+    RECT r;
+    while (in_size_move && A.ui && g_app && !IsIconic(h) &&
+           GetClientRect(h, &r) && r.right > 0 && r.bottom > 0) {
+        bool redraw = cui_needs_redraw(A.ui);
+        float wake = cui_next_wakeup(A.ui);
+        if (!redraw && !(wake >= 0)) break;
+        if (tick) {
+            ui_live_frame();
+            tick = false;
+            continue;
+        }
+        UINT delay = redraw ? 1 : (UINT)(wake * 1000.0f + 1.0f);
+        if (!redraw && delay < 12) delay = 12;
+        /* Between ticks, SetTimer may only bring an existing deadline forward. */
+        if (!size_move_timer || delay < size_move_timer || (fired && delay != size_move_timer)) {
+            if (!SetTimer(h, TIMER_SIZEMOVE, redraw ? 12 : delay, NULL)) break;
+            size_move_timer = delay;
+        }
+        return;
+    }
+    stop_size_move_timer(h);
+}
+
+static void request_window_redraw(HWND h) {
+    if (A.ui) cui_request_redraw(A.ui);
+    if (in_size_move) update_size_move_timer(h, false);
+}
+
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
+    bool sync_after = false;
     if ((m == WM_CLOSE || m == WM_DESTROY) && keep_place) winplace_save(h);
-    if (m == WM_DFM_TRASH_COUNT) {
+    switch (m) {
+    case WM_ENTERSIZEMOVE:
+        in_size_move = true;
+        sync_after = true;
+        break;
+    case WM_PAINT:
+        sync_after = true;
+        break;
+    case WM_EXITSIZEMOVE: case WM_CLOSE: case WM_DESTROY:
+        in_size_move = false;
+        stop_size_move_timer(h);
+        break;
+    case WM_SIZE:
+        if (A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
+        sync_after = w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l);
+        if (!sync_after) {
+            if (A.ui && test_mode) test_minimizations++;
+            stop_size_move_timer(h);
+        }
+        break;
+    case WM_TIMER:
+        if (w == TIMER_SIZEMOVE) {
+            if (size_move_timer) update_size_move_timer(h, true);
+            return 0;
+        }
+        break;
+    case WM_DFM_TRASH_COUNT:
         A.trash_n = (int)w;
-        if (A.ui) cui_request_redraw(A.ui);
+        request_window_redraw(h);
+        return 0;
+    case WM_DFM_UPDATE:
+        if (w == 1) { defaultfm_sync(); ui_crash_arm(); }
+        request_window_redraw(h);
+        return 0;
+    case WM_APP_ICON_READY:
+        if (test_mode) test_icon_wakes++;
+        /* fall through */
+    case WM_DFM_SIZES: case WM_DFM_WATCH: case WM_DFM_SHELLMENU:
+        request_window_redraw(h);
         return 0;
     }
     if (m == WM_DFM_TEST_ASSOC_CHANGE && test_mode) {
@@ -112,11 +192,15 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, NULL, NULL);
         return 0;
     }
+    if (m == WM_DFM_TEST_FIRST_CLICK && test_mode) {
+        test_first_click = l;
+        return TRUE;
+    }
     if (m == WM_DFM_ASSOC_CHANGED || (file_icons_message && m == file_icons_message)) {
         if (m == WM_DFM_ASSOC_CHANGED || A.show_app_icons != (w != 0)) {
             if (m == file_icons_message) A.show_app_icons = w != 0;
             ui_file_icons_invalidate();
-            if (A.ui) cui_request_redraw(A.ui);
+            request_window_redraw(h);
         }
         return 0;
     }
@@ -124,13 +208,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (assoc_notify) { SHChangeNotifyDeregister(assoc_notify); assoc_notify = 0; }
         RemovePropW(h, file_icons_message_name);
     }
-    if (m == WM_SIZE && A.ui) {
-        ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
-        if (test_mode && (w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l))) test_minimizations++;
-    }
-    if (m == WM_DFM_UPDATE) { if (w == 1) { defaultfm_sync(); ui_crash_arm(); } if (A.ui) cui_request_redraw(A.ui); return 0; }
-    if (m == WM_APP_ICON_READY && test_mode) test_icon_wakes++;
-    if (m == WM_DFM_SIZES || m == WM_DFM_WATCH || m == WM_DFM_SHELLMENU || m == WM_APP_ICON_READY) { if (A.ui) cui_request_redraw(A.ui); return 0; }
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
@@ -190,9 +267,10 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return TRUE;
         }
     }
-    if (m == WM_SETTINGCHANGE && A.ui && A.theme_pref == 0) {
-        app_set_theme(0);
-        cui_request_redraw(A.ui);
+    if (m == WM_SETTINGCHANGE && A.ui) {
+        if (A.theme_pref == 0) app_set_theme(0);
+        ui_motion_settings_changed(A.ui);
+        if (in_size_move) update_size_move_timer(h, false);
     }
     /* Preserve Ctrl at event time, even if it is released before the next frame. */
     if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
@@ -235,7 +313,9 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_ADD) w = VK_OEM_PLUS;
         else if (w == VK_SUBTRACT) w = VK_OEM_MINUS;
     }
-    return CallWindowProcW(test_window_proc, h, m, w, l);
+    LRESULT result = CallWindowProcW(test_window_proc, h, m, w, l);
+    if (sync_after && in_size_move) update_size_move_timer(h, false);
+    return result;
 }
 
 /* ---- small helpers ---- */
@@ -778,7 +858,7 @@ static void sidebar_step(float vw) {
     float to = s.want ? full : 0;
     if (s.moving) {
         double t = (now - s.t0) / s.dur;
-        if (t >= 1) s.moving = false;
+        if (t >= 1 || !app_animations()) s.moving = false;
         else {
             float e = 1.0f - (float)((1 - t) * (1 - t) * (1 - t));
             A.sidebar_px = s.from + (to - s.from) * e;
@@ -818,6 +898,7 @@ static void frame(void) {
     chrome_begin_frame();
     dnd_frame_begin();
     ui_loading_frame_begin();
+    ui_motion_sync_frame(ui);
     menu_frame_begin();
     act_pre_frame();
     poll_list();
@@ -868,10 +949,10 @@ static void frame(void) {
         }
         if (A.sidebar_docked) ui_sidebar_edge_nodrag(vp.y);
     }
-    if (narrow && A.sidebar_open) {
-        if (cui_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
+    if (narrow) {
+        if (ui_motion_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
             ui_sidebar_places();
-            cui_sheet_end(ui);
+            ui_motion_sheet_end(ui, A.sidebar_open);
         }
     }
     ui_crash_frame();
@@ -919,7 +1000,14 @@ static void parse_args(options *o) {
         else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
         else if (!wcscmp(a, L"--select") && more) arg_u8(argv[++i], o->select, sizeof o->select);
         else if (!wcscmp(a, L"--search") && more) arg_u8(argv[++i], o->search, sizeof o->search);
-        else if (!wcscmp(a, L"--act") && more) { ++i; o->act = !wcscmp(argv[i], L"menu") ? 1 : !wcscmp(argv[i], L"bgmenu") ? 2 : !wcscmp(argv[i], L"rename") ? 3 : !wcscmp(argv[i], L"newdir") ? 4 : !wcscmp(argv[i], L"listmenu") ? 5 : !wcscmp(argv[i], L"listbg") ? 6 : 0; }
+        else if (!wcscmp(a, L"--act") && more) {
+            static const wchar_t names[][9] = {L"menu", L"bgmenu", L"rename", L"newdir", L"listmenu", L"listbg"};
+            const wchar_t *name = argv[++i];
+            o->act = 0;
+            for (int j = 0; j < sizeof names / sizeof *names; j++) {
+                if (!wcscmp(name, names[j])) { o->act = j + 1; break; }
+            }
+        }
         else if (!wcscmp(a, L"--view") && more) { ++i; o->view = !wcscmp(argv[i], L"list") ? VIEW_LIST : !wcscmp(argv[i], L"grid") ? VIEW_GRID : -1; if (!wcscmp(argv[i], L"tree")) o->tree = true; }
         else if (!wcscmp(a, L"--inactive")) o->inactive = true;
         else if (!wcscmp(a, L"--zoom") && more) o->zoomv = (float)_wtof(argv[++i]);
@@ -974,9 +1062,13 @@ static void json_text(FILE *f, const char *s) {
 static void test_snapshot(const char *base) {
     char request[FS_PATH_MAX + 16], output[FS_PATH_MAX + 16];
     snprintf(request, sizeof request, "%s.request", base);
-    if (GetFileAttributesA(request) == INVALID_FILE_ATTRIBUTES) return;
-    snprintf(output, sizeof output, "%s.png", base);
-    ui_window_screenshot(g_app, output);
+    if (GetFileAttributesA(request) != INVALID_FILE_ATTRIBUTES) {
+        snprintf(output, sizeof output, "%s.png", base);
+        ui_window_screenshot(g_app, output, false);
+    } else {
+        snprintf(request, sizeof request, "%s.state", base);
+        if (GetFileAttributesA(request) == INVALID_FILE_ATTRIBUTES) return;
+    }
     snprintf(output, sizeof output, "%s.json", base);
     FILE *f = fopen(output, "w");
     if (!f) return;
@@ -1076,9 +1168,20 @@ static void window_frame(cui_ctx *ui, void *user) {
     frame();
     delete_focus_moved = false;
     cmp_frame_end();
+    bool overlay_motion = ui_motion_finish_frame(ui);
     QueryPerformanceCounter(&t1);
+    cui_end_frame(ui);
+    ui_motion_post_frame(ui);
     QueryPerformanceFrequency(&hz);
     if (A.frame_log) {   /* test mode: one line per drawn frame, so checks can see motion and idleness */
+        if (overlay_motion && test_first_click) {
+            /* The next input pass must use this frame's settled hits, even if the driver is descheduled. */
+            PostMessageW(A.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, test_first_click);
+            PostMessageW(A.hwnd, WM_LBUTTONUP, 0, test_first_click);
+            fprintf((FILE *)A.frame_log, "I %u\n", A.frame_no);
+            test_first_click = 0;
+        }
+        if (overlay_motion) ui_motion_frame_log(ui, A.frame_log, A.frame_no);
         fprintf((FILE *)A.frame_log, "%.4f %u %.4f %.2f %d %d %d %.2f %.2f %.3f\n", cui_time(A.ui), A.frame_no, A.zv, app_icon_size(), A.cols, app_zoom_busy() || ui_grid_gliding() || (!A.sidebar_docked && !A.sidebar_gone),
                 A.probe_idx, A.probe_x, A.probe_y, (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)hz.QuadPart);
         fflush((FILE *)A.frame_log);
@@ -1088,12 +1191,18 @@ static void window_frame(cui_ctx *ui, void *user) {
         static int skipped;   /* DFM_TEST_STRIP_EVERY=n: keep every nth moving frame, so 14 pictures span a slowed motion */
         char every[16];
         int step = GetEnvironmentVariableA("DFM_TEST_STRIP_EVERY", every, sizeof every) ? atoi(every) : 1;
-        if (strip_n < 14 && GetEnvironmentVariableA("DFM_TEST_STRIP", dir, sizeof dir) && (ui_grid_gliding() || A.zv != zv_before || (!A.sidebar_docked && !A.sidebar_gone))) {
+        if (strip_n < 14 && GetEnvironmentVariableA("DFM_TEST_STRIP", dir, sizeof dir) && (overlay_motion || ui_grid_gliding() || A.zv != zv_before || (!A.sidebar_docked && !A.sidebar_gone))) {
+            bool raw = GetEnvironmentVariableA("DFM_TEST_STRIP_RAW", NULL, 0) != 0;
+            static double next_raw_frame;
             char file[FS_PATH_MAX + 32];
             snprintf(file, sizeof file, "%s\\arm", dir);   /* pictures start once the test creates this file */
-            if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
-                snprintf(file, sizeof file, "%s\\strip-%02d.png", dir, strip_n++);
-                ui_window_screenshot(g_app, file);
+            if ((!raw || cui_time(ui) >= next_raw_frame) && GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES && skipped++ % (step < 1 ? 1 : step) == 0) {
+                snprintf(file, sizeof file, "%s\\strip-%02d.%s", dir, strip_n, raw ? "rgba" : "png");
+                if (ui_window_screenshot(g_app, file, raw)) {
+                    if (raw) next_raw_frame = cui_time(ui) + 0.012;  /* Spread the capture budget across fast frames. */
+                    fprintf(A.frame_log, "P %u %d\n", A.frame_no, strip_n++);
+                    fflush(A.frame_log);
+                }
             }
         }
     }
@@ -1115,14 +1224,11 @@ static void shot_action(const options *o, int k) {
     HWND w = (HWND)A.hwnd;
     float scale = (float)GetDpiForWindow(w) / 96.0f;
     LPARAM at = (LPARAM)((int)(x * scale) | ((int)(y * scale) << 16));
-    if (o->act >= 5) {
+    if (o->act <= 2 || o->act >= 5) {
         if (k == 3) SendMessageW(w, WM_MOUSEMOVE, 0, at);
         if (k == 6) SendMessageW(w, WM_RBUTTONDOWN, MK_RBUTTON, at);
         if (k == 7) SendMessageW(w, WM_RBUTTONUP, 0, at);
     }
-    if ((o->act == 1 || o->act == 2) && k == 3) SendMessageW(w, WM_MOUSEMOVE, 0, at);
-    if ((o->act == 1 || o->act == 2) && k == 6) SendMessageW(w, WM_RBUTTONDOWN, MK_RBUTTON, at);
-    if ((o->act == 1 || o->act == 2) && k == 7) SendMessageW(w, WM_RBUTTONUP, 0, at);
     if (o->act == 3 && k == 3) act_rename();
     if (o->act == 4 && k == 3) act_new_folder();
 }
@@ -1219,6 +1325,7 @@ int main(void) {
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
     A.ui = cui_app_ui(g_app);
+    ui_motion_init(A.ui);
     A.hwnd = cui_app_native_window(g_app);
     file_icons_message = RegisterWindowMessageW(file_icons_message_name);
     if (file_icons_message) SetPropW(hwnd, file_icons_message_name, (HANDLE)1);
@@ -1297,7 +1404,7 @@ int main(void) {
                 if (!ready) ready = frames;
                 int k = frames - ready;
                 shot_action(&o, k);
-                if (k >= (o.act ? 40 : 3)) { rc = ui_window_screenshot(g_app, o.shot) ? 0 : 2; break; }
+                if (k >= (o.act ? 40 : 3)) { rc = ui_window_screenshot(g_app, o.shot, false) ? 0 : 2; break; }
             }
         }
         if (shot && frames > 600) { rc = 3; break; }
