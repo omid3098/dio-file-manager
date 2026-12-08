@@ -462,6 +462,7 @@ const char *app_loc_key(void) {
 }
 
 static void load_entry(const char *entry) {
+    ui_zoom_leave();
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
     quiet_cleanup();
@@ -924,7 +925,7 @@ static void frame(void) {
                 }
             }
         }
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
+        cui_column(ui, .width = CUI_PX(A.content_w), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
             ui_content_header();
             /* The content takes the height the header and the bottom bar leave, not what it asks for: an empty folder's picture and text
              * would otherwise push the bottom bar below the window. */

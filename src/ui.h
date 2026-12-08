@@ -109,7 +109,7 @@ void app_reload_quiet(void);   /* relist the folder, keeping selection and scrol
 void app_reload_after_job(void);   /* a copy or move ended: the open folder is listed again quietly, once the running listing is done */
 void app_set_view(int view);
 void app_set_zoom(int stop);                /* jump to a stop (no glide) */
-void app_set_zoomv(float v, bool glide);   /* the continuous value; glide eases there in 150 ms */
+void app_set_slider_zoom(float v, bool dragging);
 void app_set_sort(int key, bool desc);      /* update sort for the current location and re-sort */
 void app_apply_folder_view(const char *loc_key);   /* load the saved/inherited view and sort for a location */
 void app_cli_view(int view);                /* --view grid|list startup override (not written to disk) */
@@ -145,6 +145,7 @@ void app_flush_view(void);
 void app_set_sidebar_w(int w);              /* clamps to 180..400 and saves with the view */
 void ui_zoom_keys(void);
 void ui_zoom_tick(void);                   /* once per frame, before the layout */
+void ui_zoom_leave(void);                  /* commit any drag before changing the location */
 float app_zoom_wheel(void);
 bool ui_view_options_open(void);
 void ui_popup_tooltips(cui_ctx *ui);

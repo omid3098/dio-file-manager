@@ -595,20 +595,24 @@ static void paint_zslider(cui_ctx *ui, cui_node *n, void *data) {
     cui__draw_focus_ring(ui, tr, CUI_CORNERS(ts * 0.5f), p->focus);
 }
 
-static bool zoom_slider(cui_ctx *ui, const char *label, float *value, float min, float max) {
+static void zoom_slider(cui_ctx *ui, const char *label, float value, float min, float max) {
     cui_id id = cui_make_id(ui, label), track_id = id ^ 0x51u;
     cui_interact r = cui__interact(ui, track_id, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
-    struct { cui_spring thumb; float hover, focus, active; bool dragging, init; } *st = cui_state(ui, id, sizeof *st);
-    float old = *value, t = (*value - min) / (max - min);
+    struct { cui_spring thumb; float hover, focus, active, drag_x0, drag_span; bool init; } *st = cui_state(ui, id, sizeof *st);
+    float t = (value - min) / (max - min);
     if (!st->init) { st->thumb.x = t; st->init = true; }
     cui_rect pr = cui__prev_rect(ui, track_id);
     bool jumped = false;
-    if (r.active && ui->mdown[0] && pr.w > 18.0f) {
-        float mt = (ui->mx - (pr.x + 9.0f)) / (pr.w - 18.0f);
-        if (ui->mpressed[0]) { st->dragging = true; jumped = fabsf(mt - t) > 0.02f; }
+    bool dragging = r.active && ui->mdown[0];
+    if (dragging && ui->mpressed[0]) {
+        st->drag_x0 = pr.x + 9.0f;
+        st->drag_span = pr.w - 18.0f;
+    }
+    if (dragging && (st->drag_span > 0.0f || pr.w > 18.0f)) {
+        float mt = st->drag_span > 0.0f ? (ui->mx - st->drag_x0) / st->drag_span : (ui->mx - (pr.x + 9.0f)) / (pr.w - 18.0f);
+        jumped = ui->mpressed[0] && fabsf(mt - t) > 0.02f;
         t = cui__clampf(mt, 0, 1);
-    } else st->dragging = false;
-    if (r.focused) {
+    } else if (r.focused) {
         float step = (ui->mods & CUI_MOD_SHIFT) ? 0.1f : 0.01f;
         if (cui_key_pressed(ui, CUI_KEY_LEFT) || cui_key_pressed(ui, CUI_KEY_DOWN)) t -= step;
         if (cui_key_pressed(ui, CUI_KEY_RIGHT) || cui_key_pressed(ui, CUI_KEY_UP)) t += step;
@@ -616,9 +620,9 @@ static bool zoom_slider(cui_ctx *ui, const char *label, float *value, float min,
         if (cui_key_pressed(ui, CUI_KEY_END)) t = 1;
         t = cui__clampf(t, 0, 1);
     }
-    *value = cui__clampf(min + t * (max - min), min, max);
-    t = (*value - min) / (max - min);
-    if (jumped || !st->dragging) cui__spring(ui, &st->thumb, t, 0.3f, 0.0f);
+    float next = min + t * (max - min);
+    if (next != value) app_set_slider_zoom(next, dragging);
+    if (jumped || !dragging) cui__spring(ui, &st->thumb, t, 0.3f, 0.0f);
     else { st->thumb.x = t; st->thumb.v = 0; }
     cui__tween(ui, &st->hover, (r.hovered || r.active) ? 1.0f : 0.0f, CUI__T_HOVER);
     cui__tween(ui, &st->active, r.active ? 1.0f : 0.0f, CUI__T_STATE);
@@ -636,7 +640,6 @@ static bool zoom_slider(cui_ctx *ui, const char *label, float *value, float min,
     ui->nodes[tr].paint = paint_zslider; ui->nodes[tr].paint_data = p;
     cui__close(ui);
     ui->last_id = track_id;
-    return *value != old;
 }
 
 static void view_options_menu(cui_placement where) {
@@ -718,8 +721,7 @@ static void view_options_menu(cui_placement where) {
         view_mode_rect = cui_get_rect(ui, gid);
     }
     if (!ui_tree_shown()) {   /* the icon size means nothing for the tree */
-        float value = A.zv;   /* continuous: the ticks only mark the six stops */
-        if (zoom_slider(ui, "View size", &value, 0, Z_COUNT - 1)) { app_set_tree(false); app_set_zoomv(value, false); }
+        zoom_slider(ui, "View size", A.zv, 0, Z_COUNT - 1);   /* the ticks only mark the six stops */
         A.zoom_rect = cui_last_rect(ui);
         cui_canvas(ui, "zoom-ticks", CUI_FILL, CUI_PX(4), paint_zoom_ticks, NULL, 0);
         cui_text(ui, names[A.zoom], .width = CUI_FILL, .align = CUI_TEXT_CENTER, .size = 13, .color = CUI_COLOR_TEXT_SECONDARY);
