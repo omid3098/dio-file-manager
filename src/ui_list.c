@@ -225,8 +225,8 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
         st->init = true;
     }
     bool cursor_set = A.cursor >= 0 && A.cursor < nrows && st->cursor >= 0 && A.cursor != st->cursor;
-    if (A.cursor >= 0) st->cursor = A.cursor;
-    if (A.anchor >= 0) st->anchor = A.anchor;
+    st->cursor = A.cursor;
+    st->anchor = A.anchor;
     cui_scroll_state *ss = cui_state(ui, g->sid, sizeof *ss);
     float total = hide_cols(cs, st->widths, ss->view_w > 0 ? ss->view_w + 0.5f : 0, g->hidden);
     g->last_col = -1;
@@ -242,28 +242,35 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
     bool reveal = cursor_set;
     (void)cui__interact(ui, g->id, CUI_IF_FOCUSABLE);
     g->focused = ui->focus == g->id;
-    if (g->focused && !ui_popup_open_any(ui) && nrows > 0) {
-        int c = st->cursor < 0 ? 0 : st->cursor;
-        int page = (int)(view_h / DETAILS_ROW_H) - 1;
-        if (cui_key_pressed(ui, CUI_KEY_DOWN)) c++;
-        if (cui_key_pressed(ui, CUI_KEY_UP)) c--;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) c += page;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) c -= page;
-        if (cui_key_pressed(ui, CUI_KEY_HOME)) c = 0;
-        if (cui_key_pressed(ui, CUI_KEY_END)) c = nrows - 1;
-        c = CUI_CLAMP(c, 0, nrows - 1);
-        if (c != st->cursor) {
+    if (g->focused && !ui_popup_open_any(ui) && !(ui->mods & CUI_MOD_ALT) && nrows > 0) {
+        int c = st->cursor;
+        int page = CUI_MAX(1, (int)(view_h / DETAILS_ROW_H) - 1);
+        bool nav = false;
+        if (cui_key_pressed(ui, CUI_KEY_DOWN)) { c = c < 0 ? 0 : c + 1; nav = true; }
+        else if (cui_key_pressed(ui, CUI_KEY_UP)) { c = c < 0 ? 0 : c - 1; nav = true; }
+        else if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) { c = c < 0 ? 0 : c + page; nav = true; }
+        else if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) { c = c < 0 ? 0 : c - page; nav = true; }
+        else if (cui_key_pressed(ui, CUI_KEY_HOME)) { c = 0; nav = true; }
+        else if (cui_key_pressed(ui, CUI_KEY_END)) { c = nrows - 1; nav = true; }
+        if (nav) {
+            c = CUI_CLAMP(c, 0, nrows - 1);
             if (ui->mods & CUI_MOD_SHIFT) {
                 if (st->anchor < 0) st->anchor = st->cursor < 0 ? c : st->cursor;
-                int lo = CUI_MIN(st->anchor, c), hi = CUI_MAX(st->anchor, c);
-                for (int r = 0; r < nrows; r++) A.sel[r] = r >= lo && r <= hi;
-            } else st->anchor = c;
+                app_select_range(st->anchor, c);
+            } else if (!(ui->mods & CUI_MOD_PRIMARY)) {
+                app_select_only(c);
+                st->anchor = c;
+            }
             st->cursor = c;
             reveal = true;
         }
-        if (cui_key_pressed(ui, CUI_KEY_SPACE) && st->cursor >= 0) A.sel[st->cursor] = !A.sel[st->cursor];
-        if ((ui->mods & CUI_MOD_PRIMARY) && cui_key_pressed(ui, CUI_KEY_A)) memset(A.sel, 1, (size_t)nrows);
-        if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) memset(A.sel, 0, (size_t)nrows);
+        if (cui_key_pressed(ui, CUI_KEY_SPACE) && st->cursor >= 0) {
+            A.sel[st->cursor] = !A.sel[st->cursor];
+            st->anchor = st->cursor;
+            app_count_selection();
+        }
+        if ((ui->mods & CUI_MOD_PRIMARY) && cui_key_pressed(ui, CUI_KEY_A)) { app_select_all(); st->cursor = A.cursor; }
+        if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { app_clear_selection(); st->cursor = st->anchor = -1; }
     }
     if (reveal && st->cursor >= 0) {
         float top = st->cursor * DETAILS_ROW_H, bottom = top + DFM_GRID_HEAD + DETAILS_ROW_H;
@@ -360,14 +367,14 @@ static bool dfm_grid_row(cui_ctx *ui, dfm_grid *g, int row) {
     if (r.clicked) {
         ui->focus = g->id;
         if (ui->mods & CUI_MOD_SHIFT) {
-            int a = st->anchor < 0 ? row : st->anchor;
-            int lo = CUI_MIN(a, row), hi = CUI_MAX(a, row);
-            for (int k = 0; k < g->nrows; k++) A.sel[k] = k >= lo && k <= hi;
+            if (st->anchor < 0) st->anchor = row;
+            app_select_range(st->anchor, row);
         } else if (ui->mods & CUI_MOD_PRIMARY) {
             A.sel[row] = !A.sel[row];
             st->anchor = row;
+            app_count_selection();
         } else {
-            for (int k = 0; k < g->nrows; k++) A.sel[k] = k == row;
+            app_select_only(row);
             st->anchor = row;
         }
         sel = A.sel[row];
