@@ -142,7 +142,7 @@ static void popover(const fs_drive *d, int L) {
                     cui_push_id_int(ui, i);
                     ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
                         ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
-                            if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .tooltip = full)) pick = i;
+                            if (ui_btn_i(ui, label, NULL, full, NULL, CUI_BUTTON_GHOST, CUI_SIZE_SM, CUI_FIT, false)) pick = i;
                             S.row[S.rows_n++] = cui_last_rect(ui);
                             cui_spacer(ui);
                             ui_txt(ui, amt, CUI_FONT_MEDIUM, 0, (cui_color){0}, true);

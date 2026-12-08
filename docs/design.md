@@ -76,7 +76,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   as in libadwaita's split view. There is no Windows title bar: the client area starts at the
   window's top edge and the header rows are the title bar, in our colours (`src/chrome_win.c`).
 - **Sidebar header:** the main menu button (`menu` icon) at its right end.
-- **Content header:** back and forward on the left; the path bar in the middle (CUI `cui_path_bar`,
+- **Content header:** back and forward on the left; the path bar in the middle (Halo breadcrumb path bar,
   a home icon on the first segment when inside Home, a menu on each chevron; Ctrl+L or a click on
   the empty part turns it into a text field); on the right a search toggle and the view-options button.
   The path bar takes all the width between Forward and Search, less about 32 px of empty header for dragging the window

@@ -55,7 +55,7 @@ static void edge_hit(cui_ctx *ui) {
     cui_end_frame(ui);
 }
 
-static void discarded_roots(cui_ctx *ui) {
+static void discarded_roots(cui_ctx *ui, bool scoped_control) {
     cui_begin_frame(ui, .016f);
     ui_motion_sync_frame(ui);
     cui__popup_set(ui, 100, true);
@@ -68,13 +68,24 @@ static void discarded_roots(cui_ctx *ui) {
     cui__interact(ui, 201, CUI_IF_FOCUSABLE);
     cui__popup_end(ui);
     cui__popup_end(ui);
+    if (scoped_control) {
+        cui_push_focus_scope(ui, 300, false);
+        cui__interact(ui, 301, CUI_IF_FOCUSABLE | CUI_IF_COMPONENT_INPUT);
+        cui_pop_focus_scope(ui);
+    }
     cui__popup_set(ui, 100, false);
     bool open = true;
     assert(ui_motion_dialog_begin(ui, "Test dialog", &open, NULL));
-    assert(ui->modal_layer && ui->float_count == 3);
+    assert(ui->modal.id && ui->modal.z && ui->float_count == 3);
     ui_motion_dialog_end(ui, false);
     assert(ui_motion_finish_frame(ui));
-    assert(ui->float_count == 0 && ui->focus_count == 0 && !ui->modal_layer);
+    assert(ui->float_count == 0 && !ui->modal.id && !ui->modal.z);
+    assert(ui->focus_count == (scoped_control ? 1 : 0));
+    if (scoped_control) {
+        cui__focus_entry entry = ui->focus_order[0];
+        assert(entry.id == 301 && entry.layer == 0 && entry.component_input);
+        assert(entry.scope.id == 300 && entry.scope.inactive);
+    }
     assert(!cui__popup_get(ui, 200, false)->open);
     cui_end_frame(ui);
     ui_motion_post_frame(ui);
@@ -87,7 +98,8 @@ int main(void) {
     assert(ui);
     cui_set_viewport(ui, 360, 280, 1);
     edge_hit(ui);
-    discarded_roots(ui);
+    discarded_roots(ui, false);
+    discarded_roots(ui, true);
     cui_destroy(ui);
     return 0;
 }

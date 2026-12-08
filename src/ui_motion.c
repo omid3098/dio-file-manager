@@ -114,25 +114,6 @@ bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
     return built;
 }
 
-cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *const *segments, int n,
-                                       const cui_path_bar_opts *opts) {
-    /* The pinned CUI path bar owns the overflow popup and its keyboard navigation. */
-    cui_id popup = cui_make_id(ui, id) ^ 0x3011Eu;
-    cui_popup *p = cui__popup_get(ui, popup, false);
-    float motion = ui->theme.motion;
-    if ((p && p->open) || ui->mreleased[CUI_MOUSE_LEFT] ||
-        ui->kpressed[CUI_KEY_ENTER] || ui->kpressed[CUI_KEY_SPACE])
-        ui->theme.motion = 0;
-    int before = ui->float_count;
-    cui_path_bar_result result = cui_path_bar_ex(ui, id, segments, n, opts);
-    ui->theme.motion = motion;
-    if (ui->float_count > before) {
-        int i = ui->float_roots[ui->float_count - 1];
-        if (ui->nodes[i].id == popup) popup_built(ui, i, UI_MOTION_CTX_S, 0, UI_MOTION_POP_DY, UI_MOTION_PANEL_A0);
-    }
-    return result;
-}
-
 typedef struct { ui_motion clock; uint64_t frame; } modal_clock;
 
 static bool modal_begin(cui_ctx *ui, const char *id, bool *open, const void *opts, bool sheet) {
@@ -249,16 +230,15 @@ void ui_motion_inline_begin(cui_ctx *ui, ui_motion *m, uint64_t opening,
     if (s.active && dy) new_entrance(-1, i, 0, dy * s.offset)->popup = NULL;
 }
 
-static void discard_focus(cui_ctx *ui, int start, cui_id layer, bool by_layer) {
-    int kept = start;
-    for (int i = start; i < ui->focus_count; i++) {
-        cui_id id = ui->focus_order[i];
-        if (!by_layer || ui->focus_layers[i] == layer) {
-            if (ui->focus == id) { ui->focus = 0; ui->edit = NULL; }
-            if (ui->active == id) ui->active = 0;
+static void discard_focus(cui_ctx *ui, cui_id layer) {
+    int kept = 0;
+    for (int i = 0; i < ui->focus_count; i++) {
+        cui__focus_entry entry = ui->focus_order[i];
+        if (entry.layer == layer) {
+            if (ui->focus == entry.id) { ui->focus = 0; ui->edit = NULL; }
+            if (ui->active == entry.id) { ui->active = 0; ui->active_clicked = false; }
         } else {
-            ui->focus_layers[kept] = ui->focus_layers[i];
-            ui->focus_order[kept++] = id;
+            ui->focus_order[kept++] = entry;
         }
     }
     ui->focus_count = kept;
@@ -291,7 +271,7 @@ static bool discard_closed(cui_ctx *ui) {
     }
     if (discard) {
         int kept = 0;
-        ui->modal_layer = 0; ui->modal_z = 0;
+        ui->modal = (cui_modal_layer){0};
         for (int k = 0; k < ui->float_count; k++) {
             int root = ui->float_roots[k], j = root;
             while (j >= 0 && ui->nodes[j].z != INT_MIN) j = ui->nodes[j].parent;
@@ -299,17 +279,15 @@ static bool discard_closed(cui_ctx *ui) {
             if (j < 0) {
                 ui->float_roots[kept] = root;
                 n->root_index = kept++;
-                if ((n->flags & CUI_NF_BLOCKER) && n->z > ui->modal_z) {
-                    ui->modal_layer = n->id ^ 0x5C819u;
-                    ui->modal_z = n->z;
-                }
+                if ((n->flags & CUI_NF_BLOCKER) && n->z > ui->modal.z)
+                    ui->modal = (cui_modal_layer){n->id ^ 0x5C819u, n->z};
                 continue;
             }
             cui_id layer = n->id ^ ((n->flags & CUI_NF_BLOCKER) ? 0x5C819u : 0);
             cui_popup *p = cui__popup_get(ui, layer, false);
             if (!p || !p->open || p->z == n->z) {
                 if (p) { p->open = false; p->s = (cui_spring){0}; }
-                discard_focus(ui, 0, layer, true);
+                discard_focus(ui, layer);
             }
             n->z = INT_MIN;
         }

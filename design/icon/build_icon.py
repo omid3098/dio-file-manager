@@ -106,9 +106,10 @@ def opt_png(im):
     return min(cands, key=len)
 
 
-def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
-    """High-fidelity indexed PNG-8 (PLTE+tRNS) with dedicated tile, folder, spark-glow and AA border palettes."""
+def make_png_indexed(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20, bit_depth=8):
+    """High-fidelity indexed PNG (4-bit or 8-bit PLTE+tRNS) with contiguous ramp-ordered palettes."""
     w, h = im.size
+    max_colors = 16 if bit_depth == 4 else 256
     px = list(im.get_flattened_data()) if hasattr(im, "get_flattened_data") else list(im.getdata())
     dark, mid, spark, semi = [], [], [], []
     for p in px:
@@ -127,7 +128,7 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
                 mid.append((r, g, b))
 
     def qrgb(pts, k):
-        if not pts:
+        if not pts or k <= 0:
             return []
         n = min(k, len(set(pts)))
         im0 = Image.new("RGB", (len(pts), 1))
@@ -136,26 +137,36 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
         p = q.getpalette()
         return [(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 255) for i in range(n)]
 
-    pal = [(0, 0, 0, 0)]
+    trans = [(0, 0, 0, 0)]
     seen = {(0, 0, 0, 0)}
-    if semi:
+    if semi and aa_c > 0:
         sim = Image.new("RGBA", (len(semi), 1))
         sim.putdata(semi)
-        sq = sim.quantize(colors=aa_c, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+        sq = sim.quantize(colors=min(aa_c, len(set(semi))), method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
         sq_data = list(sq.get_flattened_data()) if hasattr(sq, "get_flattened_data") else list(sq.getdata())
         buckets = {}
         for p, idx in zip(semi, sq_data):
             b = buckets.setdefault(idx, [0, 0, 0, 0, 0])
             b[0] += p[0]; b[1] += p[1]; b[2] += p[2]; b[3] += p[3]; b[4] += 1
+        aa_list = []
         for b in buckets.values():
             c = (round(b[0] / b[4]), round(b[1] / b[4]), round(b[2] / b[4]), round(b[3] / b[4]))
-            if c not in seen:
-                seen.add(c); pal.append(c)
-    for c in [(255, 255, 255, 255)] + qrgb(spark, spark_c) + qrgb(mid, mid_c) + qrgb(dark, dark_c):
-        if c not in seen and len(pal) < 256:
-            seen.add(c); pal.append(c)
-    trans = [c for c in pal if c[3] < 255]
-    opq = sorted([c for c in pal if c[3] == 255], key=lambda c: c[0] * 299 + c[1] * 587 + c[2] * 114)
+            if c not in seen and c[3] < 255:
+                seen.add(c); aa_list.append(c)
+        trans.extend(sorted(aa_list, key=lambda c: c[3]))
+
+    # Keep each visual ramp contiguous so PNG Sub/Up/Paeth filters stay smooth across scanlines:
+    # dark tile (luminance) -> folder 120-deg cyan-to-violet gradient (r - g axis) -> spark glow (luminance).
+    lum = lambda c: c[0] * 299 + c[1] * 587 + c[2] * 114
+    dark_pal = sorted(qrgb(dark, dark_c), key=lum)
+    mid_pal = sorted(qrgb(mid, mid_c), key=lambda c: (c[0] - c[1], c[2]))
+    spark_pts = ([(255, 255, 255, 255)] if spark_c > 0 and spark else []) + qrgb(spark, spark_c)
+    spark_pal = sorted(spark_pts, key=lum)
+
+    opq = []
+    for c in dark_pal + mid_pal + spark_pal:
+        if c not in seen and len(trans) + len(opq) < max_colors:
+            seen.add(c); opq.append(c)
     pal = trans + opq
 
     opq_idx = [(i, c) for i, c in enumerate(pal) if c[3] == 255]
@@ -185,18 +196,32 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
     def ch(t, d):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 
-    rows = [bytes(idxs[y * w:(y + 1) * w]) for y in range(h)]
+    if bit_depth == 4:
+        rw = (w + 1) // 2
+        rows = []
+        for y in range(h):
+            row = bytearray(rw)
+            base = y * w
+            for x in range(0, w, 2):
+                hi = idxs[base + x] & 0x0F
+                lo = (idxs[base + x + 1] & 0x0F) if x + 1 < w else 0
+                row[x >> 1] = (hi << 4) | lo
+            rows.append(bytes(row))
+    else:
+        rw = w
+        rows = [bytes(idxs[y * w:(y + 1) * w]) for y in range(h)]
+
     def filt_row(r, prev, f):
         if f == 0:
             return r
         if f == 1:
-            return bytes((r[i] - (r[i - 1] if i else 0)) & 0xFF for i in range(w))
+            return bytes((r[i] - (r[i - 1] if i else 0)) & 0xFF for i in range(rw))
         if f == 2:
-            return bytes((r[i] - prev[i]) & 0xFF for i in range(w))
+            return bytes((r[i] - prev[i]) & 0xFF for i in range(rw))
         if f == 3:
-            return bytes((r[i] - (((r[i - 1] if i else 0) + prev[i]) >> 1)) & 0xFF for i in range(w))
-        out = bytearray(w)
-        for i in range(w):
+            return bytes((r[i] - (((r[i - 1] if i else 0) + prev[i]) >> 1)) & 0xFF for i in range(rw))
+        out = bytearray(rw)
+        for i in range(rw):
             a = r[i - 1] if i else 0
             b = prev[i]
             c = prev[i - 1] if i else 0
@@ -207,14 +232,14 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
     cands = []
     for f in range(5):
         buf = bytearray()
-        prev = bytes(w)
+        prev = bytes(rw)
         for r in rows:
             buf.append(f)
             buf += filt_row(r, prev, f)
             prev = r
         cands.append(bytes(buf))
     buf = bytearray()
-    prev = bytes(w)
+    prev = bytes(rw)
     for r in rows:
         bf, bd, bs = 0, r, 10 ** 9
         for f in range(5):
@@ -233,7 +258,7 @@ def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
             idat = co.compress(buf) + co.flush()
             if best_idat is None or len(idat) < len(best_idat):
                 best_idat = idat
-    png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)) + ch(b"PLTE", plte)
+    png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, bit_depth, 3, 0, 0, 0)) + ch(b"PLTE", plte)
     if trns:
         png += ch(b"tRNS", trns)
     return png + ch(b"IDAT", best_idat) + ch(b"IEND", b"")
@@ -256,12 +281,16 @@ def main():
                 big = raster(variant(src, False).replace("EDGE_W", edge_w), BIG, work)
             frames[size] = big.resize((size, size), Image.LANCZOS)
     entries, images = b"", b""
+    encoded = {}
     for size in SIZES:
         im = frames[size]
-        if size >= 32:
-            data = make_png8(im, 14, 34, 21, 16)
+        if size in SMALL:
+            data = make_png_indexed(im, dark_c=2, mid_c=9, spark_c=0, aa_c=3, bit_depth=4)
+        elif size == 256:
+            data = make_png_indexed(im, dark_c=9, mid_c=20, spark_c=11, aa_c=9, bit_depth=8)
         else:
-            data = make_png8(im, 14, 34, 20, 16)
+            data = make_png_indexed(im, dark_c=4, mid_c=11, spark_c=5, aa_c=4, bit_depth=8)
+        encoded[size] = Image.open(io.BytesIO(data)).convert("RGBA")
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), 6 + 16 * len(SIZES) + len(images))
         images += data
     out_ico.write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + entries + images)
@@ -273,13 +302,13 @@ def main():
             sheet = Image.new("RGBA", (sum(SIZES) + 24 * (len(SIZES) + 1), 256 + 48), bg)
             x = 24
             for size in SIZES:
-                sheet.alpha_composite(frames[size], (x, 24 + (256 - size) // 2))
+                sheet.alpha_composite(encoded[size], (x, 24 + (256 - size) // 2))
                 x += size + 24
             sheet.save(d / f"icon-sizes-{name}.png")
-        zoom = Image.new("RGBA", (6 * 128, 2 * 128 + 8), (0, 0, 0, 0))
+        zoom = Image.new("RGBA", (len(SIZES) * 128, 128), (0, 0, 0, 0))
         for i, size in enumerate(SIZES):
-            z = frames[size].resize((128, 128), Image.NEAREST) if size < 128 else frames[size].resize((128, 128), Image.LANCZOS)
-            zoom.alpha_composite(z, ((i % 6) * 128, (i // 6) * 132))
+            z = encoded[size].resize((128, 128), Image.NEAREST) if size < 128 else encoded[size].resize((128, 128), Image.LANCZOS)
+            zoom.alpha_composite(z, (i * 128, 0))
         zoom.save(d / "icon-sizes-zoomed.png")
 
 

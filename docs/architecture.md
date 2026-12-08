@@ -60,13 +60,15 @@ installation in a test. The first-update preview must serve a separately built p
 One Windows executable in C, built with CMake and MSVC 2022 (Build Tools), CUI fetched with
 FetchContent at the commit `cmake/cui-pin.cmake` pins. All text is UTF-8 inside the app; convert to UTF-16 only at Win32 calls.
 
-CUI comes from `omid3098/CUI-yappologistic`, branch `dfm-rtl-input`: upstream (`yappologistic/CUI`) plus its pull request #12, which makes
-text boxes join and edit Persian right to left. Without it Persian typed into the text boxes draws unjoined and left to right.
-**Move CUI only with `python tools/update_cui.py <upstream-commit>`.** It rebases the branch onto that commit, checks the fix is still in,
-pushes the branch to the fork, writes `cmake/cui-pin.cmake` and makes the merge queue's tree `.agent-work/cui-src-<7 characters>`.
-Never edit the pin by hand or point it at upstream. Two guards fail the build or the merge queue's full suite if the fix is lost:
-CMake stops at configure time when CUI lacks `cui__paint_edit_shaped`, and `tests/use/persian_input_smoke.py` types Persian into the real app.
-When #12 is merged upstream, pin an upstream commit that contains it and drop the fork.
+CUI now comes directly from `yappologistic/CUI`, where pull request #12 merged Persian right-to-left text field editing.
+`python tools/update_cui.py --check` compares the pin with upstream's default-branch HEAD.
+`python tools/update_cui.py` pins that HEAD, and an explicit upstream commit SHA pins a specific revision.
+The updater checks for the shaping fix and exports the merge queue's read-only tree
+`.agent-work/cui-src-<7 characters>` in the main checkout before writing `cmake/cui-pin.cmake`.
+`CMakeLists.txt` stops configuration if CUI lacks `cui__paint_edit_shaped`.
+The merge queue's full suite runs `tests/use/persian_input_smoke.py` to verify Persian typing in the app.
+PR CI reports stale pins as warnings. The scheduled CUI update workflow runs Windows CI on a proposed pin before opening or updating its PR.
+GitHub must allow Actions to create pull requests for that workflow to publish.
 
 CUI_DEFAULT_FONTS=OFF avoids embedding unused Inter/Geist text fonts. `theme_load_fonts` loads text roles
 from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI) and loads the embedded 59-glyph Lucide subset

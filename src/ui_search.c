@@ -153,7 +153,7 @@ void fsearch_chip(void) {
     if (!fs_u8_to_w(A.search, q, KM_CAP) || !km_reading(q, r, KM_CAP)) return;
     if (!WideCharToMultiByte(CP_UTF8, 0, r, -1, shown, (int)sizeof shown, NULL, NULL)) return;
     chip_shown = true;
-    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(STRIP_H), .pad_x = 16, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(STRIP_H), 0, 16, 0, CUI_ALIGN_CENTER, 0) {
         cui_row(ui, .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .pad_x = 12, .pad_y = 4, .gap = 8, .align = CUI_ALIGN_CENTER) {
             ui_txt(ui, "Also read as", CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, true);
@@ -233,9 +233,9 @@ void fsearch_frame(void) {
 void fsearch_empty_view(void) {
     cui_ctx *ui = A.ui;
     if (fsearch_running()) {
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 14) {
+        ui_box_p(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 14, 0, 0, CUI_ALIGN_CENTER, CUI_JUSTIFY_CENTER) {
             ui_radar_spinner(ui, 32);
-            cui_text(ui, "Searching\xE2\x80\xA6", .color = CUI_COLOR_TEXT_SECONDARY, .align = CUI_TEXT_CENTER, .width = CUI_FILL);
+            ui_txt_fill(ui, "Searching\xE2\x80\xA6", CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, CUI_TEXT_CENTER, false);
         }
         return;
     }

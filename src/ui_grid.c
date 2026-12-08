@@ -667,7 +667,7 @@ void ui_grid_view(void) {
     for (int r = first; r < last; r++) {
         int open_idx = -1;
         cui_push_id_int(ui, r);
-        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(A.cell_h), .pad_x = GPAD, .gap = 0) {
+        ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(A.cell_h), 0, GPAD, 0, 0, 0) {
             for (int col = 0; col < cols; col++) {
                 int idx = r * cols + col;
                 cui_push_id_int(ui, col);
@@ -736,24 +736,22 @@ void ui_grid_skeleton(void) {
     int rows = (int)ceilf(A.content_h / ch);
     if (rows > SKEL_ROWS_MAX) rows = SKEL_ROWS_MAX;
     bool compact = A.zoom == Z_SMALL;
-    cui_skeleton_group(ui) {
-        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 0) {
-            for (int r = 0; r < rows; r++) {
-                cui_row(ui, .width = CUI_FILL, .height = CUI_PX(ch), .pad_x = GPAD, .gap = 0) {
-                    for (int c = 0; c < cols; c++) {
-                        int i = r * cols + c;
-                        if (compact) {   /* a tile: the icon at the left, the name beside it */
-                            cui_row(ui, .width = CUI_PX(cw), .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8, .pad_left = 12) {
-                                cui_skeleton(ui, CUI_PX(icon), icon);
-                                cui_skeleton(ui, CUI_PX(skel_name_w(cw - icon - 36, i)), 10);
-                            }
-                        } else {   /* the icon block, then one name line under it, both centred */
-                            cui_column(ui, .width = CUI_PX(cw), .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 0) {
-                                cui_gap(ui, 10);
-                                cui_skeleton(ui, CUI_PX(icon), icon);
-                                cui_gap(ui, 16);
-                                cui_skeleton(ui, CUI_PX(skel_name_w(cw - 10, i)), 10);
-                            }
+    ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 0) {
+        for (int r = 0; r < rows; r++) {
+            ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(ch), 0, GPAD, 0, 0, 0) {
+                for (int c = 0; c < cols; c++) {
+                    int i = r * cols + c;
+                    if (compact) {   /* a tile: the icon at the left, the name beside it */
+                        cui_row(ui, .width = CUI_PX(cw), .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8, .pad_left = 12) {
+                            ui_skel(ui, icon, icon);
+                            ui_skel(ui, skel_name_w(cw - icon - 36, i), 10);
+                        }
+                    } else {   /* the icon block, then one name line under it, both centred */
+                        ui_box_p(ui, CUI_COLUMN, CUI_PX(cw), CUI_FILL, 0, 0, 0, CUI_ALIGN_CENTER, 0) {
+                            cui_gap(ui, 10);
+                            ui_skel(ui, icon, icon);
+                            cui_gap(ui, 16);
+                            ui_skel(ui, skel_name_w(cw - 10, i), 10);
                         }
                     }
                 }
@@ -767,17 +765,15 @@ void ui_columns_skeleton(void) {
     int rows = (int)(A.content_h - 32) / 32;
     if (rows < 1) rows = 1;
     int cols = (int)ceilf(A.content_w / 240.0f);
-    cui_skeleton_group(ui) {
-        cui_row(ui, .width = CUI_FILL, .pad_y = 16, .gap = 0) {
-            for (int c = 0; c < cols; c++)
-                ui_box_s(ui, CUI_COLUMN, CUI_PX(240), CUI_FIT, 0) {
-                    for (int r = 0; r < rows; r++)
-                        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(32), .align = CUI_ALIGN_CENTER, .gap = 8, .pad_left = 12) {
-                            cui_skeleton(ui, CUI_PX(16), 16);
-                            cui_skeleton(ui, CUI_PX(skel_name_w(192, c * rows + r)), 10);
-                        }
-                }
-        }
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0, 0, 16, 0, 0) {
+        for (int c = 0; c < cols; c++)
+            ui_box_s(ui, CUI_COLUMN, CUI_PX(240), CUI_FIT, 0) {
+                for (int r = 0; r < rows; r++)
+                    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(32), .align = CUI_ALIGN_CENTER, .gap = 8, .pad_left = 12) {
+                        ui_skel(ui, 16, 16);
+                        ui_skel(ui, skel_name_w(192, c * rows + r), 10);
+                    }
+            }
     }
 }
 

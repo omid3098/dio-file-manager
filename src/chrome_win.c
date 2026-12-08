@@ -272,7 +272,7 @@ void chrome_window_buttons(void) {
     static const char *const ids[3] = { "win-minimize", "win-maximize", "win-close" };
     C.maximized = IsZoomed(h) != 0;
     cui_gap(ui, 4);   /* the row's own gap of 4 on each side makes 12 after the view-options button */
-    cui_row(ui, .height = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FIT, CUI_FILL, 6, 0, 0, CUI_ALIGN_CENTER, 0) {
         for (int i = 0; i < 3; i++) {
             wb_paint p = { i, C.hover[i] || (i == BTN_MAX && C.nc_hover), C.pressed[i] || (i == BTN_MAX && C.nc_pressed),
                            !C.inactive, C.maximized };
