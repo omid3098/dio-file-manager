@@ -176,6 +176,7 @@ static void add_result(char *path) {
     uint64_t size = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
     uint64_t mtime = ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
     if (!fs_list_add(A.list, leaf, flags, (flags & FS_DIR) ? 0 : size, mtime, path, NULL)) return;
+    A.list->items[A.list->count - 1].ctime = ((uint64_t)d.ftCreationTime.dwHighDateTime << 32) | d.ftCreationTime.dwLowDateTime;
     if (A.vis_n >= A.vis_cap) {
         int nc = A.vis_cap * 2 + 256;
         int *nv = realloc(A.vis, (size_t)nc * sizeof *nv);

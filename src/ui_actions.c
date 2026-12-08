@@ -1037,7 +1037,7 @@ void act_frame(void) {
     if (in_tree) below = ui_tree_anchor(A.cursor, &tr) ? tr.y + (tr.h < 28.0f ? tr.h : 28.0f) : 40.0f;   /* just under the name of the rectangle */
     else if (A.cursor >= 0) {
         if (A.view == VIEW_LIST) {
-            float bottom = ui_list_row_y(A.cursor + 1);
+            float bottom = ui_list_row_bottom(A.cursor);
             below = bottom - ui_list_row_y(A.first_row) + A.first_rect.y - (46.0f + fsearch_strip_h());
             ah = bottom - ui_list_row_y(A.cursor);   /* anchor to the whole row so the popup can flip above it */
         } else if (A.zoom == Z_LIST && A.column_rows > 0) below = 16 + (float)(A.cursor % A.column_rows + 1) * A.cell_h;

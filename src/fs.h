@@ -22,7 +22,8 @@ typedef enum {
     FS_KIND_FOLDER, FS_KIND_FILE, FS_KIND_IMAGE, FS_KIND_AUDIO, FS_KIND_VIDEO, FS_KIND_ARCHIVE,
     FS_KIND_DOC, FS_KIND_TEXT, FS_KIND_CODE, FS_KIND_SHEET, FS_KIND_EXEC, FS_KIND_COUNT
 } fs_kind;
-typedef enum { FS_SORT_NAME, FS_SORT_SIZE, FS_SORT_MODIFIED, FS_SORT_TYPE } fs_sort_key;
+/* FS_SORT_CREATED comes last so the numbers saved in view settings keep their meaning. */
+typedef enum { FS_SORT_NAME, FS_SORT_SIZE, FS_SORT_MODIFIED, FS_SORT_TYPE, FS_SORT_CREATED, FS_SORT_COUNT } fs_sort_key;
 typedef enum { FS_LOADING = 0, FS_DONE = 1, FS_FAILED = 2 } fs_state;
 
 typedef struct fs_entry {
@@ -30,6 +31,7 @@ typedef struct fs_entry {
     uint32_t flags;      /* FS_DIR | FS_HIDDEN | FS_LINK | FS_INCOMING */
     uint64_t size;
     uint64_t mtime;      /* FILETIME */
+    uint64_t ctime;      /* FILETIME of creation: for a download or a copy, when it arrived on this disk (0 = unknown) */
     uint8_t kind;        /* fs_kind */
     uint32_t path_off;   /* virtual lists: full path, offset into fs_list.extra (0 = none) */
     uint32_t id_off;     /* virtual lists: Recycle Bin item id */
@@ -52,6 +54,7 @@ typedef struct fs_list {
     size_t extra_len, extra_cap;
     int vkind;           /* 0 a folder; else FS_V_* (Recent, Starred, Trash) */
     bool mixed;          /* sort without putting folders first */
+    bool by_date;        /* the last sort mixed folders in for Group by Date (fs_date_grouped) */
 } fs_list;
 enum { FS_V_NONE = 0, FS_V_RECENT = 1, FS_V_STARRED = 2, FS_V_TRASH = 3, FS_V_FRESH = 4 };
 
@@ -64,6 +67,12 @@ int fs_list_state(const fs_list *l);
 void fs_list_release(fs_list *l);               /* frees now, or when the worker finishes */
 const char *fs_name(const fs_list *l, int i);
 void fs_list_sort(fs_list *l, int sort_key, bool desc);
+/* Group by Date (View options; on until turned off, kept in the registry): a folder sorted by Modified or Created puts its
+ * folders among its files by that date, as Explorer's date groups do, instead of first. The details view then shows date
+ * headings (ui_list.c). Read on the window thread first; the sorting workers only read the cached value. */
+bool fs_group_dates(void);
+void fs_set_group_dates(bool on);
+bool fs_date_grouped(int sort_key);   /* fs_group_dates() and a date sort */
 int fs_natural_cmp(const char *a, const char *b);
 const char *fs_error_text(int code);
 

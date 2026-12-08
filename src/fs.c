@@ -136,16 +136,37 @@ int fs_natural_cmp(const char *a, const char *b) {
     return *x ? 1 : (*y ? -1 : 0);
 }
 
+static volatile LONG group_dates = -1;   /* -1 until read from the registry */
+static const wchar_t GROUP_KEY[] = L"Software\\Dio File Manager", GROUP_VALUE[] = L"GroupByDate";
+
+bool fs_group_dates(void) {
+    if (group_dates < 0) {
+        DWORD v = 1, n = sizeof v;
+        if (RegGetValueW(HKEY_CURRENT_USER, GROUP_KEY, GROUP_VALUE, RRF_RT_REG_DWORD, NULL, &v, &n) != ERROR_SUCCESS) v = 1;
+        InterlockedExchange(&group_dates, v ? 1 : 0);
+    }
+    return group_dates > 0;
+}
+
+void fs_set_group_dates(bool on) {
+    DWORD v = on ? 1 : 0;
+    InterlockedExchange(&group_dates, (LONG)v);
+    RegSetKeyValueW(HKEY_CURRENT_USER, GROUP_KEY, GROUP_VALUE, REG_DWORD, &v, sizeof v);
+}
+
+bool fs_date_grouped(int sort_key) { return (sort_key == FS_SORT_MODIFIED || sort_key == FS_SORT_CREATED) && fs_group_dates(); }
+
 static fs_list *sort_list;   /* qsort has no context argument; the lock below keeps one sort at a time */
 static int cmp_entries(const void *pa, const void *pb) {
     const fs_entry *a = pa, *b = pb;
     fs_list *l = sort_list;
     bool da = (a->flags & FS_DIR) != 0, db = (b->flags & FS_DIR) != 0;
-    if (da != db && !l->mixed) return da ? -1 : 1;
+    if (da != db && !l->mixed && !l->by_date) return da ? -1 : 1;
     int c = 0;
     switch (l->sort_key) {
     case FS_SORT_SIZE: c = a->size < b->size ? -1 : a->size > b->size; break;   /* a folder carries its measured size (0 until known) and sorts by it among folders */
     case FS_SORT_MODIFIED: c = a->mtime < b->mtime ? -1 : a->mtime > b->mtime; break;
+    case FS_SORT_CREATED: c = a->ctime < b->ctime ? -1 : a->ctime > b->ctime; break;
     case FS_SORT_TYPE:
         c = a->kind != b->kind ? (int)a->kind - (int)b->kind
                                : _stricmp(fs_ext_of(l->names + a->name_off), fs_ext_of(l->names + b->name_off));
@@ -169,6 +190,7 @@ void fs_list_sort(fs_list *l, int key, bool desc) {
     InitOnceExecuteOnce(&sort_once, sort_init, NULL, NULL);
     EnterCriticalSection(&sort_lock);
     l->sort_key = key; l->sort_desc = desc;
+    l->by_date = group_dates > 0 && (key == FS_SORT_MODIFIED || key == FS_SORT_CREATED);
     sort_list = l;
     qsort(l->items, (size_t)l->count, sizeof(fs_entry), cmp_entries);
     LeaveCriticalSection(&sort_lock);
@@ -232,6 +254,7 @@ bool fs_list_add(fs_list *l, const char *name, uint32_t flags, uint64_t size, ui
     e->flags = flags;
     e->size = size;
     e->mtime = mtime;
+    e->ctime = 0;
     e->kind = (flags & FS_DIR) ? FS_KIND_FOLDER : kind_of(name);
     e->path_off = extra_add(l, path);
     e->id_off = extra_add(l, id);
@@ -278,15 +301,20 @@ static bool add_entry(fs_list *l, const WIN32_FIND_DATAW *f) {
     char name[1024];
     wchar_t final[300];
     uint32_t flags = 0;
+    bool added;
     if (!(f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && incoming_name(f->cFileName, final, 300) && fs_w_to_u8(final, name, sizeof name))
-        return fs_list_add(l, name, FS_INCOMING, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
-                           ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
-    if (!fs_w_to_u8(f->cFileName, name, sizeof name)) return false;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if ((f->dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || name[0] == '.') flags |= FS_HIDDEN;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) flags |= FS_LINK;
-    return fs_list_add(l, name, flags, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
-                       ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+        added = fs_list_add(l, name, FS_INCOMING, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
+                            ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+    else {
+        if (!fs_w_to_u8(f->cFileName, name, sizeof name)) return false;
+        if (f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
+        if ((f->dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || name[0] == '.') flags |= FS_HIDDEN;
+        if (f->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) flags |= FS_LINK;
+        added = fs_list_add(l, name, flags, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
+                            ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
+    }
+    if (added) l->items[l->count - 1].ctime = ((uint64_t)f->ftCreationTime.dwHighDateTime << 32) | f->ftCreationTime.dwLowDateTime;
+    return added;
 }
 
 static unsigned test_list_delay_ms;
@@ -343,6 +371,7 @@ fs_list *fs_list_start(const char *path, int sort_key, bool desc) {
     fs_list *l = calloc(1, sizeof *l);
     if (!l) return NULL;
     snprintf(l->path, sizeof l->path, "%s", path);
+    fs_group_dates();   /* read the setting here, on the window thread, before a worker sorts */
     l->sort_key = sort_key; l->sort_desc = desc;
     l->owner = 2;
     uintptr_t t = _beginthreadex(NULL, 0, list_thread, l, 0, NULL);

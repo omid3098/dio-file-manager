@@ -127,6 +127,7 @@ cui_rect ui_grid_item_rect(int i, float width);   /* the item's drawn rectangle 
 bool ui_grid_content_at(int i, cui_rect cell, cui_vec2 p);   /* p (document px) is on item i's icon or name text; cell is its rectangle */
 bool ui_list_content_at(int row, float x);                   /* Details: x (window px) is on the row's icon or name text, or its star */
 float ui_list_row_y(int row);                               /* Details: offset below the header */
+float ui_list_row_bottom(int row);   /* ui_list.c: where an item's row ends (a date heading may follow it) */
 bool ui_grid_gliding(void);                  /* a glide is running */
 void ui_scroll_get(const char *id, float *y, float *ty, float *view_h);   /* a scroll area's state from the last frame */
 void ui_scroll_jump(const char *id, float y);        /* set offset and target at once, no tween */
