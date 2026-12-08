@@ -18,6 +18,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cui-pin.cmake)
 set(DFM_CUI_FORK "https://github.com/omid3098/CUI-yappologistic.git")
 FetchContent_Declare(cui GIT_REPOSITORY ${DFM_CUI_REPOSITORY} GIT_TAG ${DFM_CUI_COMMIT})
 FetchContent_MakeAvailable(cui)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cui-patches.cmake)
 # Stops a CUI without the right-to-left text field editing before it builds an app that types Persian wrong.
 file(STRINGS ${cui_SOURCE_DIR}/src/cui_textedit.c DFM_CUI_RTL LIMIT_COUNT 1 REGEX "cui__paint_edit_shaped")
 if(NOT DFM_CUI_RTL)

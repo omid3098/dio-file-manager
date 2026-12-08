@@ -10,6 +10,7 @@
 #include "fresh.h"
 #include "dlgtext.h"
 #include "watch.h"
+#include "glass.h"
 #include "sidebar.h"
 #include "folderview.h"
 #include "dfm-version.h"
@@ -187,6 +188,10 @@ static void main_menu(const header_plan *hp) {
                 if (ROW("Light", .icon = CUI_ICON_SUN, .checked = A.theme_pref == 1)) action = 3;
                 if (ROW("Dark", .icon = CUI_ICON_MOON, .checked = A.theme_pref == 2)) action = 4;
                 cui_menu_separator(ui);
+                cui_menu_label(ui, "Style");   /* Classic is the theme as it was; Glass puts Windows 11's Acrylic behind the window */
+                if (ROW("Classic", .icon = CUI_ICON_PANEL_LEFT, .checked = !glass_chosen())) action = 12;
+                if (ROW("Glass", .icon = CUI_ICON_LAYERS, .checked = glass_chosen())) action = 13;
+                cui_menu_separator(ui);
                 if (ROW("Show Hidden Files", .icon = CUI_ICON_EYE, .checked = A.show_hidden, .shortcut = "Ctrl H")) {
                     action = 5;
                 }
@@ -218,6 +223,7 @@ static void main_menu(const header_plan *hp) {
     case 8: ui_update_open(); break;
     case 9: ui_crash_open(); break;
     case 10: app_toggle_file_icons(); break;
+    case 12: case 13: glass_set(action == 13); break;
     }
 }
 

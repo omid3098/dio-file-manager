@@ -29,6 +29,7 @@
 #include "watch.h"
 #include "fresh.h"
 #include "update.h"
+#include "glass.h"
 #include "folderview.h"
 #include "views.h"
 
@@ -891,6 +892,7 @@ static void frame(void) {
     cui_ctx *ui = A.ui;
     A.dark = cui_get_theme_mode(ui) == CUI_THEME_DARK;
     theme_apply(ui, A.dark);
+    glass_tint(cui_theme_get(ui), A.dark);   /* Main Menu > Style > Glass */
     chrome_begin_frame();
     dnd_frame_begin();
     ui_loading_frame_begin();
@@ -926,7 +928,9 @@ static void frame(void) {
                 }
             }
         }
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
+        /* With Glass the header is the sidebar's glass; the file list draws its own rounded surface below it */
+        bool glass = glass_on();
+        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = glass ? CUI_COLOR_BACKGROUND : CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
             ui_content_header();
             /* The content takes the height the header and the bottom bar leave, not what it asks for: an empty folder's picture and text
              * would otherwise push the bottom bar below the window. */
@@ -1356,6 +1360,7 @@ int main(void) {
     A.drive_n = fs_drives(A.drives, 26);
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
+    glass_init(hwnd, !shot && !cui_app_is_software(g_app));
     const char *start = o.path[0] ? o.path : A.places[0];
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
