@@ -778,7 +778,7 @@ void ui_bottom_bar(void) {
     }
 }
 
-/* Matches pinned CUI 1.4.0 cui__pb_state in cui_treetable.c so breadcrumb sibling menus use ui_motion_popup_begin. */
+/* Matches cui__pb_state in the pinned cui_treetable.c so breadcrumb sibling menus use ui_motion_popup_begin. */
 typedef struct {
     bool editing, start_edit;
     int menu_seg;

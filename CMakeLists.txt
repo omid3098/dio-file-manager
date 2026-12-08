@@ -14,26 +14,24 @@ set(CUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CUI_TEXT_SHAPING ON CACHE BOOL "" FORCE)
 # Text uses Windows fonts; retain only Lucide from CUI's embedded fonts.
 set(CUI_DEFAULT_FONTS OFF CACHE BOOL "" FORCE)
-# CUI is pinned in cmake/cui-pin.cmake, which tools/update_cui.py writes: omid3098's fork of yappologistic/CUI, branch dfm-rtl-input
-# (upstream plus pull request #12, right-to-left text fields). Move CUI only with `python tools/update_cui.py <upstream-commit>`;
-# a hand edit to upstream drops the Persian text box fix. See docs/architecture.md.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cui-pin.cmake)
-set(DFM_CUI_FORK "https://github.com/omid3098/CUI-yappologistic.git")
+if(NOT DFM_CUI_REPOSITORY STREQUAL "https://github.com/yappologistic/CUI.git")
+  message(FATAL_ERROR "The CUI pin must use upstream yappologistic/CUI. Run: python tools/update_cui.py")
+endif()
 FetchContent_Declare(cui GIT_REPOSITORY ${DFM_CUI_REPOSITORY} GIT_TAG ${DFM_CUI_COMMIT})
 FetchContent_MakeAvailable(cui)
 # Stops a CUI without the right-to-left text field editing before it builds an app that types Persian wrong.
 file(STRINGS ${cui_SOURCE_DIR}/src/cui_textedit.c DFM_CUI_RTL LIMIT_COUNT 1 REGEX "cui__paint_edit_shaped")
 if(NOT DFM_CUI_RTL)
-  if(NOT DFM_CUI_REPOSITORY STREQUAL DFM_CUI_FORK)
-    message(FATAL_ERROR "cmake/cui-pin.cmake points CUI at ${DFM_CUI_REPOSITORY}, not at the fork ${DFM_CUI_FORK}, and that CUI "
-      "lacks right-to-left text field editing (function cui__paint_edit_shaped in src/cui_textedit.c), so Persian typed into the "
-      "text boxes would draw unjoined and left to right. Do not edit the pin by hand. Run: python tools/update_cui.py <upstream-commit>")
-  endif()
   message(FATAL_ERROR "The CUI at ${cui_SOURCE_DIR} lacks right-to-left text field editing (function cui__paint_edit_shaped in "
-    "src/cui_textedit.c), so Persian typed into the text boxes would draw unjoined and left to right. Do not edit the pin by hand. "
-    "Run: python tools/update_cui.py <upstream-commit>, which rebases the fork's branch dfm-rtl-input onto that commit, pushes it "
-    "and writes cmake/cui-pin.cmake.")
+    "src/cui_textedit.c). Run: python tools/update_cui.py and check any FETCHCONTENT_SOURCE_DIR_CUI override.")
 endif()
+
+# Dio creates opaque windows. Only CUI's opt-in backdrop presenter needs DirectComposition.
+set_source_files_properties("${cui_SOURCE_DIR}/src/platform/cui_win32_composition.c"
+  TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(cui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/cui_opaque.c")
+target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src/platform")
 
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
