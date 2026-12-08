@@ -31,6 +31,7 @@
 #include "update.h"
 #include "folderview.h"
 #include "views.h"
+#include "quicklook.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -711,6 +712,33 @@ static void mouse_nav(void) {
     nav_n = 0;
 }
 
+/* Space previews the item under the cursor in QuickLook when QuickLook runs, as it does in Explorer; without QuickLook,
+ * Space keeps its old meaning. Once Space has previewed, moving the cursor moves the preview along (QuickLook ignores
+ * that while its window is closed). */
+static bool previewed;
+static char preview_path[FS_PATH_MAX];
+
+static bool cursor_path(char *out, size_t cap) {
+    if (A.cursor < 0 || A.cursor >= A.vis_n || A.loc == LOC_TRASH || (app_item(A.cursor)->flags & FS_INCOMING)) return false;
+    app_path_of(A.cursor, out, cap);
+    return out[0] != 0;
+}
+
+static void space_preview(cui_ctx *ui) {
+    char p[FS_PATH_MAX];
+    if (!cui_key_pressed(ui, CUI_KEY_SPACE) || cui_key_mods(ui) || !cursor_path(p, sizeof p) || !quicklook_toggle(p)) return;
+    ui_menu_eat_activation();   /* the focused item must not take the Space too */
+    previewed = true;
+    snprintf(preview_path, sizeof preview_path, "%s", p);
+}
+
+static void preview_follow_cursor(void) {
+    char p[FS_PATH_MAX];
+    if (!previewed || !cursor_path(p, sizeof p) || !strcmp(p, preview_path)) return;
+    snprintf(preview_path, sizeof preview_path, "%s", p);
+    quicklook_switch(p);
+}
+
 static void global_keys(void) {
     path_key = false;
     cui_ctx *ui = A.ui;
@@ -739,6 +767,7 @@ static void global_keys(void) {
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE) && A.search_open) app_set_search_open(false);
         return;
     }
+    space_preview(ui);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_A)) app_select_all();
     act_keys(delete_mods);
     if (act_modal_open()) return;
@@ -955,6 +984,7 @@ static void frame(void) {
     ui_update_frame();
     typed_letters();
     ui_tree_after_frame();
+    preview_follow_cursor();
     dnd_frame_end();
     field_keys = cui_wants_keyboard(ui) || path_key;
     ui_popup_tooltips(ui);
