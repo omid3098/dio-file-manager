@@ -133,6 +133,11 @@ void ui_scroll_jump(const char *id, float y);        /* set offset and target at
 bool ui_wheel_scrolling(void);                        /* wheel input is scrolling this frame */
 void ui_push_alpha(float a);                          /* draw everything until ui_pop_alpha at this opacity */
 void ui_pop_alpha(void);
+float ui_current_alpha(void);                         /* current effective transform opacity */
+void ui_push_abs_alpha(float a);                      /* draw until ui_pop_alpha at exact opacity a */
+int ui_snap_y_px(float y, float *out_y);              /* snap logical y to nearest device pixel; writes snapped logical y */
+void ui_push_clip_px_y(int y0, int y1);               /* intersect clip stack with device-pixel rows [y0, y1) (pop with cui_pop_clip) */
+void ui_draw_corner_spandrel(cui_ctx *ui, float cx, float cy, float rx, float ry, cui_color col, float eff_a);
 void ui_node_opacity(float o);                        /* the open container's opacity */
 void ui_overlay_set(void (*fn)(cui_ctx *ui, cui_rect view, cui_vec2 scroll));   /* paint over the file view's scroll area, this frame */
 void app_load_view(void);
@@ -279,7 +284,7 @@ void act_reselect(const char *name);
 /* ui_ctxmenu.c */
 void ui_anchor_passthrough(cui_ctx *ui);
 void ui_window_callback(cui_app *app, void (*frame)(cui_ctx *, void *), void *user);
-bool ui_window_screenshot(cui_app *app, const char *path);
+bool ui_window_screenshot(cui_app *app, const char *path, bool raw);
 cui_rect ctxmenu_row_rect(cui_ctx *ui);
 bool ctxmenu_row_hovered(cui_ctx *ui);       /* call immediately after cui_data_grid_row */
 bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here);
