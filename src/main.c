@@ -462,7 +462,9 @@ const char *app_loc_key(void) {
 }
 
 static void load_entry(const char *entry) {
-    ui_zoom_leave();
+    bool navigating = entry && (entry[0] == '@' ? A.loc != entry[1] - '0' :
+                                A.loc != LOC_FOLDER || _stricmp(A.path, entry) != 0);
+    if (navigating) ui_zoom_leave();
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
     quiet_cleanup();
@@ -474,23 +476,21 @@ static void load_entry(const char *entry) {
     A.load_t = cui_time(A.ui); A.skel_shown = false; A.skel_frames = 0;
     A.list_seen = false; A.vis_n = 0; A.sel_n = 0; A.cursor = A.anchor = -1; A.reset_scroll = true;
     A.search[0] = 0; A.search_open = false; A.sidebar_open = false;
-    if (entry[0] == '@') {
-        A.loc = entry[1] - '0';
-        A.path[0] = 0;
-    } else {
-        A.loc = LOC_FOLDER;
-        snprintf(A.path, sizeof A.path, "%s", entry);
-    }
-    ui_crash_note(CR_NAV, 0, 0);
-    if (A.loc == LOC_FRESH) {
-        A.sort_key = FS_SORT_MODIFIED;
-        A.sort_desc = true;
-        app_apply_folder_view(NULL);
-    } else if (A.loc == LOC_OTHER) {
-        app_apply_folder_view(NULL);
-    } else {
+    if (navigating) {
+        if (entry[0] == '@') {
+            A.loc = entry[1] - '0';
+            A.path[0] = 0;
+        } else {
+            A.loc = LOC_FOLDER;
+            snprintf(A.path, sizeof A.path, "%s", entry);
+        }
+        if (A.loc == LOC_FRESH) {
+            A.sort_key = FS_SORT_MODIFIED;
+            A.sort_desc = true;
+        }
         app_apply_folder_view(app_loc_key());
     }
+    ui_crash_note(CR_NAV, 0, 0);
     fresh_set_open(A.loc == LOC_FRESH);
     if (A.loc == LOC_RECENT) A.list = fs_list_start_virtual(FS_V_RECENT, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_STARRED) A.list = fs_list_start_virtual(FS_V_STARRED, A.sort_key, A.sort_desc);
@@ -549,8 +549,7 @@ void app_forward(void) { go_hist(A.hist_pos + 1); }
 void app_reload(void) {
     ui_file_icons_invalidate();
     if (A.searching) { fsearch_refresh(); fsearch_changed(); return; }
-    if (A.loc == LOC_FOLDER) load_entry(A.path);
-    else if (A.loc != LOC_OTHER) { char e[3] = { '@', (char)('0' + A.loc), 0 }; load_entry(e); }
+    if (A.loc != LOC_OTHER) load_entry(NULL);
 }
 
 /* ---- a quiet reload: the folder shows new files while a copy runs, and the selection and scroll stay ---- */
@@ -715,7 +714,11 @@ static void global_keys(void) {
     cui_ctx *ui = A.ui;
     if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
     mouse_nav();
-    if (ui_popup_open_any(ui) || ui_growth_open()) { ui_zoom_keys(); return; }   /* menus own navigation, activation and typing */
+    if (ui_popup_open_any(ui) || ui_growth_open()) {   /* menus own navigation, activation and typing */
+        if (cui_key_pressed(ui, CUI_KEY_F5) && ui_view_options_open()) app_reload();
+        ui_zoom_keys();
+        return;
+    }
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
      * drawn, so before the fields only the last frame knows. Asking CUI here always said no: Enter in the path

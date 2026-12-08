@@ -125,7 +125,7 @@ void app_set_slider_zoom(float v, bool dragging) {
     ui_crash_note(CR_VIEW_CFG, (uint16_t)(v * 100), 0);
     glide.on = false;
     /* A saved-view footer can move the slider while the pointer holds it. */
-    drag_dirty = true;
+    drag_dirty = app_loc_key() != NULL;
     set_value(v, false);
 }
 
@@ -135,9 +135,8 @@ static void commit_drag(void) {
 }
 
 void ui_zoom_leave(void) {
-    if (!drag_dirty) return;
-    cui_popover_close(A.ui, "view-options");
-    commit_drag();
+    if (ui_view_options_open()) cui_popover_close(A.ui, "view-options");
+    if (drag_dirty) commit_drag();
 }
 
 static void glide_step(void) {

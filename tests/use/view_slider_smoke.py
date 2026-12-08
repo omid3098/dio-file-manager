@@ -7,6 +7,7 @@ import sys
 import time
 from unittest.mock import patch
 
+sys.dont_write_bytecode = True
 os.environ.setdefault('DFM_USE_WORK', str(Path(__file__).resolve().parents[2] / '.agent-work/use-checks/view-slider'))
 import loading_smoke as loading
 
@@ -210,6 +211,100 @@ def exits(folder, other):
         a.close()
 
 
+def reload_drag(folder, other):
+    a = base.App('reload-drag', folder, 'saved', extra=('--size', '1120x720'))
+    try:
+        before = open_options(a)
+        track = before['slider']
+        pointer(a, track, 3, 0x201)
+        held = pointer(a, track, 4, 0x200)
+        flaps = a.flaps
+        a.key(0x74)  # F5
+        a.until('F5 did not reload the folder', lambda: (s := a.snap())['loads'] > held['loads'] and s['state'] == 1)
+        reloaded = a.snap()
+        if a.flaps != flaps:
+            raise base.FlapInterrupted()
+        assert reloaded['popups'] == 1 and reloaded['path'] == str(folder), reloaded['popups']
+        moved = pointer(a, track, 4.5, 0x200)
+        delta = stable(before, [held, reloaded, moved])
+        assert reloaded['zv'] == held['zv'] and abs(moved['zv'] - 4.5) < .02, (held['zv'], reloaded['zv'], moved['zv'])
+        released = pointer(a, track, 4.5, 0x202)
+        assert released['view_own'] and released['view_diff_default']
+        a.restart()
+        saved = a.snap()['zv']
+        assert abs(saved - moved['zv']) <= .0005, (saved, moved['zv'])
+
+        a.path(other)
+        a.path(folder)
+        track = open_options(a)['slider']
+        pointer(a, track, saved, 0x201)
+        outgoing = pointer(a, track, 3.5, 0x200)['zv']
+        a.key(0xA6)  # The first Back closes View Options. The next one changes folders.
+        assert not a.snap()['popups'] and a.snap()['path'] == str(folder)
+        a.key(0xA6)
+        destination = a.wait_ready()
+        assert destination['path'] == str(other) and destination['zv'] == 3 and not destination['popups']
+        pointer(a, track, 3.5, 0x202)
+        a.key(0xA7)
+        returned = a.wait_ready()
+        assert returned['path'] == str(folder) and returned['zv'] == outgoing, returned['zv']
+        print(f'A1: reloads +{reloaded["loads"] - held["loads"]}, slider/mode y deltas {delta}, '
+              f'zoom {held["zv"]} -> {reloaded["zv"]} -> {moved["zv"]}, saved {saved}, '
+              f'navigation {outgoing} -> {destination["zv"]} -> {returned["zv"]}', flush=True)
+    finally:
+        a.close()
+
+
+def keyless_drag(folder):
+    cfg = WORK / 'appdata' / 'dio-file-manager'
+
+    def saved_views():
+        return {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in
+                (cfg / 'view.txt', cfg / 'folder-views.txt') if p.exists()}
+
+    saved = saved_views()
+    with patch.dict(os.environ, DFM_TEST_FRESH_ONLY=str(folder)):
+        a = base.App('keyless-drag', folder, 'saved', extra=('--loc', 'fresh', '--size', '1120x720'))
+    try:
+        a.until('Just Made did not start watching', lambda: a.snap()['fresh_running'])
+        before = open_options(a)
+        assert before['loc'] == 5 and not before['view_own'] and not before['view_diff_default']
+        track = before['slider']
+        pointer(a, track, before['zv'], 0x201)
+        held = pointer(a, track, 3.8, 0x200)
+        flaps = a.flaps
+        (folder / 'arrival.txt').write_text('new file', encoding='utf-8')
+        a.until('Just Made did not reload for the new file',
+                lambda: (s := a.snap())['loads'] > held['loads'] and s['state'] == 1 and s['count'] == 1, 12)
+        reloaded = a.snap()
+        if a.flaps != flaps:
+            raise base.FlapInterrupted()
+        assert reloaded['popups'] == 1 and reloaded['loc'] == 5, reloaded['popups']
+        moved = pointer(a, track, 4.5, 0x200)
+        delta = stable(before, [held, reloaded, moved])
+        assert reloaded['zv'] == held['zv'] and abs(moved['zv'] - 4.5) < .02, (held['zv'], reloaded['zv'], moved['zv'])
+        released = pointer(a, track, 4.5, 0x202)
+        assert released['popups'] == 1 and not released['view_own'] and not released['view_diff_default']
+        a.key(27)
+        x, y, w, h = next(row['r'] for row in a.snap()['sbrows'] if row['key'] == 'other')
+        a.click(x + w / 2, y + h / 2)
+        before = open_options(a)
+        assert before['loc'] == 4 and not before['view_own'] and not before['view_diff_default']
+        track = before['slider']
+        pointer(a, track, before['zv'], 0x201)
+        other = pointer(a, track, 2.8, 0x200)
+        other_delta = stable(before, [other])
+        assert abs(other['zv'] - 2.8) < .02, other['zv']
+        released = pointer(a, track, 2.8, 0x202)
+        assert released['popups'] == 1 and not released['view_own'] and not released['view_diff_default']
+    finally:
+        a.close()
+    assert saved_views() == saved, 'A location without a saved view wrote view settings'
+    print(f'S1: Just Made reloads +{reloaded["loads"] - held["loads"]}, slider/mode y deltas {delta}, '
+          f'zoom {held["zv"]} -> {reloaded["zv"]} -> {moved["zv"]}, Other Locations y deltas {other_delta}, '
+          f'zoom {before["zv"]} -> {other["zv"]}, 0 view settings writes', flush=True)
+
+
 def inside():
     SHOTS.mkdir(parents=True, exist_ok=True)
     fixtures = WORK / 'fixtures' / str(time.time_ns())
@@ -224,6 +319,7 @@ def inside():
         for attempt in range(3):
             try:
                 run(fixture(name if not attempt else f'{name}-retry-{attempt}'), *args)
+                print(f'{name}: PASS', flush=True)
                 return
             except base.FlapInterrupted:
                 print(f'{name}: Windows interrupted capture on attempt {attempt + 1}', flush=True)
@@ -237,6 +333,8 @@ def inside():
     for width, height in ((1120, 460), (600, 480)):
         check(f'{width}x{height}', footer_drag, 'dark', width, height)
     check('exit', exits, fixture('other'))
+    check('reload-drag', reload_drag, fixture('reload-other'))
+    check('keyless-drag', keyless_drag)
 
 
 def main():
