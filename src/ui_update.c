@@ -40,6 +40,7 @@ void ui_update_footer(void) {
     footer = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
     cui_vec2 m = cui_mouse_pos(ui);
     bool cue = S.attention || S.state == UP_READY;
+    if (!cue) return;   /* the version is shown beside Check for Updates in the main menu; the foot only offers an update */
     bool hover = ui->mouse_inside && ui->hot_layer == ui->current_layer && !act_modal_open() && !ui_popup_open_any(ui) && m.x >= footer.x && m.y >= footer.y && m.x < footer.x + footer.w && m.y < footer.y + footer.h;
     cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
         /* Local identities are longer; while an offer exists the release tag carries the version. */
