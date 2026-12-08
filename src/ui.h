@@ -109,7 +109,7 @@ void app_reload_quiet(void);   /* relist the folder, keeping selection and scrol
 void app_reload_after_job(void);   /* a copy or move ended: the open folder is listed again quietly, once the running listing is done */
 void app_set_view(int view);
 void app_set_zoom(int stop);                /* jump to a stop (no glide) */
-void app_set_zoomv(float v, bool glide);   /* the continuous value; glide eases there in 150 ms */
+void app_set_slider_zoom(float v, bool dragging);
 void app_set_sort(int key, bool desc);      /* update sort for the current location and re-sort */
 void app_apply_folder_view(const char *loc_key);   /* load the saved/inherited view and sort for a location */
 void app_cli_view(int view);                /* --view grid|list startup override (not written to disk) */
@@ -145,6 +145,7 @@ void app_flush_view(void);
 void app_set_sidebar_w(int w);              /* clamps to 180..400 and saves with the view */
 void ui_zoom_keys(void);
 void ui_zoom_tick(void);                   /* once per frame, before the layout */
+void ui_zoom_leave(void);                  /* commit any drag before changing the location */
 float app_zoom_wheel(void);
 bool ui_view_options_open(void);
 void ui_popup_tooltips(cui_ctx *ui);
@@ -178,7 +179,6 @@ void ui_delete_prompt_started(cui_ctx *ui);
 bool ui_delete_prompt(cui_ctx *ui, const char *title, bool *open, bool focus_delete, cui_rect buttons[2]);
 const char *ui_delete_prompt_title(cui_ctx *ui);
 bool act_safe_to_restart(void);
-bool ui_ghost_renaming(void);
 void ui_update_open(void);
 bool ui_update_is_open(void);
 void ui_update_frame(void);
@@ -207,41 +207,16 @@ void act_dismiss_popups(void);              /* a side-button press closed the po
 void act_job_button(void);                  /* header: running-job ring and its popover */
 void act_frame(void);                       /* inside the content stack: popovers, dialogs, job polling */
 void act_list_ready(void);
-void act_rename_edit(const char *old_name, const char *suggestion);   /* the rename box opens on a suggested name (a click on a grey name) */
-/* ui_ghost.c: agent names */
-struct agent_job;
-void ui_agent_deadline(const struct agent_job *job);
-void ui_ghost_frame(void);                  /* inside the content stack: the bar, the picker, runs, accept, undo */
-void ui_ghost_keys(void);                   /* Ctrl+Shift+R, Tab, Esc, Ctrl+Z */
-void ui_ghost_why(void);                    /* Why is this here? for the one selected item (the "?" key, the item menu, the offer) */
-void ui_ghost_suggest(void);                /* Suggest names for the selection (opens the picker the first time) */
-bool ui_ghost_active(void);                 /* suggestions are on screen (the grid cells are a line taller) */
-const char *ui_ghost_for(const char *name); /* the grey name under this one, or NULL */
-bool ui_ghost_hit(const char *name, cui_rect r);   /* a paint routine drew the grey name in r: a click on it edits it */
-void ui_ghost_menu_label(char *out, size_t cap);
-void ui_ghost_f2(const char *path, const char *name);   /* F2 on one file: may start a suggestion */
-const char *ui_ghost_f2_text(const char *path, bool *busy);
-bool ui_ghost_bar_at(float x, float y);     /* the pointer is on the bar */
-bool ui_ghost_took_undo(void);            /* this frame's Ctrl+Z went to the rename undo: the Trash undo stays out */
-bool ui_ghost_f2_tab(void);                 /* the F2 box: a Tab took the suggestion */
-bool ui_ghost_grab_tab(void);               /* the window procedure asks on each Tab press: true = Ghost names takes it (CUI would turn it into a focus move) */
-void ui_ghost_snapshot(FILE *f);
-void act_trash_selection(void);            /* ui_actions.c: Move to Trash for the selection, as the Delete key does */
-void ui_ghost_shutdown(void);
-void ui_what_start(void);
-void ui_what_frame(void);
-void ui_what_snapshot(FILE *f);
-void ui_what_shutdown(void);
-bool ctxmenu_submenu_begin(cui_ctx *ui, const char *label);
 enum ctxmenu_pick { CTXMENU_NONE, CTXMENU_MOUSE, CTXMENU_KEYBOARD };
 enum ctxmenu_pick ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *opts);
+enum ctxmenu_pick ui_cmi(const char *label, const char *icon, const char *shortcut, bool disabled);
+int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur);
+void ui_snap_rect(FILE *f, const char *key, cui_rect r);
 cui_rect ctxmenu_last_rect(void);
 #define ctxmenu_item(ui, label, ...) ctxmenu_item_ex((ui), (label), &(cui_menu_item_opts){__VA_ARGS__})
 void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags, POINT point);
 void ctxmenu_shell_items(bool direct);
 void ctxmenu_shell_more(void);
-void ui_ghost_drop(void);                  /* drops suggested names that wait for Accept (nothing was renamed) */
-void ui_ghost_pick(void (*after)(void));   /* opens the agent picker; after a choice, after() starts (Suggest names when NULL) */
 void act_rename(void);
 void act_new_folder(void);
 void act_open_terminal(void);               /* starts the terminal on a worker: the window never waits for a process start */
@@ -265,7 +240,7 @@ void views_ask_delete(bool keyboard);
 void views_ask_empty(void);
 enum ctx_act {
     CTX_NONE, CTX_OPEN, CTX_OPEN_WITH, CTX_COMPARE, CTX_OPEN_FILE_LOC, CTX_OPEN_ITEM_LOC,
-    CTX_CUT, CTX_COPY, CTX_RENAME, CTX_AI_SUGGEST, CTX_AI_WHAT, CTX_AI_WHY, CTX_TRASH,
+    CTX_CUT, CTX_COPY, CTX_RENAME, CTX_TRASH,
     CTX_REMOVE_RECENT, CTX_STAR, CTX_ADD_SIDEBAR, CTX_COPY_PATH, CTX_PROPS,
     CTX_SELECT_ALL, CTX_NEW_FOLDER, CTX_PASTE, CTX_TERMINAL, CTX_FRESH_TRASH,
     CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY
@@ -446,6 +421,18 @@ bool ui_state_view(const char *icon, const char *title, const char *detail, cons
 void ui_loading_shapes(float alpha);        /* the placeholder shapes of the current view, at an opacity */
 void ui_loading_view(void);                 /* a listing running 200 ms or more: placeholder shapes in the current view's form */
 void ui_loading_frame_begin(void);          /* start of every frame */
+void ui_radar_spinner(cui_ctx *ui, float size);
+bool ui_job_end_mark(cui_ctx *ui, const char *id_str, cui_status status);
+void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger);
+bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger, bool *show_pct);
+bool ui_checkbox(cui_ctx *ui, const char *label, bool *value);
+bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled);
+bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color);
+void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap);
+void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap);
+#define ui_box_s(ui, dir, w, h, gap) CUI__SCOPE(ui_box_begin((ui), (dir), (w), (h), (gap)), cui_box_end(ui))
+void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int *first, int *last);
+void ui_vlist_end(cui_ctx *ui);
 void ui_status_pill(void);
 void ui_toast_snapshot(FILE *f);         /* test state: "toast_rect" (all toasts together), "pill_rect" and the window size, as JSON members */
 const char *ui_pill_text(void);             /* test state: the pill's text of the last frame */

@@ -167,6 +167,7 @@ static struct {
     bool test;
     IDropTargetHelper *th;
     IDragSourceHelper *sh;
+    bool th_tried, sh_tried;
     IDropTarget target;
     int press; cui_vec2 press_at;       /* an item the left button went down on (icon or name), and where */
     bool drag_posted;
@@ -186,7 +187,7 @@ static struct {
     IDataObject *test_obj;
     int drops, drags; DWORD last_effect, last_preferred; int last_n; char last_dest[FS_PATH_MAX]; bool last_move;
     char **drag_paths; size_t drag_n; char **drag_back; size_t drag_back_n;
-} D = { .press = -1, .item = -1, .drawn_item = -1, .frame_hover = -1 };
+} D;
 
 bool dnd_active(void) { return D.session; }
 
@@ -433,6 +434,10 @@ static HRESULT STDMETHODCALLTYPE dt_enter(IDropTarget *t, IDataObject *d, DWORD 
     int x, y;
     to_client(pt, &x, &y);
     if (!session_begin(d)) { *effect = DROPEFFECT_NONE; return S_OK; }
+    if (!D.th && !D.th_tried) {
+        D.th_tried = true;
+        CoCreateInstance(&DFM_CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &DFM_IID_IDropTargetHelper, (void **)&D.th);
+    }
     if (D.th) { POINT p = { pt.x, pt.y }; IDropTargetHelper_DragEnter(D.th, D.hwnd, d, &p, *effect); }
     *effect = session_over(x, y, keys, *effect);
     return S_OK;
@@ -580,6 +585,10 @@ void dnd_run(void) {
         IDataObject_Release(d);
         return;
     }
+    if (!D.sh && !D.sh_tried) {
+        D.sh_tried = true;
+        CoCreateInstance(&DFM_CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &DFM_IID_IDragSourceHelper, (void **)&D.sh);
+    }
     if (D.sh) {
         SIZE sz;
         HBITMAP bm = drag_bitmap(paths[0], n, &sz);
@@ -602,10 +611,9 @@ void dnd_run(void) {
 /* ---- setup ---- */
 
 void dnd_init(void *hwnd, bool test_mode) {
+    D.press = D.item = D.drawn_item = D.frame_hover = -1;
     D.hwnd = (HWND)hwnd; D.test = test_mode;
     D.target.lpVtbl = &target_vtbl;
-    CoCreateInstance(&DFM_CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &DFM_IID_IDropTargetHelper, (void **)&D.th);
-    CoCreateInstance(&DFM_CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &DFM_IID_IDragSourceHelper, (void **)&D.sh);
     DragAcceptFiles(D.hwnd, FALSE);   /* CUI asked for WM_DROPFILES: the OLE target takes every drop instead */
     RegisterDragDrop(D.hwnd, &D.target);
 }
@@ -614,7 +622,7 @@ void dnd_shutdown(void) {
     if (D.hwnd) RevokeDragDrop(D.hwnd);
     if (D.th) IDropTargetHelper_Release(D.th);
     if (D.sh) IDragSourceHelper_Release(D.sh);
-    D.th = NULL; D.sh = NULL;
+    D.th = NULL; D.sh = NULL; D.th_tried = D.sh_tried = false;
     if (D.test_obj) { IDataObject_Release(D.test_obj); D.test_obj = NULL; }
     act_free_paths(D.src, D.src_n); D.src = NULL; D.src_n = 0;
     act_free_paths(D.drag_paths, D.drag_n); act_free_paths(D.drag_back, D.drag_back_n);

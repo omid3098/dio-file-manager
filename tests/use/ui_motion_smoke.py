@@ -326,93 +326,6 @@ def strip_image(a, directory, frame):
     return image
 
 
-def ghost_replays(folder):
-    import ghost_smoke
-    from PIL import ImageChops
-
-    sparse = folder / 'sparse'
-    sparse.mkdir(exist_ok=True)
-    (sparse / 'cache-x').mkdir(exist_ok=True)
-    name = 'IMG_4821.jpg'
-    (sparse / name).write_bytes(b'ghost test')
-    ghost_smoke.choose()
-    ghost_smoke.set_mode('why-safe')
-    captures = base.WORK / 'ghost-dismissals'
-    captures.mkdir(exist_ok=True)
-    arm = captures / 'arm'
-
-    with app('ghost-replays', sparse, DFM_TEST_AGENT=f'python -I "{ghost_smoke.STUB}"',
-             DFM_TEST_NO_AGENTS='1', DFM_STUB_MODE=ghost_smoke.MODE, DFM_STUB_PID=ghost_smoke.PID,
-             DFM_TEST_STRIP=captures, DFM_TEST_STRIP_RAW='1') as a:
-        def select(item):
-            a.cell(a.snap()['names'].index(item))
-
-        def why(s):
-            return s['ghost']['why']
-
-        def dismiss(s, rect, backdrop):
-            x, y, _, _ = s['ghost']['rects'][8]
-            scale = s['chrome']['scale']
-            crop = tuple(round(v * scale) for v in (x + 20, y + 10, x + 28, y + 16))
-            _, shown = a.picture()
-            original = backdrop.crop(crop)
-            assert ImageChops.difference(original, shown.crop(crop)).getbbox(), 'Probe misses the visible card'
-            point = midpoint(rect)
-            arm.touch()
-            try:
-                first, _ = click_first(a, lambda: a.press(point), point, lambda s: not s['selection'])
-                cleared = strip_image(a, captures, first[0]).crop(crop)
-            finally:
-                arm.unlink(missing_ok=True)
-            assert not ImageChops.difference(original, cleared).getbbox(), 'Card pixels remain on the dismissal frame'
-
-        select(name)
-        a.key(0x71)  # Explicit Rename loads the saved choice before passive offers.
-        a.key(27)
-        select('cache-x')
-        s = wait_state(a, lambda s: why(s)['state'] == 1 and why(s)['rects'][0][3],
-                       'Why offer did not appear', timeout=8)
-        point = midpoint(why(s)['rects'][0])
-        assert s['count'] <= s['cols'] and point[1] > s['row'][1] + s['row'][3], (
-            'Why offer must overlap empty grid space', s['row'], point)
-        a.click(s['vw'] - 65, s['vh'] / 2)
-        assert not a.snap()['selection']
-        _, backdrop = a.picture()
-        item = a.cell_xy(s['names'].index('cache-x'))
-        _, answer = click_first(a, lambda: a.press(item), point, lambda s: why(s)['state'] == 3, timeout=8)
-        assert answer['selection'] == ['cache-x'] and why(answer)['runs'] == 1
-        print('R1-2 first-frame Why offer kept cache-x selected and received one answer', flush=True)
-
-        s = wait_state(a, lambda s: why(s)['rects'][2][3], 'Why Done button did not lay out')
-        time.sleep(.15)
-        dismiss(s, why(s)['rects'][2], backdrop)
-
-        def suggest():
-            select(name)
-            a.key(ord('R'), (17, 16))
-            return wait_state(a, lambda s: s['ghost']['pairs'] and s['ghost']['rects'][2][3],
-                              'Ghost suggestions did not appear')
-
-        _, backdrop = a.picture()
-        s = suggest()
-        time.sleep(.15)
-        dismiss(s, s['ghost']['rects'][2], backdrop)
-        assert a.snap()['ghost']['result'] == 'dropped'
-        print('R1-5 Why Done and Ghost Drop removed pixels and hits on the dismissal frame', flush=True)
-
-        s = suggest()
-        a.click(*midpoint(s['ghost']['rects'][0]))
-        pick = wait_state(a, lambda s: s['popups'] == 1 and s['ghost']['rects'][4][3],
-                          'Ghost agent picker did not open')
-        a.press(midpoint(pick['ghost']['rects'][4]))
-        s = a.snap()
-        assert not s['popups'] and not s['ghost']['picking'], 'Model choice left the real popup open'
-        modified_key(a, ord('F'), (17,))
-        wait_state(a, lambda s: s['search'], 'Ctrl+F did not open Search after picking a model')
-        a.keys(())
-        print('R1-3 choosing a model closed the picker and Ctrl+F opened Search', flush=True)
-
-
 def job_ring_toggle(folder):
     files = folder / 'ring-fixture'
     target = files / 'target'
@@ -474,7 +387,6 @@ def breadcrumb_overflow(folder):
 def capture_strips(folder, output):
     from PIL import Image, ImageChops, ImageDraw
     from app_icons_smoke import center_rgb, icon_center
-    import ghost_smoke
 
     def metadata(path, **extra):
         with Image.open(path) as image:
@@ -607,7 +519,7 @@ def capture_strips(folder, output):
         return lambda: a.tap(39)
 
     def first_cascade(a, left=False):
-        action = cascade_action(a, 'AI', left)
+        action = cascade_action(a, 'More Options', left)
 
         def ready(s):
             levels = s['cascades']
@@ -647,17 +559,6 @@ def capture_strips(folder, output):
         a.press(midpoint(point))
         return lambda _: wait_state(a, ready, 'Surface stayed open on close')
 
-    def why(a):
-        names = a.snap()['names']
-        a.cell(names.index('copy.txt'))
-        a.key(0x71)  # Explicit Rename loads the saved agent choice before passive offers.
-        a.key(27)
-        a.cell(names.index('cache-x'))
-        wait_state(a, lambda s: s['ghost']['why']['state'] == 1, 'Why offer did not appear', timeout=8)
-        time.sleep(.14)  # let the offer settle before arming for the answer
-        a.keys((16,))
-        return lambda: a.tap(0xBF), lambda s: s['ghost']['why']['state'] == 3
-
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=base.ROOT, text=True,
                                      creationflags=subprocess.CREATE_NO_WINDOW).strip()
     baseline = {}
@@ -669,9 +570,10 @@ def capture_strips(folder, output):
     capture('narrow-sidebar-sheet', groups[1], light, '390x700', sidebar, sample_ms=(50, 100))
     capture('right-click', groups[2], dark, wide, context)
     shell = dict(DFM_TEST_SHELL_MENU='sibling-return')
-    capture('cascade', groups[2], dark, wide, first_cascade)
+    fixture_shell = dict(DFM_TEST_SHELL_MENU='fixture')
+    capture('cascade', groups[2], dark, wide, first_cascade, **fixture_shell)
     capture('sibling-switch', groups[2], dark, wide, sibling_switch, **shell)
-    capture('edge-flip', groups[2], light, '360x280', lambda a: first_cascade(a, left=True))
+    capture('edge-flip', groups[2], light, '360x280', lambda a: first_cascade(a, left=True), **fixture_shell)
     with (folder / 'larger-copy.txt').open('wb') as file:
         file.truncate(32 * 1024 * 1024)
     capture('file-operations', groups[3], light, wide, job, DFM_TEST_COPY_DELAY_MS=500)
@@ -683,15 +585,9 @@ def capture_strips(folder, output):
             lambda a, s: close_with(a, s['action_rects'][5], lambda s: not (s['act'] & 4)))
     capture('f2-rename', groups[4], dark, wide, lambda a: key(a, 0x71, lambda s: s['act'] & 1, True))
     capture('ctrl-f-search', groups[4], dark, wide, lambda a: key(a, ord('F'), lambda s: s['search'], mods=(17,)))
-    ghost_smoke.set_mode('why-safe')
-    ghost_smoke.choose()
-    (folder / 'cache-x').mkdir(exist_ok=True)
-    capture('why-card', groups[4], dark, wide, why,
-            DFM_TEST_AGENT=f'python -I "{ghost_smoke.STUB}"', DFM_TEST_NO_AGENTS='1',
-            DFM_STUB_MODE=ghost_smoke.MODE, DFM_STUB_PID=ghost_smoke.PID)
     for tag, prepare in (('menu', menu), ('view', view), ('context', context),
                          ('cascade', first_cascade), ('delete', delete)):
-        capture(f'reduced-{tag}', groups[5], dark, wide, prepare, reduced=True)
+        capture(f'reduced-{tag}', groups[5], dark, wide, prepare, reduced=True, **(fixture_shell if tag == 'cascade' else {}))
 
     strips = []
     for index, group in enumerate(groups, 1):
@@ -732,7 +628,6 @@ def inside(args):
         return 0
     if not args.slice_a:
         close_edges(folder)
-        ghost_replays(folder)
         job_ring_toggle(folder)
         breadcrumb_overflow(folder)
     context_and_view(folder)

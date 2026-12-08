@@ -179,16 +179,6 @@ bool resident_running(void) {
     return m != NULL;
 }
 
-void resident_start(const wchar_t *launcher, const wchar_t *extra) {
-    wchar_t cmd[1200], sys[MAX_PATH];
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi;
-    if (in_resident || resident_running()) return;
-    command_text(cmd, launcher, extra);
-    GetSystemDirectoryW(sys, MAX_PATH);   /* it never holds a folder of ours open */
-    if (CreateProcessW(launcher, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, sys, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
-}
-
 static HWND resident_window(void) {
     wchar_t title[300];
     object_name(title, 300, L"DioFmResident");
@@ -198,11 +188,37 @@ static HWND resident_window(void) {
 bool resident_on_desktop(void) { return resident_window() != NULL; }
 
 /* Send the process one of our messages and wait for its answer (1 or 0); -1 when it is not there or does not answer. */
-static int ask_process(UINT msg) {
+static int ask_process_ms(UINT msg, UINT timeout_ms) {
     HWND w = resident_window();
     DWORD_PTR r = 0;
-    if (!w || !SendMessageTimeoutW(w, msg, 0, 0, SMTO_ABORTIFHUNG, 3000, &r)) return -1;
+    if (!w || !SendMessageTimeoutW(w, msg, 0, 0, SMTO_ABORTIFHUNG, timeout_ms, &r)) return -1;
     return (int)r;
+}
+
+static int ask_process(UINT msg) { return ask_process_ms(msg, 3000); }
+
+void resident_start(const wchar_t *launcher, const wchar_t *extra) {
+    wchar_t cmd[1200], sys[MAX_PATH];
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (in_resident || resident_running()) return;
+    command_text(cmd, launcher, extra);
+    GetSystemDirectoryW(sys, MAX_PATH);   /* it never holds a folder of ours open */
+    if (CreateProcessW(launcher, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, sys, &si, &pi)) {
+        ULONGLONG deadline = GetTickCount64() + 1000;
+        for (;;) {
+            ULONGLONG now = GetTickCount64();
+            if (now >= deadline) break;
+            if (ask_process_ms(WM_NULL, (UINT)(deadline - now)) >= 0) break;
+            now = GetTickCount64();
+            if (now >= deadline) break;
+            DWORD step = (DWORD)(deadline - now);
+            if (step > 10) step = 10;
+            if (WaitForSingleObject(pi.hProcess, step) != WAIT_TIMEOUT) break;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
 }
 
 /* The bridge ends when the Explorer that was running at turn-off ends: the new Explorer registers its hotkeys while it

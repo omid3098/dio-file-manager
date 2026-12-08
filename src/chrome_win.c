@@ -15,7 +15,7 @@ __declspec(dllimport) HRESULT WINAPI DwmSetWindowAttribute(HWND, DWORD, LPCVOID,
 enum { NODRAG_MAX = 48, BTN_MIN = 0, BTN_MAX = 1, BTN_CLOSE = 2 };
 
 static struct {
-    bool active;                    /* the window has the focus; dims the header's icons when not */
+    bool inactive;                  /* the window lacks focus; dims the header's icons */
     bool installed;
     int min_w, min_h;               /* logical minimum size of the client */
     cui_rect nodrag[NODRAG_MAX];    /* header controls from the last frame, in points */
@@ -27,7 +27,7 @@ static struct {
     bool maximized;
     unsigned border_rgb;            /* the border colour last handed to Windows, and the result of that call */
     long border_hr;
-} C = { .active = true };
+} C;
 
 static UINT (WINAPI *p_dpi)(HWND);
 static int (WINAPI *p_metric)(int, UINT);
@@ -85,8 +85,8 @@ void chrome_init(void *hwnd, int client_w, int client_h, int min_w, int min_h) {
     SetWindowPos(h, NULL, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-void chrome_set_active(bool active) { C.active = active; if (A.ui) cui_request_redraw(A.ui); }
-bool chrome_is_active(void) { return C.active; }
+void chrome_set_active(bool active) { C.inactive = !active; if (A.ui) cui_request_redraw(A.ui); }
+bool chrome_is_active(void) { return !C.inactive; }
 
 /* The border Windows draws around the window: our hairline, so no Windows grey shows, also when inactive. */
 void chrome_set_theme(bool dark) {
@@ -111,7 +111,7 @@ void chrome_nodrag(cui_rect r) {
 void chrome_nodrag_last(void) { chrome_nodrag(cui_last_rect(A.ui)); }
 
 cui_color chrome_icon_color(void) {
-    if (C.active) return (cui_color){ 0, 0, 0, 0 };
+    if (!C.inactive) return (cui_color){ 0, 0, 0, 0 };
     return CUI_COLOR_TEXT_MUTED;
 }
 
@@ -275,7 +275,7 @@ void chrome_window_buttons(void) {
     cui_row(ui, .height = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
         for (int i = 0; i < 3; i++) {
             wb_paint p = { i, C.hover[i] || (i == BTN_MAX && C.nc_hover), C.pressed[i] || (i == BTN_MAX && C.nc_pressed),
-                           C.active, C.maximized };
+                           !C.inactive, C.maximized };
             cui_canvas_result res = cui_canvas(ui, ids[i], CUI_PX(24), CUI_PX(24), paint_wb, &p, sizeof p);
             C.btn[i] = res.rect;
             if (res.hovered != C.hover[i] || res.pressed != C.pressed[i]) cui_request_redraw(ui);
@@ -292,7 +292,7 @@ void chrome_window_buttons(void) {
 /* A pane-coloured veil over a header icon that has no colour option (the main menu button). Clicks go through it. */
 static void paint_veil(cui_ctx *ui, cui_rect r, void *user) {
     (void)user;
-    if (!C.active) cui_draw_rect(ui, r, CUI_CORNERS(8), cui_alpha(cui_color_of(ui, CUI_COLOR_BACKGROUND), 0.42f));
+    if (C.inactive) cui_draw_rect(ui, r, CUI_CORNERS(8), cui_alpha(cui_color_of(ui, CUI_COLOR_BACKGROUND), 0.42f));
 }
 
 void chrome_veil(void) {
@@ -309,11 +309,9 @@ void chrome_snapshot(FILE *f) {
     POINT o = { 0, 0 };
     ClientToScreen(h, &o);
     fprintf(f, ",\"chrome\":{\"active\":%d,\"maximized\":%d,\"scale\":%.4f,\"window\":[%ld,%ld,%ld,%ld],\"client\":[%ld,%ld,%ld,%ld],\"buttons\":[",
-            C.active, IsZoomed(h) != 0, scale_of(h), wr.left, wr.top, wr.right, wr.bottom, o.x, o.y, o.x + cr.right, o.y + cr.bottom);
-    for (int i = 0; i < 3; i++)
-        fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", C.btn[i].x, C.btn[i].y, C.btn[i].w, C.btn[i].h);
+            !C.inactive, IsZoomed(h) != 0, scale_of(h), wr.left, wr.top, wr.right, wr.bottom, o.x, o.y, o.x + cr.right, o.y + cr.bottom);
+    for (int i = 0; i < 3; i++) { if (i) fputc(',', f); ui_snap_rect(f, NULL, C.btn[i]); }
     fprintf(f, "],\"nodrag\":[");
-    for (int i = 0; i < C.nodrag_n; i++)
-        fprintf(f, "%s[%.2f,%.2f,%.2f,%.2f]", i ? "," : "", C.nodrag[i].x, C.nodrag[i].y, C.nodrag[i].w, C.nodrag[i].h);
+    for (int i = 0; i < C.nodrag_n; i++) { if (i) fputc(',', f); ui_snap_rect(f, NULL, C.nodrag[i]); }
     fprintf(f, "],\"border\":[%u,%u,%u],\"border_hr\":%ld,\"nc\":[%d,%d]}", (C.border_rgb >> 16) & 255, (C.border_rgb >> 8) & 255, C.border_rgb & 255, C.border_hr, C.nc_hover, C.nc_pressed);
 }

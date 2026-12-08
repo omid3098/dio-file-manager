@@ -59,12 +59,12 @@ void ui_crash_frame(void) {
     int action = 0;
     if (ui_motion_dialog_begin(ui, "Crash Report", &open, &(cui_dialog_opts){.width = 304,
         .description = "Saved on this PC. No file names or paths are included."})) {
-        cui_column(ui, .width = CUI_FILL, .gap = 8) {
-            cui_text(ui, summary, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = false);
-            cui_row(ui, .gap = 8) {
-                if (cui_button(ui, "Copy Report", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY)) action = 1; copy_rect = cui_last_rect(ui);
-                if (cui_button(ui, "Open File", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_SECONDARY)) action = 2; file_rect = cui_last_rect(ui);
-                if (cui_button(ui, "Dismiss", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) action = 3; dismiss_rect = cui_last_rect(ui);
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
+            ui_txt(ui, summary, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
+            ui_box_s(ui, CUI_ROW, CUI_FIT, CUI_FIT, 8) {
+                if (ui_btn(ui, "Copy Report", CUI_BUTTON_PRIMARY, CUI_SIZE_SM, false)) action = 1; copy_rect = cui_last_rect(ui);
+                if (ui_btn(ui, "Open File", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) action = 2; file_rect = cui_last_rect(ui);
+                if (ui_btn(ui, "Dismiss", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) action = 3; dismiss_rect = cui_last_rect(ui);
             }
         }
         bool copied = false;
@@ -72,18 +72,18 @@ void ui_crash_frame(void) {
         else if (action == 3) dismiss();
         ui_motion_dialog_end(ui, open);
         if (action == 1) {
-            if (copied) cui_toast(ui, "Crash report copied", .tone = CUI_TONE_SUCCESS, .duration = 4);
-            else cui_toast(ui, "Could not copy. Try again.", .tone = CUI_TONE_WARNING, .duration = 4);
+            if (copied) ui_toast_s("Crash report copied", NULL, CUI_TONE_SUCCESS, 4);
+            else ui_toast_s("Could not copy. Try again.", NULL, CUI_TONE_WARNING, 4);
         } else if (action == 2) {
             char path[FS_PATH_MAX];
-            if (!fs_w_to_u8(report.path, path, sizeof path) || FAILED(shell_open((HWND)A.hwnd, path))) cui_toast(ui, "Could not open the report", .tone = CUI_TONE_WARNING);
+            if (!fs_w_to_u8(report.path, path, sizeof path) || FAILED(shell_open((HWND)A.hwnd, path))) ui_toast_s("Could not open the report", NULL, CUI_TONE_WARNING, 0);
         }
     }
 }
 void ui_crash_snapshot(FILE *f) {
     fprintf(f, ",\"crash\":{\"available\":%d,\"open\":%d,\"toast\":%d,\"summary\":\"%s\"", available, open, toast >= 0, available ? summary : "");
     cui_rect rects[] = {copy_rect,file_rect,dismiss_rect}; const char *names[] = {"copy","open_file","dismiss"};
-    for (int i=0;i<3;i++) fprintf(f, ",\"%s\":[%.1f,%.1f,%.1f,%.1f]",names[i],rects[i].x,rects[i].y,rects[i].w,rects[i].h);
+    for (int i=0;i<3;i++) ui_snap_rect(f, names[i], rects[i]);
     fprintf(f,"}");
 }
 

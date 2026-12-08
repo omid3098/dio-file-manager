@@ -33,6 +33,7 @@ static void force_fresh(void) {
 }
 
 static struct { bool on; float from, to; double t0; } glide;
+static bool drag_dirty;
 #define GLIDE_S 0.15
 #define FADE_S 0.12
 
@@ -46,6 +47,14 @@ static void refresh_flags(const char *loc_key) {
     bool sdiff = !date_virtual && (A.sort_key != def.sort_key || A.sort_desc != def.sort_desc);
     A.view_own = r.own_view || r.own_sort;
     A.view_diff_default = vdiff || sdiff;
+}
+
+static void persist_view(float zv, float icon_v) {
+    const char *key = app_loc_key();
+    if (key) {
+        fv_set_view(key, zv, icon_v);
+        refresh_flags(key);
+    }
 }
 
 static void set_value(float v, bool persist) {
@@ -72,13 +81,7 @@ static void set_value(float v, bool persist) {
         }
     }
     force_fresh();
-    if (persist) {
-        const char *key = app_loc_key();
-        if (key) {
-            fv_set_view(key, A.zv, A.last_icon_v);
-            refresh_flags(key);
-        }
-    }
+    if (persist) persist_view(A.zv, A.last_icon_v);
 }
 
 bool app_zoom_busy(void) { return glide.on; }
@@ -100,7 +103,7 @@ float app_view_fade(void) {
     return 0.15f + 0.85f * (float)t;
 }
 
-void app_set_zoomv(float v, bool animate) {
+static void app_set_zoomv(float v, bool animate) {
     if (v < 0) v = 0;
     if (v > Z_COUNT - 1) v = Z_COUNT - 1;
     ui_crash_note(CR_VIEW_CFG, (uint16_t)(v * 100), (uint16_t)animate);
@@ -108,17 +111,32 @@ void app_set_zoomv(float v, bool animate) {
         if (fabsf(v - A.zv) < 0.0005f && !glide.on) return;
         glide.on = true; glide.from = A.zv; glide.to = v; glide.t0 = cui_time(A.ui);
         /* Persist the target stop now so navigating away mid-glide never saves an intermediate value. */
-        const char *key = app_loc_key();
-        if (key) {
-            float target_icon = v >= 1.5f ? (v < Z_SMALL ? (float)Z_SMALL : v) : A.last_icon_v;
-            fv_set_view(key, v, target_icon);
-            refresh_flags(key);
-        }
+        persist_view(v, v >= 1.5f ? (v < Z_SMALL ? (float)Z_SMALL : v) : A.last_icon_v);
         cui_request_redraw(A.ui);
         return;
     }
     glide.on = false;
     set_value(v, true);
+}
+
+void app_set_slider_zoom(float v, bool dragging) {
+    app_set_tree(false);
+    if (!dragging) { app_set_zoomv(v, false); return; }
+    ui_crash_note(CR_VIEW_CFG, (uint16_t)(v * 100), 0);
+    glide.on = false;
+    /* A saved-view footer can move the slider while the pointer holds it. */
+    drag_dirty = app_loc_key() != NULL;
+    set_value(v, false);
+}
+
+static void commit_drag(void) {
+    drag_dirty = false;
+    persist_view(A.zv, A.last_icon_v);
+}
+
+void ui_zoom_leave(void) {
+    if (ui_view_options_open()) cui_popover_close(A.ui, "view-options");
+    if (drag_dirty) commit_drag();
 }
 
 static void glide_step(void) {
@@ -131,6 +149,7 @@ static void glide_step(void) {
 }
 
 void ui_zoom_tick(void) {
+    if (drag_dirty && (!cui_mouse_down(A.ui, CUI_MOUSE_LEFT) || !ui_view_options_open())) commit_drag();
     glide_step();
     force_fresh();
 }
@@ -155,7 +174,7 @@ void app_load_view(void) {
     apply_state_quiet(fv_defaults());
 }
 
-void app_flush_view(void) { fv_flush(); }
+void app_flush_view(void) { if (drag_dirty) commit_drag(); fv_flush(); }
 
 void app_set_sidebar_w(int w) {
     if (w < SIDEBAR_W_MIN) w = SIDEBAR_W_MIN;
@@ -222,7 +241,7 @@ void app_set_view_as_default(void) {
     fv_state cur = { zv, iv, A.sort_key, A.sort_desc };
     fv_set_as_default(loc, cur);
     refresh_flags(loc);
-    cui_toast(A.ui, "Default view updated");
+    ui_toast_s("Default view updated", NULL, CUI_TONE_NEUTRAL, 0);
 }
 
 void app_reset_folder_view(void) {
@@ -264,7 +283,7 @@ static float next_stop(float v, int dir) {
 
 void ui_zoom_keys(void) {
     cui_ctx *ui = A.ui;
-    if (fv_take_save_error()) cui_toast(ui, "Could not save the view", .tone = CUI_TONE_WARNING);
+    if (fv_take_save_error()) ui_toast_s("Could not save the view", NULL, CUI_TONE_WARNING, 0);
     static float wheel;
     float dy = app_zoom_wheel();
     if (cui_wants_keyboard(ui) || act_modal_open() || ui_popup_open_any(ui) || ui_growth_open() ||

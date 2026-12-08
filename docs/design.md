@@ -20,9 +20,11 @@ Restart preserves the current place, safely quoted drive roots or spaced paths, 
 Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
 The v0.1.14 target is a shipping build with only the GitHub feed.
 
-The 819,200-byte executable cap remains unchanged. MinSizeRel uses whole-program optimization across the app and CUI.
+The working executable size budget is 299,999 bytes (under 300 KB; see "Size budget").
+MinSizeRel uses whole-program optimization across the app and CUI
+together with in-place W^X PE section compression (`tools/pack_pe.py` + `src/stub/stub.c`).
 Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
-only the existing Lucide icon font is embedded.
+only a 59-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
 
 ## Crash recovery and menus
 
@@ -270,15 +272,14 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   When it has gone, a sidebar button appears at the left of the
   content header and opens it as an overlay. Back, Forward and view options move from the header into a bottom bar
   (46 px, header colours): history on the left, the view-options button (view icon and chevron) on the right. Back and Forward are never in a menu.
-- **Overlay and chrome micro-motion:** menus, popovers, modal dialogs, the narrow sidebar sheet, the Search header swap and the Why/Ghost floating bar and card share one cubic ease-out (`1 - (1 - t)^3`) entrance-only motion helper (`ui_motion.h`) with hard `cui_time` deadline snapping, zero idle redraws once settled, strict `scale = 1.0` so rounded corners never distort, and `0 ms` instant dismissal (closed or superseded overlay roots are discarded before paint so zero ghost pixels linger over file icons or swallow clicks).
+- **Overlay and chrome micro-motion:** menus, popovers, modal dialogs, the narrow sidebar sheet and the Search header swap share one cubic ease-out (`1 - (1 - t)^3`) entrance-only motion helper (`ui_motion.h`) with hard `cui_time` deadline snapping, zero idle redraws once settled, strict `scale = 1.0` so rounded corners never distort, and `0 ms` instant dismissal (closed or superseded overlay roots are discarded before paint so zero ghost pixels linger over file icons or swallow clicks).
   Interactive hit targets stay at their final settled coordinates from frame 1 (rebuilt from settled layout rects and clips for translated entrances). High-floor starting opacity (`0.72`, `0.75` for child cascades) prevents bright icons from muddying panel text on frame 1:
   - Main Menu, View Options and File Operations popover: **120 ms**, ±5 pt Y from anchor edge, `0.72 -> 1.0` opacity.
-  - Right-click root menu, Rename/New Folder, What, Growth, Agent Picker and breadcrumb sibling-folder popovers: **115 ms**, ±4 pt Y, `0.72 -> 1.0` opacity.
+  - Right-click root menu, Rename/New Folder, Growth and breadcrumb sibling-folder popovers: **115 ms**, ±4 pt Y, `0.72 -> 1.0` opacity.
   - Child cascade submenus (depth 1–5): **95 ms**, ±4 pt X in the opening direction, `0.75 -> 1.0` opacity.
   - Modal dialogs (Delete, Conflict, Empty Trash, Update, Crash Report): **135 ms**, panel `+6 -> 0 pt` Y preserving user drag and `0.72 -> 1.0` opacity, scrim `0.0 -> 1.0` opacity.
   - Narrow sidebar sheet (`< 683 px`): **150 ms**, slide from left edge at `1.0` opacity with scrim `0.0 -> 1.0`.
   - Search header swap (`pathbar` <-> `searchfield`): **100 ms**, `0 pt` in-place `0.45 -> 1.0` fade so caret, IME and window-drag geometry never jitter (settled on cold startup).
-  - Why/Ghost floating bar and answer card: **130 ms**, `+6 -> 0 pt` Y rise, `0.72 -> 1.0` opacity on appearance and bar <-> card switches.
   Row hover, selection fill, keyboard cursor, drag-drop targets, slider drag and the existing 150 ms sidebar/grid/zoom motions and 120 ms view-mode fade stay untouched.
   Global reduced motion syncs Windows' `SPI_GETCLIENTAREAANIMATION` (including live `WM_SETTINGCHANGE`) and `DFM_TEST_ANIMATIONS=off` across CUI and app transitions so every motion snaps immediately; loading placeholders restore `!app_animations()` rather than clearing reduced motion.
 
@@ -330,7 +331,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   this app and Explorer both ways.
 - Delete moves to the Recycle Bin and shows a toast "“name” moved to Trash" with Undo.
   Shift+Delete deletes for ever after a confirm dialog.
-- Right click on an item: Open, Open With…, Cut, Copy, Rename, AI, Move to Trash, Star, Copy Path,
+- Right click on an item: Open, Open With…, Cut, Copy, Rename, Move to Trash, Star, Copy Path,
   More Options, Properties. Folders also offer Add to Sidebar. On the background: New Folder, Paste,
   Select All, Open in Terminal, More Options, Properties. More Options opens the installed Windows
   shell extensions, including 7-Zip, Send to, and (on a folder background) New. Standard commands
@@ -338,7 +339,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   More Options is available in real folders and on one real item in Recent, Starred or search, and hidden in Trash,
   Just Made and Other Locations. Shift + right click opens these extensions directly with extended commands,
   selecting an unselected item first in Grid, List, Details and Tree.
-  AI and shell extensions share Halo cascading menus, with a 120 ms hover dwell and 250 ms diagonal grace.
+  Shell extensions use Halo cascading menus, with a 120 ms hover dwell and 250 ms diagonal grace.
   Arrows skip disabled rows; Right or Enter opens a submenu, Left or Esc returns one level.
   Menus scroll vertically, ellipsize long shaped Persian labels, flip at the window edge and retain a reachable
   parent edge at 360x280. Children continue in the flipped direction while there is room. A stationary leaf hover
@@ -547,62 +548,6 @@ Budgets, each a check in `tests/use/compare_smoke.py` that fails over it (releas
 
 The Space delay is read at the end of the frame's drawing; the display adds at most one refresh after it.
 
-## Agent names (Ghost names)
-
-Omid's words (2026-11-17): «۸ و ۱۹ هم جالبه برای تغییر اسم فایلها. به اونی نیاز داریم که کاربر کار دستی کمتری انجام بده.» and
-«یه بار، هر جا خواستم عوض کنم». The file manager uses a coding agent that is already installed (Claude Code, Codex, Gemini CLI,
-Ollama); it ships none and asks for no key.
-
-- **Picking once.** The first time the feature is used and no agent is chosen, a popover opens from the chip of the bar (nothing
-  else appears first). It lists the agents found on this PC, each with its models; one that is not installed shows where to get
-  it. The choice (agent and model) is kept in `%APPDATA%\dio-file-manager\agent.txt` and never asked again. The chip on the bar
-  ("Claude Code · Haiku") opens the same popover any time to change it. With no agent installed the bar says so and shows the
-  download links; nothing else changes.
-- **Asking.** Select files (with none selected nothing happens; folders are skipped) and press Ctrl+Shift+R or use "AI > Suggest names" in the item menu. The agent
-  may only read: Claude Code gets `-p --tools Read --permission-mode dontAsk --disable-slash-commands --strict-mcp-config --safe-mode` (no hooks, plugins or servers of the user's own setup),
-  Codex a read-only sandbox that ignores its config file (so none of its MCP servers), Gemini plan mode. Text files send their first 1,500 bytes; pictures and PDFs are opened by the
-  agent itself. A run stops after 3 minutes. The window never waits for it (a job on its own thread; the prompt is written
-  from a second thread so neither pipe can stall).
-- **The bar.** One floating bar at the bottom left, the only focal element: sparkle, a status ("Reading 12 files…" or "12 names
-  suggested"), the chip, then Cancel while it runs or Accept all (primary) with Tab, and Drop with Esc. A press on the bar is
-  the bar's (never a selection box or a cleared selection).
-- **Ghosts.** The better name shows grey under (grid) or beside (list) the real name, which stays. Persian names start with a
-  left-to-right mark so the extension stays on the right. A suggestion equal to the old name is dropped.
-- **Accepting.** Tab (taken in the window procedure, because CUI turns every Tab into a focus move) or the button renames all
-  at once as one undoable batch; a toast "N files renamed · Undo" (Ctrl+Z) puts every old name back. Esc or Drop forgets the
-  suggestions; leaving the folder or starting a search does too. A file that was replaced after the suggestion (another file index, time or size) is skipped, also by Undo.
-- **Short names.** Omid (2026-11-17): «خیلی اسم‌های طولانی پیشنهاد میده. اسم فایل‌ها معمولاً نباید از چند کلمه بیشتر باشه و هرچی
-  کوتاهتر هم باشه بهتره.» The request asks for one to three words (four at most), no dates, numbers or filler unless the content
-  needs them. The app also enforces it, whatever the agent answers: a name keeps at most four words (split at spaces, hyphens and
-  underscores) and 40 characters before the extension, cut at a word end; one long word with no separator is cut at 40 characters.
-- **Safe names.** Every answer is cleaned: only the leaf, the characters Windows refuses replaced, device names avoided,
-  trailing dots and spaces cut, direction controls (U+202A–202E, U+2066–2069) dropped, the extension of the old name kept, and a number added before the extension when the name exists or another suggestion takes it. Nothing is
-  ever overwritten. A broken or empty answer shows a toast and changes nothing.
-- **F2.** On a file with a machine-made name (IMG_4821.jpg, Screenshot 2026-11-17 093012.png, a8f3c2e1.pdf, Untitled,
-  download (3).pdf) F2 also asks the agent for one name and shows it as a grey line under the field with "Tab"; Tab fills it.
-  A normal name (report-final.docx) never asks. F2 never opens the picker.
-- **Cost.** Before the first AI menu or command (including F2), no AI settings are read, agents detected, offers timed or jobs started. Test snapshots do not activate AI. CPU stays at 0.0 to 0.1 % of one core with suggestions on screen and while a run
-  goes. The window wakes at the timeout or when the job posts completion. The big state sits in zero-filled memory so it is
-  not in the exe
-  file; the feature added 29.7 KB to the exe (agent.c and ui_ghost.c code, 21 KB of it).
-
-## What is this
-
-Row 5, [issue #9](https://github.com/omid3098/dio-file-manager/issues/9), replaces About lines (#5, stopped). Right-click one file or folder and choose **AI > What is this**. Only this explicit request runs the chosen agent. A small popover beside the item first says "Reading this item…", then shows one or two short sentences explaining what it is and what it is for. Esc or a click elsewhere closes it and cancels a pending run. Changing the selection or folder also drops it. There are no persistent descriptions, automatic offers, About settings, or lines under names; old About storage is left untouched and never read.
-
-The same agent choice and picker serve this feature. Evidence gathering is shared with Why: metadata, a bounded folder listing and a text snippet. File contents and names are untrusted; the agent may only read. Errors stay in the popover in plain words. Names and answers wrap, including Persian; the surface follows the app's light or dark theme and fits narrow windows.
-
-[Issue #10](https://github.com/omid3098/dio-file-manager/issues/10): all agent features in the right-click menu live in the **AI** submenu: Suggest names, What is this, and Why is this here? The existing keyboard shortcuts, F2 suggestion, offers, bar and agent chip are unchanged.
-
-## Why is this here
-
-Omid (2026-11-17): «این ایدهٔ جالبیه واسه وقتی که فضای دیسک کم باشه». Select one file or folder you do not know; the agent chosen for Ghost names (the same single choice, the same chip and picker) says what made it, whether anything still uses it, and whether it is safe to trash.
-
-- **Asking.** The `?` key, "AI > Why is this here?" in the item menu, or the offer: after AI has first been used in this app session and the selection rests on one item for 4 seconds the bar shows "Why is this here?" with the chip and "Don't offer" (turns the offer off for good; kept as `why_offer=0` in `agent.txt`; the key and menu still work). The offer is also there in the disk tree (Ctrl+3), where the selection is the same.
-- **The prompt** carries what the app reads itself (date, size, the first 40 entries inside a folder, up to 30 entries in its parent with the selected item first and same-stem neighbours next, the start of a text file) and tells the agent to read only; the agent never deletes, moves or changes anything. Archives and binaries are judged from metadata and neighbours, not opened with Read. The answer explains the item, never the agent's read or listing failures. Disposable outputs with no runtime role may be Safe to trash; a matching folder name alone does not establish a complete extracted copy. Check first names a concrete unresolved dependency or risk of losing unique content; source/tests still referenced by the build are Keep it.
-- **The answer** is a card in the place of the bar: the verdict first and largest (Safe to trash green, Check first amber, Keep it red), then "Made by" and "Still used", one sentence each. "Move to Trash" is there for the first two (the app's own Trash move with its Undo toast) and Done. An unknown verdict reads as Check first, never Safe. A new selection or Esc closes the card and stops a run.
-- **Budgets** (checks in `tests/use/why_smoke.py`): exe growth at most 20,000 bytes and the exe under 819,200; idle CPU under 0.1 % of one core with the offer, a run and the card; the window answers in under 50 ms while a run goes; working set growth at most 10 MB.
-
 ## Colours (Halo, from `tokens.json`)
 
 | Role | Light | Dark | CUI token |
@@ -697,7 +642,8 @@ additions). Not in this version: a Week/Month switch and selecting the new files
 Keyboard: the popover's rows are buttons (Tab, Enter) and Esc closes it; the chip itself is not reachable by Tab.
 
 Budgets, each a check that fails over it (`tests/use/growth_budget.py`, a scan of `E:\w`, with the same exe built without this
-feature as the baseline): exe at most 30,000 bytes larger (20,480: 712,192 against 691,712) and under 819,200; every window message
+feature as the baseline): exe at most 30,000 bytes larger (20,480 before PE packing, 712,192 against 691,712)
+and within the 299,999-byte working budget; every window message
 answered in under 50 ms during the scan (15 to 50 ms measured); peak working set at most the baseline's plus 20 MB (it was below
 it); idle CPU below 0.1 % of one core after the scan (0.08 %); `growth.txt` at most 512 KB (25 KB for `E:\w`). The scan of `E:\w` takes
 about 160 s at below-normal priority.
@@ -720,7 +666,12 @@ are +38.8 GB and +73.5 GB. Raw evidence is in the task's `r6-installed-real` fol
 
 ## Size budget
 
-The release exe is at most 800 KB (CUI's own hello app is about 250 KB). The build fails over it.
+Shipping executables (`Release` and `MinSizeRel`) stay under 300 KB (at most 299,999 bytes).
+The post-build check fails a shipping build that exceeds this working size budget.
+Try smaller designs first for every feature so size stays an explicit factor in feature work.
+Do not raise `MAX_BYTES` just to make a build pass. When practically no viable smaller implementation
+remains, bring the measured byte cost and alternatives tried for an explicit maintainer decision on
+whether to revise `MAX_BYTES` in `CMakeLists.txt`. Update the docs and budget checks with any approved revision.
 
 ## Memory budget
 
@@ -772,7 +723,7 @@ message delay of the window below 50 ms.
 ## Icon
 
 A folder tile in the accent colour, drawn by `design/icon/build_icon.py` from `design/icon/*.svg`
-into `src/dio-file-manager.ico` (16, 20, 24, 32, 48, 64, 128 and 256 px). The small frames have a
+into `src/dio-file-manager.ico` (16, 24, 32, 48 and 256 px). The small frames have a
 1.5 px margin around the tile and a folder that fills 80% of its width so they stay readable.
 The .ico is embedded through `src/dio-file-manager.rc`; `chrome_win.c` also sends it as the
 window's big and small icon (again after a DPI change). It is a temporary icon until Omid supplies one.

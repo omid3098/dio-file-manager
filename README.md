@@ -1,9 +1,9 @@
 # Dio File Manager
 
 A fast, light and smooth file manager for Windows, written in C and modelled on GNOME Files (Nautilus).
-It is a single executable of under 800 KB.
+It is a single executable of under 300 KB.
 
-![A 54-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, search from either English or Persian keyboard, and optional local-CLI AI tools for naming, explaining and checking files](docs/media/film.webp)
+![A 41-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, and search from either English or Persian keyboard](docs/media/film.webp)
 
 [Watch the film with sound (MP4)](docs/media/film.mp4)
 
@@ -32,7 +32,6 @@ The window follows the Windows light or dark setting.
 - Drag files out to other programs and drop files in.
 - Select with a box, with Ctrl and click, or with the keyboard.
 - Search inside a folder and everything below it; queries still match when typed on the wrong keyboard layout between English and Persian.
-- Optional AI menu using a coding agent you already have installed (Claude Code, Codex, Gemini CLI or Ollama; stays dormant until used, asks for no key, read-only): Suggest names (Ctrl+Shift+R, preview short names and press Tab to accept, plus F2 suggestions on camera or generated names), What is this (one-popover explanation of a file or folder), and Why is this here? (`?`, checks what made an item and whether it is safe to trash).
 - Open With, Open in Terminal, Properties, Copy Path, and Open File Location for shortcuts.
 - The folder you are looking at updates by itself when files are added, renamed or removed.
 - Picture thumbnails, and file and folder names in any language.
@@ -58,7 +57,8 @@ irm https://github.com/omid3098/dio-file-manager/releases/latest/download/instal
 **From source.** You need:
 
 - Visual Studio 2022 or its Build Tools, with the "Desktop development with C++" workload (the MSVC compiler)
-- CMake 3.14 or newer
+- CMake 3.21 or newer
+- Python 3 (standard library only, used by `tools/pack_pe.py` during Release/MinSizeRel builds)
 - Git, and an internet connection for the first build: it downloads the UI library the app is built on, [CUI](https://github.com/yappologistic/CUI) (MIT licence), at a fixed commit
 
 Build, from a PowerShell window in the repository folder:
@@ -68,7 +68,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config MinSizeRel --target dio-file-manager -j 8
 ```
 
-The build fails if the executable grows past 800 KB. You can already run it from `build\MinSizeRel\dio-file-manager.exe`.
+The build fails if the executable grows to 300,000 bytes or more. You can already run it from `build\MinSizeRel\dio-file-manager.exe`.
 
 To install it for your Windows user (no administrator rights needed), copy it to a folder of your own and add a Start menu entry:
 
@@ -124,7 +124,7 @@ The code is in `src/`. The window is built with CUI; the file work (copying, tra
 
 `tests/` holds console tests, which build with the app and run with CTest (`ctest --test-dir build -C MinSizeRel`), and real-input checks that drive the window with Win32 mouse and keyboard messages on a hidden desktop. Those checks use helper tools that are not in this repository, so for now they only run on the author's machine. They keep their files under `.agent-work/`, which git ignores.
 
-Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, `cmake/` or `install.ps1` builds the app, runs the console tests, and, when they pass, publishes the next patch version (`v0.1.3` after `v0.1.2`) as a GitHub release with `dio-file-manager.exe` and `install.ps1` attached. The install line above always takes the newest release. A push that only touches docs, the README, the film source, tests or `.github/` releases nothing. The workflow is `.github/workflows/release.yml`; it can also rebuild an existing tag by hand.
+Releases are automatic. A push to `main` that changes `src/`, `CMakeLists.txt`, `cmake/`, `tools/pack_pe.py` or `install.ps1` builds the app, runs the console tests, and, when they pass, publishes the next patch version (`v0.1.3` after `v0.1.2`) as a GitHub release with `dio-file-manager.exe` and `install.ps1` attached. The install line above always takes the newest release. A push that only touches docs, the README, the film source, tests or `.github/` releases nothing. The workflow is `.github/workflows/release.yml`; it can also rebuild an existing tag by hand.
 
 ## Code signing policy
 
@@ -132,7 +132,7 @@ Published releases are currently unsigned. [SignPath Foundation](https://signpat
 
 Omid Saadat (@omid3098) is the committer, reviewer and approver. GitHub Actions builds official release binaries from this repository using the [release workflow](.github/workflows/release.yml).
 
-Dio File Manager does not collect telemetry, analytics or personal data. It connects to GitHub Releases to check for updates and to download updates you choose to install. If you explicitly invoke an optional local AI assistant, that assistant may connect to its provider under its own privacy terms. See the data policies for [Claude Code](https://code.claude.com/docs/en/data-usage), [Codex](https://openai.com/policies/privacy-policy/), [Gemini CLI](https://geminicli.com/docs/resources/tos-privacy/) and [Ollama](https://ollama.com/privacy).
+Dio File Manager does not collect telemetry, analytics or personal data. It connects to GitHub Releases to check for updates and to download updates you choose to install.
 
 ## License
 

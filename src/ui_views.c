@@ -22,7 +22,7 @@ static void after_star_change(void) {
 }
 
 static void warn_save(bool ok) {
-    if (!ok) cui_toast(A.ui, "Could not save the starred list", .tone = CUI_TONE_DANGER);
+    if (!ok) ui_toast_s("Could not save the starred list", NULL, CUI_TONE_DANGER, 0);
 }
 
 void app_star_toggle_row(int vis) {
@@ -86,7 +86,7 @@ static void toast_hr(const char *title, long hr) {
     while (n && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n' || msg[n - 1] == L' ' || msg[n - 1] == L'.')) msg[--n] = 0;
     char m[512];
     if (!n || !fs_w_to_u8(msg, m, sizeof m)) snprintf(m, sizeof m, "Error 0x%08lx", (unsigned long)hr);
-    cui_toast(A.ui, title, .description = m, .tone = CUI_TONE_DANGER, .duration = 7);
+    ui_toast_s(title, m, CUI_TONE_DANGER, 7);
 }
 
 static char **selected_ids(size_t *n) {
@@ -144,8 +144,8 @@ void ui_trash_bar(void) {
         char t[64] = "";
         if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 item" : "%d items", A.vis_n);
         cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
-        if (cui_button(ui, "Restore", .size = CUI_SIZE_SM, .disabled = A.sel_n == 0 || busy)) views_restore_selection();
-        if (cui_button(ui, "Empty Trash\xE2\x80\xA6", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = !loaded || A.list->count == 0 || busy)) views_ask_empty();
+        if (ui_btn(ui, "Restore", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, A.sel_n == 0 || busy)) views_restore_selection();
+        if (ui_btn(ui, "Empty Trash\xE2\x80\xA6", CUI_BUTTON_DANGER, CUI_SIZE_SM, !loaded || A.list->count == 0 || busy)) views_ask_empty();
     }
     cui_separator(ui);
 }
@@ -168,13 +168,13 @@ enum ctx_act views_trash_menu(bool ctx_item, bool *keyboard) {
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
     if (ctx_item && A.sel_n > 0) {
-        if (ctxmenu_item(ui, "Restore", .icon = CUI_ICON_UNDO_2, .disabled = busy)) act = CTX_TRASH_RESTORE;
+        if (ui_cmi("Restore", CUI_ICON_UNDO_2, NULL, busy)) act = CTX_TRASH_RESTORE;
         cui_menu_separator(ui);
-        enum ctxmenu_pick pick = ctxmenu_item(ui, "Delete Permanently", .icon = CUI_ICON_TRASH_2, .shortcut = "Delete", .disabled = busy);
+        enum ctxmenu_pick pick = ui_cmi("Delete Permanently", CUI_ICON_TRASH_2, "Delete", busy);
         if (pick) { *keyboard = pick == CTXMENU_KEYBOARD; act = CTX_TRASH_DELETE; }
     } else {
-        if (ctxmenu_item(ui, "Select All", .icon = CUI_ICON_CHECK_CHECK, .shortcut = "Ctrl A", .disabled = A.vis_n == 0)) act = CTX_SELECT_ALL;
-        if (ctxmenu_item(ui, "Empty Trash\xE2\x80\xA6", .icon = CUI_ICON_TRASH_2, .disabled = A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
+        if (ui_cmi("Select All", CUI_ICON_CHECK_CHECK, "Ctrl A", A.vis_n == 0)) act = CTX_SELECT_ALL;
+        if (ui_cmi("Empty Trash\xE2\x80\xA6", CUI_ICON_TRASH_2, NULL, A.vis_n == 0 || busy)) act = CTX_TRASH_EMPTY;
     }
     return act;
 }
@@ -201,8 +201,8 @@ void views_frame(void) {
         bool open = true;
         if (ui_dialog_begin(ui, "Empty All Items from Trash?", &open, "All items in the Trash will be permanently deleted.", false, false)) {
             cui_dialog_footer_begin(ui);
-            if (cui_button(ui, "Cancel")) open = false;
-            if (cui_button(ui, "Empty", .variant = CUI_BUTTON_DANGER)) { views_task_start(TK_EMPTY, NULL, 0); open = false; }
+            if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) open = false;
+            if (ui_btn(ui, "Empty", CUI_BUTTON_DANGER, CUI_SIZE_MD, false)) { views_task_start(TK_EMPTY, NULL, 0); open = false; }
             cui_dialog_footer_end(ui);
             ui_motion_dialog_end(ui, open);
         }
@@ -239,19 +239,29 @@ void drive_usage_text(const fs_drive *d, char *out, size_t cap) {
     snprintf(out, cap, "%s %s of %s %s used (%d%%)", used, unit, total, unit, (int)((double)(d->total - d->free) * 100.0 / (double)d->total + 0.5));
 }
 
-/* The used space of a drive: one meter part in the accent, danger above 90% used; the rest of the bar is free. */
+/* The used space of a drive: accent bar, danger above 90% used; hover and keyboard (Tab + arrows/Home) show percentage. */
 static bool drive_meter(cui_ctx *ui, const fs_drive *d) {
-    bool hovered = false;
     double div; const char *unit, *fmt;
+    char used_s[32], total_s[32], readout[64];
     drive_unit(d, &div, &unit, &fmt);
-    float total = (float)((double)d->total / div), used = (float)((double)(d->total - d->free) / div);
-    cui_meter_part part = { .name = "Used", .value = used, .color = used > total * 0.9f ? CUI_COLOR_DANGER : CUI_COLOR_ACCENT, .density = 1 };
+    double used_v = (double)(d->total - d->free) / div, total_v = (double)d->total / div;
+    float frac = d->total ? (float)((double)(d->total - d->free) / (double)d->total) : 0;
+    snprintf(used_s, sizeof used_s, fmt, used_v);
+    snprintf(total_s, sizeof total_s, fmt, total_v);
+    bool *prev_show = cui_state(ui, cui_make_id(ui, "used-show"), sizeof *prev_show);
+    if (*prev_show) snprintf(readout, sizeof readout, "Used \xC2\xB7 %s %s \xC2\xB7 %d%%", used_s, unit, (int)(frac * 100.0f + 0.5f));
+    else snprintf(readout, sizeof readout, "%s / %s %s", used_s, total_s, unit);
+    bool hovered = false, show_pct = false;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_left = 68, .pad_right = 20, .pad_top = 11) {
-        cui_column(ui, .width = CUI_FILL, .max_width = DRIVE_BAR_MAX) {
-            cui_pattern_meter(ui, "used", &part, 1, .total = total, .unit = unit, .format = fmt, .no_legend = true, .height = 8);
-            hovered = cui_last_hovered(ui);
+        cui_column(ui, .width = CUI_FILL, .max_width = DRIVE_BAR_MAX, .gap = 10) {
+            ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0) {
+                cui_spacer(ui);
+                ui_txt(ui, readout, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, false);
+            }
+            hovered = ui_drive_meter_bar(ui, "used", frac, frac > 0.9f, &show_pct);
         }
     }
+    if (show_pct != *prev_show) { *prev_show = show_pct; cui_request_redraw(ui); }
     return hovered;
 }
 
@@ -293,14 +303,14 @@ void ui_other_locations(void) {
     hover_drive = -1;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 24, .scroll_y = true, .align = CUI_ALIGN_CENTER) {
         cui_column(ui, .width = CUI_FILL, .max_width = 720, .gap = 8) {
-            cui_text(ui, "Devices", .font = CUI_FONT_MEDIUM, .size = 13, .color = CUI_COLOR_TEXT_SECONDARY);
+            ui_txt(ui, "Devices", CUI_FONT_MEDIUM, 13, CUI_COLOR_TEXT_SECONDARY, false);
             cui_gap(ui, 2);
             for (int i = 0; i < A.drive_n; i++) {
                 cui_push_id_int(ui, i);
                 cui_canvas_result c;
                 bool bar_hovered = false;   /* the meter sits over the row: it takes the pointer from the canvas */
                 if (A.drives[i].total) {
-                    cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(DRIVE_H)) {
+                    ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_PX(DRIVE_H), 0) {
                         c = cui_canvas(ui, "drive", CUI_FILL, CUI_PX(DRIVE_H), paint_drive, &i, sizeof i);
                         bar_hovered = drive_meter(ui, &A.drives[i]);
                     }

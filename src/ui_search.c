@@ -131,7 +131,8 @@ static bool chip_shown;
 static cui_rect chip_x;   /* the x of the pill, for real-input checks */
 bool fsearch_chip_shown(void) { return chip_shown; }
 void fsearch_chip_snapshot(FILE *f) {
-    fprintf(f, ",\"chip\":%d,\"chip_x\":[%.2f,%.2f,%.2f,%.2f]", chip_shown, chip_x.x, chip_x.y, chip_x.w, chip_x.h);
+    fprintf(f, ",\"chip\":%d", chip_shown);
+    ui_snap_rect(f, "chip_x", chip_x);
 }
 
 static bool chip_wanted(void) {
@@ -155,9 +156,9 @@ void fsearch_chip(void) {
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(STRIP_H), .pad_x = 16, .align = CUI_ALIGN_CENTER) {
         cui_row(ui, .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .pad_x = 12, .pad_y = 4, .gap = 8, .align = CUI_ALIGN_CENTER) {
-            cui_text(ui, "Also read as", .color = CUI_COLOR_TEXT_SECONDARY, .nowrap = true);
-            cui_text(ui, shown, .nowrap = true);
-            bool dismiss = cui_icon_button(ui, CUI_ICON_X, .tooltip = "Search the typed text only");
+            ui_txt(ui, "Also read as", CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, true);
+            ui_txt(ui, shown, CUI_FONT_BODY, 0, (cui_color){0}, true);
+            bool dismiss = ui_ibtn(ui, CUI_ICON_X, "Search the typed text only", NULL, false, false, (cui_color){0});
             chip_x = cui_last_rect(ui);
             if (dismiss) { exact_once = true; restart(); }
         }
@@ -233,7 +234,7 @@ void fsearch_empty_view(void) {
     cui_ctx *ui = A.ui;
     if (fsearch_running()) {
         cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 14) {
-            cui_spinner(ui, 32, .style = CUI_SPINNER_RADAR, .color = CUI_COLOR_ACCENT);
+            ui_radar_spinner(ui, 32);
             cui_text(ui, "Searching\xE2\x80\xA6", .color = CUI_COLOR_TEXT_SECONDARY, .align = CUI_TEXT_CENTER, .width = CUI_FILL);
         }
         return;

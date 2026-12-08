@@ -16,12 +16,12 @@ static struct {
     chipinfo c[26];
     cui_rect chip[26], seg[26];   /* drawn last frame, for the test state */
     bool hover[26];
-    int pop;                      /* drive index 0..25 whose popover is open, -1 none */
+    int pop1;                     /* drive index + 1 whose popover is open, 0 none */
     growth_view v;                /* the open popover's rows */
     cui_rect row[GROWTH_ROWS];    /* their buttons, last frame */
     int rows_n;
     char pop_since[64];
-} S = { .pop = -1 };
+} S;
 
 static FILE *paint_log;
 static HANDLE paint_event;
@@ -113,7 +113,7 @@ static void left_trim(const char *p, char *out, size_t cap) {   /* a long path k
 static void popover(const fs_drive *d, int L) {
     cui_ctx *ui = A.ui;
     growth_view *v = &S.v;
-    if (!growth_rows(d->root[0], growth_now(), v)) { S.pop = -1; cui_popover_close(ui, "growth"); return; }
+    if (!growth_rows(d->root[0], growth_now(), v)) { S.pop1 = 0; cui_popover_close(ui, "growth"); return; }
     char big[32], sz[24], base[24];
     fs_format_size(sz, sizeof sz, (uint64_t)v->bytes);
     snprintf(big, sizeof big, "+%s", sz);
@@ -125,12 +125,12 @@ static void popover(const fs_drive *d, int L) {
     cui_popover_open(ui, "growth");
     if (ui_motion_popover_begin(ui, "growth", &(cui_popover_opts){ .placement = CUI_PLACE_RIGHT_START, .width = 360, .pad = 16 },
                                 UI_MOTION_CTX_S, UI_MOTION_POP_DY)) {
-        cui_column(ui, .width = CUI_FILL, .gap = 16) {
-            cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                cui_text(ui, big, .size = 28, .font = CUI_FONT_MEDIUM);
-                cui_text(ui, S.pop_since, .color = CUI_COLOR_TEXT_SECONDARY);
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 16) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
+                ui_txt(ui, big, CUI_FONT_MEDIUM, 28, (cui_color){0}, false);
+                ui_txt(ui, S.pop_since, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, false);
             }
-            cui_column(ui, .width = CUI_FILL, .gap = 8) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
                 int64_t top = v->n ? v->rows[0].bytes : 1;
                 for (int i = 0; i < v->n; i++) {
                     char label[420], amt[32], full[420];
@@ -140,14 +140,14 @@ static void popover(const fs_drive *d, int L) {
                     fs_format_size(sz, sizeof sz, (uint64_t)v->rows[i].bytes);
                     snprintf(amt, sizeof amt, "+%s", sz);
                     cui_push_id_int(ui, i);
-                    cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                        cui_row(ui, .width = CUI_FILL, .gap = 8) {
+                    ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
+                        ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
                             if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .tooltip = full)) pick = i;
                             S.row[S.rows_n++] = cui_last_rect(ui);
                             cui_spacer(ui);
-                            cui_text(ui, amt, .nowrap = true, .font = CUI_FONT_MEDIUM);
+                            ui_txt(ui, amt, CUI_FONT_MEDIUM, 0, (cui_color){0}, true);
                         }
-                        cui_progress(ui, (float)v->rows[i].bytes / (float)top, .height = 3, .width = CUI_FILL);
+                        ui_progress_bar(ui, (float)v->rows[i].bytes / (float)top, 3, false);
                     }
                     cui_pop_id(ui);
                 }
@@ -159,16 +159,16 @@ static void popover(const fs_drive *d, int L) {
                 snprintf(loss, sizeof loss, "%s", sz);
                 char line[480];
                 snprintf(line, sizeof line, "Also shrank: %s \xE2\x88\x92%s", label, loss);
-                cui_text(ui, line, .size = 12, .color = CUI_COLOR_TEXT_MUTED);
+                ui_txt(ui, line, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
             }
         }
         cui_popover_end(ui);
     }
     if (pick >= 0) {
         if (v->rows[pick].path[0]) { char full[420]; snprintf(full, sizeof full, "%s%s", d->root, v->rows[pick].path); app_navigate(full); } else app_navigate(d->root);
-        S.pop = -1; cui_popover_close(ui, "growth");
+        S.pop1 = 0; cui_popover_close(ui, "growth");
     }
-    if (!cui_popover_is_open(ui, "growth")) S.pop = -1;
+    if (!cui_popover_is_open(ui, "growth")) S.pop1 = 0;
     (void)L;
 }
 
@@ -177,7 +177,7 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
     cui_ctx *ui = A.ui;
     int L = slot(d);
     chipinfo *c = &S.c[L];
-    if (!c->on) { S.chip[L] = S.seg[L] = (cui_rect){ 0 }; if (S.pop == L) { S.pop = -1; cui_popover_close(ui, "growth"); } return; }
+    if (!c->on) { S.chip[L] = S.seg[L] = (cui_rect){ 0 }; if (S.pop1 == L + 1) { S.pop1 = 0; cui_popover_close(ui, "growth"); } return; }
     bool clicked = false;
     float used = (float)(d->total - d->free) / (float)d->total, g = (float)c->bytes / (float)d->total, bar_w = pane_w - 62;
     if (g > used) g = used;
@@ -210,13 +210,13 @@ void ui_growth_draw(const fs_drive *d, float pane_w) {
     }
     if (clicked) {
         cui_popover_close(ui, "growth");
-        S.pop = S.pop == L ? -1 : L;
+        S.pop1 = S.pop1 == L + 1 ? 0 : L + 1;
     }
-    if (S.pop == L) popover(d, L);
+    if (S.pop1 == L + 1) popover(d, L);
 }
 
-bool ui_growth_open(void) { return S.pop >= 0; }
-void ui_growth_close(void) { S.pop = -1; if (A.ui) cui_popover_close(A.ui, "growth"); }
+bool ui_growth_open(void) { return S.pop1 > 0; }
+void ui_growth_close(void) { S.pop1 = 0; if (A.ui) cui_popover_close(A.ui, "growth"); }
 
 static void json_str(FILE *f, const char *s) {
     fputc('"', f);
@@ -225,22 +225,23 @@ static void json_str(FILE *f, const char *s) {
 }
 
 void ui_growth_snapshot(FILE *f) {
-    fprintf(f, ",\"growth\":{\"pop\":%d,\"since\":", S.pop);
-    json_str(f, S.pop >= 0 ? S.pop_since : "");
+    fprintf(f, ",\"growth\":{\"pop\":%d,\"since\":", S.pop1 - 1);
+    json_str(f, S.pop1 > 0 ? S.pop_since : "");
     fprintf(f, ",\"drives\":[");
     bool comma = false;
     for (int i = 0; i < 26; i++) if (S.c[i].on) {
         fprintf(f, "%s{\"root\":\"%c\",\"text\":", comma ? "," : "", 'A' + i); comma = true;
         json_str(f, S.c[i].text);
         fprintf(f, ",\"partial\":%d", S.c[i].partial);
-        fprintf(f, ",\"net\":%d,\"bytes\":%lld,\"chip\":[%.2f,%.2f,%.2f,%.2f],\"seg\":[%.2f,%.2f,%.2f,%.2f]}", S.c[i].net, (long long)S.c[i].bytes,
-                S.chip[i].x, S.chip[i].y, S.chip[i].w, S.chip[i].h, S.seg[i].x, S.seg[i].y, S.seg[i].w, S.seg[i].h);
+        fprintf(f, ",\"net\":%d,\"bytes\":%lld", S.c[i].net, (long long)S.c[i].bytes);
+        ui_snap_rect(f, "chip", S.chip[i]); ui_snap_rect(f, "seg", S.seg[i]); fputc('}', f);
     }
     fprintf(f, "],\"rows\":[");
-    for (int i = 0; S.pop >= 0 && i < S.v.n && i < S.rows_n; i++) {
+    for (int i = 0; S.pop1 > 0 && i < S.v.n && i < S.rows_n; i++) {
         fprintf(f, "%s{\"path\":", i ? "," : "");
         json_str(f, S.v.rows[i].path);
-        fprintf(f, ",\"bytes\":%lld,\"rect\":[%.2f,%.2f,%.2f,%.2f]}", (long long)S.v.rows[i].bytes, S.row[i].x, S.row[i].y, S.row[i].w, S.row[i].h);
+        fprintf(f, ",\"bytes\":%lld", (long long)S.v.rows[i].bytes);
+        ui_snap_rect(f, "rect", S.row[i]); fputc('}', f);
     }
     fprintf(f, "]}");
 }

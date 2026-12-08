@@ -43,8 +43,12 @@ void ui_update_footer(void) {
     bool hover = ui->mouse_inside && ui->hot_layer == ui->current_layer && !act_modal_open() && !ui_popup_open_any(ui) && m.x >= footer.x && m.y >= footer.y && m.x < footer.x + footer.w && m.y < footer.y + footer.h;
     cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
         /* Local identities are longer; while an offer exists the release tag carries the version. */
-        cui_text(ui, cue ? "Update" : DFM_VERSION, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
-        if (cue) { cui_spacer(ui); cui_badge(ui, S.release.tag, .tone = CUI_TONE_ACCENT); }
+        ui_txt(ui, cue ? "Update" : DFM_VERSION, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, true);
+        if (cue) {
+            cui_spacer(ui);
+            cui_row(ui, .pad_x = 8, .pad_y = 2, .radius = 999, .bg = CUI_COLOR_ACCENT_SUBTLE, .align = CUI_ALIGN_CENTER)
+                ui_txt(ui, S.release.tag, CUI_FONT_MEDIUM, 11, CUI_COLOR_ACCENT, true);
+        }
     }
     if (hover && cui_mouse_clicked(ui, CUI_MOUSE_LEFT)) ui_update_open();
 }
@@ -73,19 +77,19 @@ void ui_update_frame(void) {
     else if (S.release.size) snprintf(caption, sizeof caption, "%s \xC2\xB7 %lu KB", DFM_VERSION, S.release.size / 1024);
     else snprintf(caption, sizeof caption, "%s", DFM_VERSION);
     if (ui_motion_dialog_begin(ui, title, &open, &(cui_dialog_opts){.width = 280, .description = caption, .persistent = S.state == UP_APPLYING, .no_close_button = S.state == UP_APPLYING})) {
-        cui_column(ui, .width = CUI_FILL, .gap = 8) {
-        if (S.preview) cui_text(ui, "Local update preview", .size = 12, .color = CUI_COLOR_TEXT_MUTED);
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 8) {
+        if (S.preview) ui_txt(ui, "Local update preview", CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, false);
         if (S.state == UP_DOWNLOADING) {
             char percent[64]; snprintf(percent, sizeof percent, "%lu%% downloaded", S.release.size ? S.done * 100 / S.release.size : 0);
-            cui_text(ui, percent); cui_progress(ui, S.release.size ? (float)S.done / S.release.size : 0, .width = CUI_FILL);
+            ui_txt(ui, percent, 0, 0, (cui_color){0}, false); ui_progress_bar(ui, S.release.size ? (float)S.done / S.release.size : 0, 6, false);
         }
-        cui_row(ui, .gap = 8) {
+        ui_box_s(ui, CUI_ROW, CUI_FIT, CUI_FIT, 8) {
         if (!busy()) {
             const char *label = S.state == UP_AVAILABLE ? "Download Update" : S.state == UP_READY ? "Restart to Update" : S.state == UP_ERROR ? (S.read_only ? "Open Releases" : "Try Again") : "Check for Updates";
-            bool hit = cui_button(ui, label, .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM); primary = cui_last_rect(ui);
+            bool hit = ui_btn(ui, label, CUI_BUTTON_PRIMARY, CUI_SIZE_SM, false); primary = cui_last_rect(ui);
             if (hit) {
                 if (S.state == UP_READY) {
-                    if (!act_safe_to_restart()) { cui_toast(ui, "Finish file work before updating", .duration = 6); }
+                    if (!act_safe_to_restart()) { ui_toast_s("Finish file work before updating", NULL, CUI_TONE_NEUTRAL, 6); }
                     else {
                         wchar_t arg[8192], path[FS_PATH_MAX], test[FS_PATH_MAX], quoted[FS_PATH_MAX * 2 + 3];
                         fs_u8_to_w(A.path, path, FS_PATH_MAX); fs_u8_to_w(app_test_base(), test, FS_PATH_MAX);
@@ -109,13 +113,13 @@ void ui_update_frame(void) {
                 else { notice = true; update_request(UP_CHECK); }
             }
         }
-        if (S.state == UP_DOWNLOADING) { if (cui_button(ui, "Cancel", .size = CUI_SIZE_SM)) update_cancel(); primary = cui_last_rect(ui); }
-        if (S.state != UP_APPLYING) { if (cui_button(ui, "Later", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) open = false; later = cui_last_rect(ui); }
+        if (S.state == UP_DOWNLOADING) { if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) update_cancel(); primary = cui_last_rect(ui); }
+        if (S.state != UP_APPLYING) { if (ui_btn(ui, "Later", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) open = false; later = cui_last_rect(ui); }
         }
         if (S.state == UP_AVAILABLE) {
-            cui_row(ui, .gap = 8) {
-                if (cui_button(ui, "Skip Version", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) { update_request(UP_SKIP); open = false; } skip = cui_last_rect(ui);
-                if (S.release.notes[0]) { if (cui_button(ui, "Release Notes", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) shell_open((HWND)A.hwnd, S.release.notes); notes = cui_last_rect(ui); }
+            ui_box_s(ui, CUI_ROW, CUI_FIT, CUI_FIT, 8) {
+                if (ui_btn(ui, "Skip Version", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) { update_request(UP_SKIP); open = false; } skip = cui_last_rect(ui);
+                if (S.release.notes[0]) { if (ui_btn(ui, "Release Notes", CUI_BUTTON_GHOST, CUI_SIZE_SM, false)) shell_open((HWND)A.hwnd, S.release.notes); notes = cui_last_rect(ui); }
             }
         }
         }
@@ -128,8 +132,9 @@ void ui_update_snapshot(FILE *f) {
     for (const char *p = s.error; *p && n + 2 < sizeof error; p++) { if (*p == '"' || *p == '\\') error[n++] = '\\'; error[n++] = *p; }
     error[n] = 0;
     fprintf(f, ",\"update_toast\":%d,\"update_offered\":\"%s\",\"update_notice\":%d", toast >= 0, offered, s.notice);
-    fprintf(f, ",\"update\":{\"state\":%d,\"open\":%d,\"attention\":%d,\"tag\":\"%s\",\"version\":\"%s\",\"error\":\"%s\",\"done\":%lu,\"footer\":[%.1f,%.1f,%.1f,%.1f]", s.state, open, s.attention, s.release.tag, DFM_VERSION, error, s.done, footer.x, footer.y, footer.w, footer.h);
+    fprintf(f, ",\"update\":{\"state\":%d,\"open\":%d,\"attention\":%d,\"tag\":\"%s\",\"version\":\"%s\",\"error\":\"%s\",\"done\":%lu", s.state, open, s.attention, s.release.tag, DFM_VERSION, error, s.done);
+    ui_snap_rect(f, "footer", footer);
     const cui_rect rects[] = {primary, later, skip, notes}; const char *names[] = {"primary", "later", "skip", "notes"};
-    for (int i = 0; i < 4; i++) fprintf(f, ",\"%s\":[%.1f,%.1f,%.1f,%.1f]", names[i], rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+    for (int i = 0; i < 4; i++) ui_snap_rect(f, names[i], rects[i]);
     fprintf(f, "}");
 }

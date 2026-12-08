@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build MinSizeRel (packed + size gate + tests)
+        run: cmake --build build --config MinSizeRel -j 4
+
+      - name: Test MinSizeRel
+        run: ctest --test-dir build -C MinSizeRel --output-on-failure -E dfm-ops
+
+      - name: Smoke packed MinSizeRel executable
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'build/MinSizeRel/dio-file-manager.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList '--default-fm','status' -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 10) { throw "Packed startup check failed with exit code $($p.ExitCode)" }
+          $shot = Join-Path (Resolve-Path 'build') 'ci-smoke.png'
+          $p2 = Start-Process -FilePath $exe -ArgumentList '--path', (Get-Location).Path, '--shot', $shot, '--size', '1280x800' -Wait -PassThru -WindowStyle Hidden
+          if ($p2.ExitCode -ne 0 -or -not (Test-Path $shot) -or (Get-Item $shot).Length -lt 1000) { throw "Packed --shot smoke failed (exit=$($p2.ExitCode))" }
+          Remove-Item -Force $shot
+
+      - name: Build Release (packed + size gate)
+        run: cmake --build build --config Release --target dio-file-manager -j 4
+
+      - name: Build Debug
+        run: cmake --build build --config Debug --target dio-file-manager -j 4

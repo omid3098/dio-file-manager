@@ -68,7 +68,7 @@ def main():
     SB.mkdir(parents=True)
     os.environ['DFM_TEST_FRESH_ONLY'] = str(SB)
     size = Path(base.EXE).stat().st_size
-    check('exe_bytes', size <= 819200, size, 819200)
+    check('exe_bytes', size <= 299999, size, 299999)
     # 1. the app is in an ordinary folder (Just Made not open). Two copies run side by side: one watches the folder, the control watches an
     #    empty one, so the window's own work is taken out; the cost of Just Made is the difference.
     (SB.parent / 'none').mkdir(exist_ok=True)

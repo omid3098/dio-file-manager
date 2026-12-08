@@ -1,7 +1,7 @@
 """What grew on a real folder tree: budgets (docs/design.md "What grew"), on the hidden desktop.
 
 The scan walks PATH in place of drive C (a sandbox drive list and DFM_TEST_GROWTH_ROOTS), never a real drive. Fails over:
-  - the exe is at most 30,000 bytes larger than DFM_BASE_EXE (the same code without this feature), and under 819,200 bytes in all;
+  - the exe is at most 30,000 bytes larger than DFM_BASE_EXE (the same code without this feature), and at most 299,999 bytes (under 300 KB) in all;
   - while the scan runs the window answers every message in under 50 ms;
   - the peak working set is at most the base exe's, running the same minute, plus 20 MB;
   - idle CPU is below 0.1 % of one core over 20 s once the scan has ended;
@@ -278,7 +278,7 @@ def inside():
     fails, results = [], []
     grew = exe.stat().st_size - base_exe.stat().st_size
     if grew > 30000: fails.append(f'exe grew {grew} bytes (budget 30000)')
-    if exe.stat().st_size >= 819200: fails.append(f'exe is {exe.stat().st_size} bytes (budget 819200)')
+    if exe.stat().st_size > 299999: fails.append(f'exe is {exe.stat().st_size} bytes (budget 299999)')
     results.append(dict(exe_bytes=exe.stat().st_size, base_exe_bytes=base_exe.stat().st_size, growth_bytes=grew))
     for p in sys.argv[sys.argv.index('--inside') + 1:]:
         ref = run_one(base_exe, 'base', p, False)

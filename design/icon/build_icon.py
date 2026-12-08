@@ -4,13 +4,13 @@ the build only embeds the committed .ico). Run from anywhere:  python design/ico
 16, 20 and 24 px keep only the tile (1.5 px margin) and a folder 80% as wide as the tile; the edge and the spark are cut there.
 Pass --small-only to redo only those three sizes and keep the others from the existing .ico.
 Pass --preview DIR to also write every size on dark and light backgrounds into DIR."""
-import io, os, pathlib, re, struct, subprocess, sys, tempfile
+import io, os, pathlib, re, struct, subprocess, sys, tempfile, zlib
 from PIL import Image
 
 here = pathlib.Path(__file__).resolve().parent
 out_ico = here.parent.parent / "src" / "dio-file-manager.ico"
-SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
-SMALL = (16, 20, 24)
+SIZES = (16, 24, 32, 48, 256)
+SMALL = (16, 24)
 BIG = 1024
 edge = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe"
 
@@ -47,6 +47,198 @@ def raster(svg, px, work):
     return img
 
 
+def opt_png(im):
+    w, h = im.size
+    raw = im.tobytes()
+    stride = w * 4
+    rows = [raw[y * stride:(y + 1) * stride] for y in range(h)]
+    def filt(r, p, f):
+        if f == 0:
+            return r
+        o = bytearray(stride)
+        if f == 1:
+            for i in range(stride):
+                o[i] = (r[i] - (r[i - 4] if i >= 4 else 0)) & 0xFF
+        elif f == 2:
+            for i in range(stride):
+                o[i] = (r[i] - p[i]) & 0xFF
+        elif f == 3:
+            for i in range(stride):
+                o[i] = (r[i] - (((r[i - 4] if i >= 4 else 0) + p[i]) >> 1)) & 0xFF
+        else:
+            for i in range(stride):
+                a = r[i - 4] if i >= 4 else 0
+                b = p[i]
+                c = p[i - 4] if i >= 4 else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                o[i] = (r[i] - (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 0xFF
+        return bytes(o)
+    def mk(idat):
+        def ch(t, d):
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + ch(b"IDAT", idat) + ch(b"IEND", b"")
+    cands = []
+    for f in range(5):
+        buf = bytearray()
+        p = bytes(stride)
+        for r in rows:
+            buf.append(f)
+            buf += filt(r, p, f)
+            p = r
+        for st in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED):
+            co = zlib.compressobj(9, zlib.DEFLATED, 15, 9, st)
+            cands.append(mk(co.compress(bytes(buf)) + co.flush()))
+    buf = bytearray()
+    p = bytes(stride)
+    for r in rows:
+        bf, bd, bs = 0, r, 10 ** 9
+        for f in range(5):
+            fr = filt(r, p, f)
+            s = sum(x if x < 128 else 256 - x for x in fr)
+            if s < bs:
+                bs, bf, bd = s, f, fr
+        buf.append(bf)
+        buf += bd
+        p = r
+    for st in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED):
+        co = zlib.compressobj(9, zlib.DEFLATED, 15, 9, st)
+        cands.append(mk(co.compress(bytes(buf)) + co.flush()))
+    return min(cands, key=len)
+
+
+def make_png8(im, dark_c=16, mid_c=42, spark_c=26, aa_c=20):
+    """High-fidelity indexed PNG-8 (PLTE+tRNS) with dedicated tile, folder, spark-glow and AA border palettes."""
+    w, h = im.size
+    px = list(im.get_flattened_data()) if hasattr(im, "get_flattened_data") else list(im.getdata())
+    dark, mid, spark, semi = [], [], [], []
+    for p in px:
+        r, g, b, a = p
+        if a == 0:
+            continue
+        if a < 255:
+            semi.append(p)
+        else:
+            mx, mn = max(r, g, b), min(r, g, b)
+            if (mx >= 65 and (mx - mn) < 55) or mn > 205:
+                spark.append((r, g, b))
+            elif mx < 75:
+                dark.append((r, g, b))
+            else:
+                mid.append((r, g, b))
+
+    def qrgb(pts, k):
+        if not pts:
+            return []
+        n = min(k, len(set(pts)))
+        im0 = Image.new("RGB", (len(pts), 1))
+        im0.putdata(pts)
+        q = im0.quantize(colors=n, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        p = q.getpalette()
+        return [(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 255) for i in range(n)]
+
+    pal = [(0, 0, 0, 0)]
+    seen = {(0, 0, 0, 0)}
+    if semi:
+        sim = Image.new("RGBA", (len(semi), 1))
+        sim.putdata(semi)
+        sq = sim.quantize(colors=aa_c, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+        sq_data = list(sq.get_flattened_data()) if hasattr(sq, "get_flattened_data") else list(sq.getdata())
+        buckets = {}
+        for p, idx in zip(semi, sq_data):
+            b = buckets.setdefault(idx, [0, 0, 0, 0, 0])
+            b[0] += p[0]; b[1] += p[1]; b[2] += p[2]; b[3] += p[3]; b[4] += 1
+        for b in buckets.values():
+            c = (round(b[0] / b[4]), round(b[1] / b[4]), round(b[2] / b[4]), round(b[3] / b[4]))
+            if c not in seen:
+                seen.add(c); pal.append(c)
+    for c in [(255, 255, 255, 255)] + qrgb(spark, spark_c) + qrgb(mid, mid_c) + qrgb(dark, dark_c):
+        if c not in seen and len(pal) < 256:
+            seen.add(c); pal.append(c)
+    trans = [c for c in pal if c[3] < 255]
+    opq = sorted([c for c in pal if c[3] == 255], key=lambda c: c[0] * 299 + c[1] * 587 + c[2] * 114)
+    pal = trans + opq
+
+    opq_idx = [(i, c) for i, c in enumerate(pal) if c[3] == 255]
+    semi_idx = [(i, c) for i, c in enumerate(pal) if 0 < c[3] < 255] or opq_idx
+    cache = {}
+    idxs = bytearray(w * h)
+    for k, p in enumerate(px):
+        if p[3] == 0:
+            idxs[k] = 0
+            continue
+        hit = cache.get(p)
+        if hit is None:
+            pool = opq_idx if p[3] == 255 else semi_idx
+            r, g, b, a = p
+            best_i, best_d = 0, 10 ** 9
+            for i, c in pool:
+                d = (r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2 + (a - c[3]) ** 2 * 2
+                if d < best_d:
+                    best_d, best_i = d, i
+            hit = best_i
+            cache[p] = hit
+        idxs[k] = hit
+
+    plte = bytes(v for c in pal for v in c[:3])
+    trns = bytes(c[3] for c in trans)
+
+    def ch(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    rows = [bytes(idxs[y * w:(y + 1) * w]) for y in range(h)]
+    def filt_row(r, prev, f):
+        if f == 0:
+            return r
+        if f == 1:
+            return bytes((r[i] - (r[i - 1] if i else 0)) & 0xFF for i in range(w))
+        if f == 2:
+            return bytes((r[i] - prev[i]) & 0xFF for i in range(w))
+        if f == 3:
+            return bytes((r[i] - (((r[i - 1] if i else 0) + prev[i]) >> 1)) & 0xFF for i in range(w))
+        out = bytearray(w)
+        for i in range(w):
+            a = r[i - 1] if i else 0
+            b = prev[i]
+            c = prev[i - 1] if i else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            out[i] = (r[i] - (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 0xFF
+        return bytes(out)
+
+    cands = []
+    for f in range(5):
+        buf = bytearray()
+        prev = bytes(w)
+        for r in rows:
+            buf.append(f)
+            buf += filt_row(r, prev, f)
+            prev = r
+        cands.append(bytes(buf))
+    buf = bytearray()
+    prev = bytes(w)
+    for r in rows:
+        bf, bd, bs = 0, r, 10 ** 9
+        for f in range(5):
+            fr = filt_row(r, prev, f)
+            s = sum(x if x < 128 else 256 - x for x in fr)
+            if s < bs:
+                bs, bf, bd = s, f, fr
+        buf.append(bf)
+        buf += bd
+        prev = r
+    cands.append(bytes(buf))
+    best_idat = None
+    for buf in cands:
+        for st in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED, zlib.Z_RLE):
+            co = zlib.compressobj(9, zlib.DEFLATED, 15, 9, st)
+            idat = co.compress(buf) + co.flush()
+            if best_idat is None or len(idat) < len(best_idat):
+                best_idat = idat
+    png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)) + ch(b"PLTE", plte)
+    if trns:
+        png += ch(b"tRNS", trns)
+    return png + ch(b"IDAT", best_idat) + ch(b"IEND", b"")
+
+
 def main():
     src = (here / "icon.svg").read_text(encoding="utf-8")
     frames = {}
@@ -65,9 +257,11 @@ def main():
             frames[size] = big.resize((size, size), Image.LANCZOS)
     entries, images = b"", b""
     for size in SIZES:
-        buf = io.BytesIO()
-        frames[size].save(buf, "PNG", optimize=True)
-        data = buf.getvalue()
+        im = frames[size]
+        if size >= 32:
+            data = make_png8(im, 14, 34, 21, 16)
+        else:
+            data = make_png8(im, 14, 34, 20, 16)
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), 6 + 16 * len(SIZES) + len(images))
         images += data
     out_ico.write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + entries + images)

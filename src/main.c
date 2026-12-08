@@ -15,7 +15,6 @@
 #include "ui_motion.h"
 #include "growth.h"
 #include "keymatch.h"
-#include "agent.h"
 #include "shell.h"
 #include "starred.h"
 #include "sidebar.h"
@@ -281,7 +280,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (prompt && (m == WM_ACTIVATE || m == WM_SETFOCUS || m == WM_KILLFOCUS))
         ui_delete_prompt_discard_input(A.ui);
     if (m == WM_CHAR && w == VK_SPACE && repeat && (prompt || block_space_repeat)) return 0;
-    if (m == WM_KEYDOWN && w == VK_TAB && ui_ghost_grab_tab()) return 0;
     bool key_down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
     bool key_up = m == WM_KEYUP || m == WM_SYSKEYUP;
     if (prompt && key_down && (w == VK_TAB || w == VK_LEFT || w == VK_RIGHT)) delete_focus_moved = true;
@@ -464,6 +462,9 @@ const char *app_loc_key(void) {
 }
 
 static void load_entry(const char *entry) {
+    bool navigating = entry && (entry[0] == '@' ? A.loc != entry[1] - '0' :
+                                A.loc != LOC_FOLDER || strcmp(A.path, entry) != 0);
+    if (navigating) ui_zoom_leave();
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
     quiet_cleanup();
@@ -475,23 +476,21 @@ static void load_entry(const char *entry) {
     A.load_t = cui_time(A.ui); A.skel_shown = false; A.skel_frames = 0;
     A.list_seen = false; A.vis_n = 0; A.sel_n = 0; A.cursor = A.anchor = -1; A.reset_scroll = true;
     A.search[0] = 0; A.search_open = false; A.sidebar_open = false;
-    if (entry[0] == '@') {
-        A.loc = entry[1] - '0';
-        A.path[0] = 0;
-    } else {
-        A.loc = LOC_FOLDER;
-        snprintf(A.path, sizeof A.path, "%s", entry);
-    }
-    ui_crash_note(CR_NAV, 0, 0);
-    if (A.loc == LOC_FRESH) {
-        A.sort_key = FS_SORT_MODIFIED;
-        A.sort_desc = true;
-        app_apply_folder_view(NULL);
-    } else if (A.loc == LOC_OTHER) {
-        app_apply_folder_view(NULL);
-    } else {
+    if (navigating) {
+        if (entry[0] == '@') {
+            A.loc = entry[1] - '0';
+            A.path[0] = 0;
+        } else {
+            A.loc = LOC_FOLDER;
+            snprintf(A.path, sizeof A.path, "%s", entry);
+        }
+        if (A.loc == LOC_FRESH) {
+            A.sort_key = FS_SORT_MODIFIED;
+            A.sort_desc = true;
+        }
         app_apply_folder_view(app_loc_key());
     }
+    ui_crash_note(CR_NAV, 0, 0);
     fresh_set_open(A.loc == LOC_FRESH);
     if (A.loc == LOC_RECENT) A.list = fs_list_start_virtual(FS_V_RECENT, A.sort_key, A.sort_desc);
     else if (A.loc == LOC_STARRED) A.list = fs_list_start_virtual(FS_V_STARRED, A.sort_key, A.sort_desc);
@@ -531,7 +530,7 @@ void app_navigate(const char *target) {
         if (!fs_is_dir(entry)) {
             char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
             dlg_path_fit(entry, d, sizeof d);
-            cui_toast(A.ui, "That folder does not exist", .description = d, .tone = CUI_TONE_WARNING);
+            ui_toast_s("That folder does not exist", d, CUI_TONE_WARNING, 0);
             return;
         }
     }
@@ -550,8 +549,7 @@ void app_forward(void) { go_hist(A.hist_pos + 1); }
 void app_reload(void) {
     ui_file_icons_invalidate();
     if (A.searching) { fsearch_refresh(); fsearch_changed(); return; }
-    if (A.loc == LOC_FOLDER) load_entry(A.path);
-    else if (A.loc != LOC_OTHER) { char e[3] = { '@', (char)('0' + A.loc), 0 }; load_entry(e); }
+    if (A.loc != LOC_OTHER) load_entry(NULL);
 }
 
 /* ---- a quiet reload: the folder shows new files while a copy runs, and the selection and scroll stay ---- */
@@ -716,7 +714,11 @@ static void global_keys(void) {
     cui_ctx *ui = A.ui;
     if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
     mouse_nav();
-    if (ui_popup_open_any(ui) || ui_growth_open()) { ui_zoom_keys(); return; }   /* menus own navigation, activation and typing */
+    if (ui_popup_open_any(ui) || ui_growth_open()) {   /* menus own navigation, activation and typing */
+        if (cui_key_pressed(ui, CUI_KEY_F5) && ui_view_options_open()) app_reload();
+        ui_zoom_keys();
+        return;
+    }
     int mods = cui_key_mods(ui);
     /* CUI forgets the field that holds the keyboard when a frame begins and learns it again as the fields are
      * drawn, so before the fields only the last frame knows. Asking CUI here always said no: Enter in the path
@@ -806,9 +808,9 @@ static void list_body(void) {
     float fade = app_view_fade();   /* a mode switch fades the new view in over 120 ms */
     bool under = A.skel_shown && fade < 1;   /* the placeholders the items replace fade out beneath them */
     if (fade >= 1) A.skel_shown = false;
-    cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_FILL) {
+    ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_FILL, 0) {
         if (under) ui_loading_shapes(1 - fade);
-        cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_FILL) {
+        ui_box_s(ui, CUI_STACK, CUI_FILL, CUI_FILL, 0) {
             if (fade < 1) ui_node_opacity(fade);
             if (ui_tree_shown()) ui_tree_view();
             else if (A.zoom == Z_LIST) ui_column_view();
@@ -821,11 +823,11 @@ static void content_body(void) {
     cui_ctx *ui = A.ui;
     if (A.loc == LOC_OTHER) { ui_other_locations(); return; }
     if (A.loc == LOC_TRASH) {
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_trash_bar(); list_body(); }
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 0) { ui_trash_bar(); list_body(); }
         return;
     }
     if (A.loc == LOC_FRESH) {
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) { ui_fresh_bar(); list_body(); }
+        ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 0) { ui_fresh_bar(); list_body(); }
         return;
     }
     list_body();
@@ -926,18 +928,17 @@ static void frame(void) {
                 }
             }
         }
-        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
+        cui_column(ui, .width = CUI_PX(A.content_w), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border_color = CUI_COLOR_BORDER_SUBTLE) {
             ui_content_header();
             /* The content takes the height the header and the bottom bar leave, not what it asks for: an empty folder's picture and text
              * would otherwise push the bottom bar below the window. */
-            cui_column(ui, .width = CUI_FILL, .height = CUI_PX(A.content_h + strip), .gap = 0) {
+            ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_PX(A.content_h + strip), 0) {
                 fsearch_chip();
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(A.content_h), .clip = true) {
                     if (cmp_open()) cmp_view(); else content_body();
                     app_count_selection();
                     if (!cmp_open()) ui_status_pill();
                     act_frame();
-                    ui_ghost_frame();
                     views_frame();
                 }
             }
@@ -1037,10 +1038,10 @@ void app_toggle_default_fm(void) {
     wchar_t extra[FS_PATH_MAX + 32] = L"";
     if (want && test_base[0]) _snwprintf_s(extra, FS_PATH_MAX + 32, _TRUNCATE, L"--test-state \"%s\"", test_base);
     ok = want ? defaultfm_enable(extra) : defaultfm_disable();
-    if (!ok) cui_toast(A.ui, want ? "Could not turn on the default file manager" : "Could not turn off the default file manager",
-                       .description = "Windows refused the change.", .tone = CUI_TONE_DANGER);
-    else if (want) cui_toast(A.ui, "Dio File Manager is now the default", .description = "Folders open here. Win+E works after you sign out and back in.", .tone = CUI_TONE_SUCCESS);
-    else cui_toast(A.ui, "Windows Explorer is the default again", .tone = CUI_TONE_SUCCESS);
+    if (!ok) ui_toast_s(want ? "Could not turn on the default file manager" : "Could not turn off the default file manager",
+                        "Windows refused the change.", CUI_TONE_DANGER, 0);
+    else if (want) ui_toast_s("Dio File Manager is now the default", "Folders open here. Win+E works after you sign out and back in.", CUI_TONE_SUCCESS, 0);
+    else ui_toast_s("Windows Explorer is the default again", NULL, CUI_TONE_SUCCESS, 0);
 }
 
 static void json_text(FILE *f, const char *s) {
@@ -1133,8 +1134,6 @@ static void test_snapshot(const char *base) {
     json_text(f, A.drive_n ? A.drives[0].root : "");
     act_test_snapshot(f);
     fprintf(f, ",\"delete_title\":"); json_text(f, ui_delete_prompt_title(A.ui));
-    ui_ghost_snapshot(f);
-    ui_what_snapshot(f);
     dnd_snapshot(f);
     act_jobs_snapshot(f);
     ui_sidebar_snapshot(f);
@@ -1239,6 +1238,24 @@ static void default_fm_print(DWORD stream, const char *message) {
     WriteFile(out, message, (DWORD)strlen(message), &written, NULL);
 }
 
+typedef struct {
+    char places[7][FS_PATH_MAX];
+    fs_drive drives[26];
+    int drive_n;
+} gui_preload_res;
+
+/* Preload delay-loaded GUI DLLs and sidebar metadata in parallel with OpenGL window creation. */
+static DWORD WINAPI gui_preload_proc(LPVOID arg) {
+    gui_preload_res *r = (gui_preload_res *)arg;
+    for (const char *p = "ole32.dll\0shell32.dll\0dwmapi.dll\0shlwapi.dll\0comctl32.dll\0"; *p; p += strlen(p) + 1)
+        LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    starred_load();
+    sidebar_load();
+    for (int i = 0; i < 7; i++) fs_known(i, r->places[i], sizeof r->places[i]);
+    r->drive_n = fs_drives(r->drives, 26);
+    return 0;
+}
+
 static int default_fm_error(const char *message) {
     default_fm_print(STD_ERROR_HANDLE, message);
     return 1;
@@ -1299,11 +1316,6 @@ int main(void) {
     if (!update_enter(o.update_ready)) return 4;
     crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     if (o.update_ready[0]) crash_test_trigger("startup");
-    OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
-    bool shot = o.shot[0] != 0;
-    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
-                                            .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
-    if (!g_app) return 1;
     test_mode = o.test_state[0] != 0;
     shellmenu_test_mode(test_mode);
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
@@ -1312,11 +1324,19 @@ int main(void) {
         shell_test_log(opened);
         clip_test_handshake(getenv("DFM_TEST_CLIP_HANDSHAKE"));
         recent_test_source(getenv("DFM_TEST_RECENT"));
-        agent_test_hooks(getenv("DFM_TEST_AGENT"), getenv("DFM_TEST_NO_AGENTS") != NULL);
-        if (getenv("DFM_TEST_AGENT_TIMEOUT_MS")) agent_test_timeout((unsigned)atoi(getenv("DFM_TEST_AGENT_TIMEOUT_MS")));
         fs_test_drives(getenv("DFM_TEST_DRIVES"), getenv("DFM_TEST_EJECT_LOG"));
         if (getenv("DFM_TEST_LIST_DELAY_MS")) fs_test_list_delay((unsigned)atoi(getenv("DFM_TEST_LIST_DELAY_MS")));
     }
+    static gui_preload_res pre;
+    memset(&pre, 0, sizeof pre);
+    HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, &pre, 0, NULL);
+    bool shot = o.shot[0] != 0;
+    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
+                                            .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
+    if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
+    else gui_preload_proc(&pre);
+    if (!g_app) return 1;
+    OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     HWND hwnd = (HWND)cui_app_native_window(g_app);
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
@@ -1350,10 +1370,9 @@ int main(void) {
     if (o.tree) app_set_tree(true);
     A.cursor = A.anchor = -1; A.hover = -1; A.last_click_idx = -1;
     views_refresh_trash_count(hwnd);
-    starred_load();
-    sidebar_load();
-    for (int i = 0; i < 7; i++) fs_known(i, A.places[i], sizeof A.places[i]);
-    A.drive_n = fs_drives(A.drives, 26);
+    memcpy(A.places, pre.places, sizeof A.places);
+    memcpy(A.drives, pre.drives, sizeof A.drives);
+    A.drive_n = pre.drive_n;
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
     const char *start = o.path[0] ? o.path : A.places[0];
