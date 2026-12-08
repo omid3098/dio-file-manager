@@ -463,7 +463,7 @@ const char *app_loc_key(void) {
 
 static void load_entry(const char *entry) {
     bool navigating = entry && (entry[0] == '@' ? A.loc != entry[1] - '0' :
-                                A.loc != LOC_FOLDER || _stricmp(A.path, entry) != 0);
+                                A.loc != LOC_FOLDER || strcmp(A.path, entry) != 0);
     if (navigating) ui_zoom_leave();
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
