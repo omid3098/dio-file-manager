@@ -31,6 +31,7 @@
 #include "update.h"
 #include "folderview.h"
 #include "views.h"
+#include "startfolder.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -1357,6 +1358,7 @@ int main(void) {
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
     const char *start = o.path[0] ? o.path : A.places[0];
+    if (!o.path[0] && start_folder()[0] && fs_is_dir(start_folder())) start = start_folder();   /* Main Menu > Start in This Folder */
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
     if (!o.update_ready[0]) defaultfm_sync();
