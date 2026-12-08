@@ -1234,11 +1234,21 @@ static void default_fm_print(DWORD stream, const char *message) {
     WriteFile(out, message, (DWORD)strlen(message), &written, NULL);
 }
 
-/* Preload delay-loaded GUI DLLs in parallel with OLE and OpenGL initialization so normal folder open stays fast. */
+typedef struct {
+    char places[7][FS_PATH_MAX];
+    fs_drive drives[26];
+    int drive_n;
+} gui_preload_res;
+
+/* Preload delay-loaded GUI DLLs and sidebar metadata in parallel with OpenGL window creation. */
 static DWORD WINAPI gui_preload_proc(LPVOID arg) {
-    (void)arg;
-    for (const char *p = "opengl32.dll\0shell32.dll\0dwmapi.dll\0shlwapi.dll\0comctl32.dll\0"; *p; p += strlen(p) + 1)
+    gui_preload_res *r = (gui_preload_res *)arg;
+    for (const char *p = "ole32.dll\0shell32.dll\0dwmapi.dll\0shlwapi.dll\0comctl32.dll\0"; *p; p += strlen(p) + 1)
         LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    starred_load();
+    sidebar_load();
+    for (int i = 0; i < 7; i++) fs_known(i, r->places[i], sizeof r->places[i]);
+    r->drive_n = fs_drives(r->drives, 26);
     return 0;
 }
 
@@ -1302,12 +1312,6 @@ int main(void) {
     if (!update_enter(o.update_ready)) return 4;
     crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     if (o.update_ready[0]) crash_test_trigger("startup");
-    HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, NULL, 0, NULL);
-    OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
-    bool shot = o.shot[0] != 0;
-    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
-                                            .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
-    if (!g_app) { if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); } return 1; }
     test_mode = o.test_state[0] != 0;
     shellmenu_test_mode(test_mode);
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
@@ -1319,6 +1323,16 @@ int main(void) {
         fs_test_drives(getenv("DFM_TEST_DRIVES"), getenv("DFM_TEST_EJECT_LOG"));
         if (getenv("DFM_TEST_LIST_DELAY_MS")) fs_test_list_delay((unsigned)atoi(getenv("DFM_TEST_LIST_DELAY_MS")));
     }
+    static gui_preload_res pre;
+    memset(&pre, 0, sizeof pre);
+    HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, &pre, 0, NULL);
+    bool shot = o.shot[0] != 0;
+    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
+                                            .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
+    if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
+    else gui_preload_proc(&pre);
+    if (!g_app) return 1;
+    OleInitialize(NULL);   /* the window drags files out and takes drops: OLE, which starts the COM apartment too */
     HWND hwnd = (HWND)cui_app_native_window(g_app);
     test_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)test_input_proc);
     memset(&A, 0, sizeof A);
@@ -1352,10 +1366,9 @@ int main(void) {
     if (o.tree) app_set_tree(true);
     A.cursor = A.anchor = -1; A.hover = -1; A.last_click_idx = -1;
     views_refresh_trash_count(hwnd);
-    starred_load();
-    sidebar_load();
-    for (int i = 0; i < 7; i++) fs_known(i, A.places[i], sizeof A.places[i]);
-    A.drive_n = fs_drives(A.drives, 26);
+    memcpy(A.places, pre.places, sizeof A.places);
+    memcpy(A.drives, pre.drives, sizeof A.drives);
+    A.drive_n = pre.drive_n;
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
     const char *start = o.path[0] ? o.path : A.places[0];
@@ -1414,7 +1427,6 @@ int main(void) {
     ui_sidebar_shutdown();
     ui_file_icons_shutdown();
     app_flush_view();
-    if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
     cui_app_destroy(g_app);
     return rc;
 }
