@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       base_sha: ${{ steps.check.outputs.base_sha }}
       cui_sha: ${{ steps.check.outputs.cui_sha }}
@@ -33,6 +34,8 @@ jobs:
       - name: Find a CUI update
         id: check
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           status=0
@@ -58,15 +61,12 @@ jobs:
           fi
           echo "cui_sha=$cui_sha" >> "$GITHUB_OUTPUT"
 
-          pulls_url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls"
-          pr_sha=$(curl --fail-with-body --silent --show-error --get "$pulls_url" \
-            --data-urlencode 'base=main' --data-urlencode 'state=open' \
-            --data-urlencode "head=$GITHUB_REPOSITORY_OWNER:chore/update-cui" |
-            jq -r '[.[] | select(.user.login == "github-actions[bot]")][0].head.sha // empty')
+          pr_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f base=main -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:chore/update-cui" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]")][0].head.sha // empty')
           if [[ $pr_sha =~ ^[0-9a-f]{40}$ ]]; then
-            pin=$(curl --fail-with-body --silent --show-error --get \
-              -H 'Accept: application/vnd.github.raw+json' --data-urlencode "ref=$pr_sha" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/cmake/cui-pin.cmake")
+            pin=$(gh api --method GET -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/cmake/cui-pin.cmake" -f "ref=$pr_sha")
             if grep -Fxq 'set(DFM_CUI_REPOSITORY "https://github.com/yappologistic/CUI.git")' <<< "$pin" &&
                grep -Fxq "set(DFM_CUI_COMMIT \"$cui_sha\")" <<< "$pin"; then
               echo "An open bot PR already targets CUI $cui_sha."

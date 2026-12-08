@@ -43,7 +43,10 @@ def remove_tree(path):
     def writable(func, target, _error):
         os.chmod(target, 0o700)
         func(target)
-    shutil.rmtree(path, onexc=writable)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
 
 
 def main_checkout(repo):
