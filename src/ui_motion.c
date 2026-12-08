@@ -114,25 +114,6 @@ bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
     return built;
 }
 
-cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *const *segments, int n,
-                                       const cui_path_bar_opts *opts) {
-    /* The pinned CUI path bar owns the overflow popup and its keyboard navigation. */
-    cui_id popup = cui_make_id(ui, id) ^ 0x3011Eu;
-    cui_popup *p = cui__popup_get(ui, popup, false);
-    float motion = ui->theme.motion;
-    if ((p && p->open) || ui->mreleased[CUI_MOUSE_LEFT] ||
-        ui->kpressed[CUI_KEY_ENTER] || ui->kpressed[CUI_KEY_SPACE])
-        ui->theme.motion = 0;
-    int before = ui->float_count;
-    cui_path_bar_result result = cui_path_bar_ex(ui, id, segments, n, opts);
-    ui->theme.motion = motion;
-    if (ui->float_count > before) {
-        int i = ui->float_roots[ui->float_count - 1];
-        if (ui->nodes[i].id == popup) popup_built(ui, i, UI_MOTION_CTX_S, 0, UI_MOTION_POP_DY, UI_MOTION_PANEL_A0);
-    }
-    return result;
-}
-
 typedef struct { ui_motion clock; uint64_t frame; } modal_clock;
 
 static bool modal_begin(cui_ctx *ui, const char *id, bool *open, const void *opts, bool sheet) {

@@ -250,8 +250,9 @@ static void file_block(int k, bool right) {
     if (s->src_w) snprintf(dims, sizeof dims, "%d \xC3\x97 %d \xC2\xB7 ", s->src_w, s->src_h);
     snprintf(meta, sizeof meta, "%s%s \xC2\xB7 %s", dims, sz, when);
     ui_box_s(ui, CUI_COLUMN, CUI_FILL, CUI_FIT, 4) {
-        cui_text(ui, s->name, .font = CUI_FONT_MEDIUM, .nowrap = true, .width = CUI_FILL, .align = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT);
-        cui_text(ui, meta, .size = 12, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true, .width = CUI_FILL, .align = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT);
+        cui_text_align al = right ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT;
+        ui_txt_fill(ui, s->name, CUI_FONT_MEDIUM, 0, (cui_color){0}, al, true);
+        ui_txt_fill(ui, meta, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, al, true);
     }
 }
 
@@ -268,12 +269,12 @@ void cmp_view(void) {
         cui_request_wakeup(ui, (float)(BLINK_S - fmod(now - C.blink_t0, BLINK_S)) + 0.005f);
     }
     paint_arg pa = { shown, C.split };
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 12) {
-        cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 12, 16, 16, 0, 0) {
+        ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 0, 0, CUI_ALIGN_CENTER, 0) {
             cui_icon(ui, CUI_ICON_IMAGE, 18, CUI_COLOR_FOREGROUND);
             ui_txt(ui, "Compare", CUI_FONT_MEDIUM, 16, (cui_color){0}, false);
             cui_spacer(ui);
-            if (cui_button(ui, "Close", .variant = CUI_BUTTON_GHOST, .icon = CUI_ICON_X, .shortcut = "Esc")) cmp_close();
+            if (ui_btn_i(ui, "Close", CUI_ICON_X, NULL, "Esc", CUI_BUTTON_GHOST, 0, CUI_FIT, false)) cmp_close();
         }
         if (C.open) {
             ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 24) {
@@ -291,9 +292,9 @@ void cmp_view(void) {
                 C.split = fminf(1, fmaxf(0, sr.mouse.x / sr.rect.w));
                 C.blink = false;
             }
-            cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
-                if (cui_button(ui, "Split", .variant = C.blink ? CUI_BUTTON_GHOST : CUI_BUTTON_SECONDARY, .icon = CUI_ICON_PANEL_LEFT, .tooltip = "Drag across the pictures")) C.blink = false;
-                if (cui_button(ui, "Blink", .variant = C.blink ? CUI_BUTTON_SECONDARY : CUI_BUTTON_GHOST, .icon = CUI_ICON_EYE, .tooltip = "Flip between A and B")) { C.blink = true; C.blink_t0 = 0; }
+            ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 0, 0, CUI_ALIGN_CENTER, 0) {
+                if (ui_btn_i(ui, "Split", CUI_ICON_PANEL_LEFT, "Drag across the pictures", NULL, C.blink ? CUI_BUTTON_GHOST : CUI_BUTTON_SECONDARY, 0, CUI_FIT, false)) C.blink = false;
+                if (ui_btn_i(ui, "Blink", CUI_ICON_EYE, "Flip between A and B", NULL, C.blink ? CUI_BUTTON_SECONDARY : CUI_BUTTON_GHOST, 0, CUI_FIT, false)) { C.blink = true; C.blink_t0 = 0; }
                 cui_gap(ui, 8);
                 ui_txt(ui, C.held ? "Space: release to go back" : "Space: hold to see B", CUI_FONT_BODY, 13, CUI_COLOR_TEXT_MUTED, false);
                 cui_spacer(ui);

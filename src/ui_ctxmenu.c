@@ -181,7 +181,7 @@ enum ctxmenu_pick ctxmenu_item_ex(cui_ctx *ui, const char *label, const cui_menu
     if (cascade_depth < 0) return cui_menu_item_ex(ui, label, o) ? CTXMENU_MOUSE : CTXMENU_NONE;
     return cascade_item(ui, label, o->shortcut, o->icon, 0, (o->disabled ? SM_DISABLED : 0) | (o->checked ? SM_CHECKED : 0), false);
 }
-enum ctxmenu_pick ui_cmi(const char *label, const char *icon, const char *shortcut, bool disabled) {
+DFM_NOINLINE enum ctxmenu_pick ui_cmi(const char *label, const char *icon, const char *shortcut, bool disabled) {
     cui_menu_item_opts o = { .icon = icon, .shortcut = shortcut, .disabled = disabled };
     return ctxmenu_item_ex(A.ui, label, &o);
 }
@@ -776,12 +776,6 @@ bool ui_wheel_scrolling(void) { return A.ui->scroll_dy != 0 || A.ui->scroll_dx !
 void ui_node_opacity(float o) { A.ui->nodes[cui__current(A.ui)].opacity = o; }
 void ui_push_alpha(float a) { cui__push_xform(A.ui, 1, 0, 0, a, 0, 0); }
 void ui_pop_alpha(void) { cui__pop_xform(A.ui); }
-
-#ifdef _MSC_VER
-#define DFM_NOINLINE __declspec(noinline)
-#else
-#define DFM_NOINLINE
-#endif
 
 /* CUI seeds both drawing stacks before any of these paint helpers run. */
 #define DRAW_XFORM(ui) ((ui)->dl.xform_stack[(ui)->dl.xform_depth - 1])

@@ -987,16 +987,27 @@ static void parse_args(options *o) {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return;
+    static const struct { const wchar_t *flag; size_t off, cap; } str_opts[] = {
+        { L"--shot", offsetof(options, shot), sizeof o->shot },
+        { L"--test-state", offsetof(options, test_state), sizeof o->test_state },
+        { L"--path", offsetof(options, path), sizeof o->path },
+        { L"--select", offsetof(options, select), sizeof o->select },
+        { L"--search", offsetof(options, search), sizeof o->search },
+    };
     for (int i = 1; i < argc; i++) {
         const wchar_t *a = argv[i];
-        bool more = i + 1 < argc;
-        if (!wcscmp(a, L"--shot") && more) arg_u8(argv[++i], o->shot, sizeof o->shot);
-        else if (!wcscmp(a, L"--update-ready") && more) wcsncpy_s(o->update_ready, 128, argv[++i], _TRUNCATE);
-        else if (!wcscmp(a, L"--test-state") && more) arg_u8(argv[++i], o->test_state, sizeof o->test_state);
-        else if (!wcscmp(a, L"--path") && more) arg_u8(argv[++i], o->path, sizeof o->path);
-        else if (!wcscmp(a, L"--loc") && more) { ++i; o->loc = !wcscmp(argv[i], L"recent") ? LOC_RECENT : !wcscmp(argv[i], L"starred") ? LOC_STARRED : !wcscmp(argv[i], L"trash") ? LOC_TRASH : !wcscmp(argv[i], L"other") ? LOC_OTHER : !wcscmp(argv[i], L"fresh") ? LOC_FRESH : 0; }
-        else if (!wcscmp(a, L"--select") && more) arg_u8(argv[++i], o->select, sizeof o->select);
-        else if (!wcscmp(a, L"--search") && more) arg_u8(argv[++i], o->search, sizeof o->search);
+        bool more = i + 1 < argc, matched = false;
+        if (more) for (int k = 0; k < (int)(sizeof str_opts / sizeof *str_opts); k++) {
+            if (!wcscmp(a, str_opts[k].flag)) { arg_u8(argv[++i], (char *)o + str_opts[k].off, str_opts[k].cap); matched = true; break; }
+        }
+        if (matched) continue;
+        if (!wcscmp(a, L"--update-ready") && more) wcsncpy_s(o->update_ready, 128, argv[++i], _TRUNCATE);
+        else if (!wcscmp(a, L"--loc") && more) {
+            static const wchar_t locs[][8] = { L"recent", L"starred", L"trash", L"other", L"fresh" };
+            const wchar_t *v = argv[++i];
+            o->loc = 0;
+            for (int j = 0; j < 5; j++) if (!wcscmp(v, locs[j])) { o->loc = j + 1; break; }
+        }
         else if (!wcscmp(a, L"--act") && more) {
             static const wchar_t names[][9] = {L"menu", L"bgmenu", L"rename", L"newdir", L"listmenu", L"listbg"};
             const wchar_t *name = argv[++i];
@@ -1054,6 +1065,24 @@ static void json_text(FILE *f, const char *s) {
     fputc('"', f);
 }
 
+static void snap_str(FILE *f, const char *key, const char *val) {
+    fprintf(f, ",\"%s\":", key);
+    json_text(f, val);
+}
+
+static void snap_names(FILE *f, const char *key, int mode) {
+    fprintf(f, ",\"%s\":[", key);
+    bool comma = false;
+    int lim = mode == 2 ? (A.vis_n < 300 ? A.vis_n : 300) : A.vis_n;
+    for (int i = 0; i < lim; i++) {
+        if ((mode == 0 && !A.sel[i]) || (mode == 1 && !(app_item(i)->flags & FS_INCOMING))) continue;
+        if (comma) fputc(',', f);
+        json_text(f, app_item_name(i));
+        comma = true;
+    }
+    fputc(']', f);
+}
+
 /* Test actions arrive through the real Win32 window; this only captures state.
    A listing counts as finished only once the window has applied it, so state and count agree. */
 static void test_snapshot(const char *base) {
@@ -1069,34 +1098,26 @@ static void test_snapshot(const char *base) {
     snprintf(output, sizeof output, "%s.json", base);
     FILE *f = fopen(output, "w");
     if (!f) return;
-    fprintf(f, "{\"loc\":%d,\"trash\":%d,\"views\":%d,\"path\":", A.loc, A.trash_n, views_state()); json_text(f, A.path);
+    fprintf(f, "{\"loc\":%d,\"trash\":%d,\"views\":%d", A.loc, A.trash_n, views_state());
+    snap_str(f, "path", A.path);
     fprintf(f, ",\"fresh_total\":%d,\"fresh_missed\":%d,\"fresh_running\":%d,\"fresh\":[", fresh_group_total(), fresh_missed(), fresh_running());
     for (int i = 0; A.loc == LOC_FRESH && A.list && i < A.vis_n; i++) {   /* Just Made: the shown groups, for the checks */
         fprintf(f, "%s[", i ? "," : "");
         json_text(f, fs_extra(A.list, app_item(i)->path_off));
         fprintf(f, ",%s,%llu,%llu]", fs_extra(A.list, app_item(i)->id_off), (unsigned long long)app_item(i)->size, (unsigned long long)app_item(i)->mtime);
     }
-    fprintf(f, "]");
-    fprintf(f, ",\"view\":%d,\"state\":%d,\"count\":%d,\"selected\":%d,\"cursor\":%d,"
+    fprintf(f, "],\"view\":%d,\"state\":%d,\"count\":%d,\"selected\":%d,\"cursor\":%d,"
                "\"first\":%d,\"last\":%d,\"cols\":%d,\"hidden\":%d,\"narrow\":%d,\"overlay\":%d,"
-               "\"typing\":%d,\"ctx\":%d,\"search\":%d,\"searching\":%d,\"act\":%d,\"row\":[%.2f,%.2f,%.2f,%.2f],\"selection\":[",
+               "\"typing\":%d,\"ctx\":%d,\"search\":%d,\"searching\":%d,\"act\":%d",
             A.view, A.list ? (A.list_seen ? fs_list_state(A.list) : FS_LOADING) : -1, A.vis_n, A.sel_n, A.cursor,
             A.first_row, A.last_row, A.cols, A.show_hidden, app_is_narrow(), A.sidebar_open,
-            cui_wants_keyboard(A.ui), ctxmenu_is_open(A.ui), A.search_open, A.searching, act_state(), A.first_rect.x, A.first_rect.y, A.first_rect.w, A.first_rect.h);
-    bool comma = false;
-    for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) {
-        if (comma) fputc(',', f);
-        json_text(f, app_item_name(i)); comma = true;
-    }
-    fprintf(f, "],\"listed\":%d,\"skel\":%d,\"loads\":%u,\"watch\":%d,\"watch_events\":%u,\"watch_ms\":%lld,\"incoming\":[", A.list ? A.list->count : 0, A.skel_frames, A.nav_gen, watch_is_open(), watch_test_events(), (long long)(swap_tick - watch_test_t0()));
-    comma = false;
-    for (int i = 0; i < A.vis_n; i++) if (app_item(i)->flags & FS_INCOMING) {
-        if (comma) fputc(',', f);
-        json_text(f, app_item_name(i)); comma = true;
-    }
-    fprintf(f, "],\"names\":[");
-    for (int i = 0; i < A.vis_n && i < 300; i++) { if (i) fputc(',', f); json_text(f, app_item_name(i)); }
-    fprintf(f, "],\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_app_icons, test_icon_wakes);
+            cui_wants_keyboard(A.ui), ctxmenu_is_open(A.ui), A.search_open, A.searching, act_state());
+    ui_snap_rect(f, "row", A.first_rect);
+    snap_names(f, "selection", 0);
+    fprintf(f, ",\"listed\":%d,\"skel\":%d,\"loads\":%u,\"watch\":%d,\"watch_events\":%u,\"watch_ms\":%lld", A.list ? A.list->count : 0, A.skel_frames, A.nav_gen, watch_is_open(), watch_test_events(), (long long)(swap_tick - watch_test_t0()));
+    snap_names(f, "incoming", 1);
+    snap_names(f, "names", 2);
+    fprintf(f, ",\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_app_icons, test_icon_wakes);
     if (A.view == VIEW_LIST) for (int i = A.first_row; i < A.last_row && i < A.vis_n; i++) {
         if (i != A.first_row) fputc(',', f);
         fprintf(f, "%.2f", ui_list_row_y(i + 1) - ui_list_row_y(i));
@@ -1118,22 +1139,24 @@ static void test_snapshot(const char *base) {
         if (k++) fputc(',', f);
         fputc('[', f); json_text(f, app_item_name(i)); fprintf(f, ",%d,", sk); json_text(f, sz); fputc(']', f);
     }
-    fprintf(f, "],\"fsz_open\":%d,\"sel_pending\":%d,\"pill\":", sizes_open(), A.sel_pending); json_text(f, ui_pill_text());
-    fprintf(f, ",\"content_w\":%.2f,\"cell_h\":%.2f,\"probe\":%d,\"band\":%d,\"zv\":%.4f,\"icon_px\":%.2f,\"zoom\":%d,\"icon\":%d,\"column_rows\":%d,\"sort_key\":%d,\"sort_desc\":%d,\"view_own\":%d,\"view_diff_default\":%d,\"slider\":[%.2f,%.2f,%.2f,%.2f],\"query\":",
+    fprintf(f, "],\"fsz_open\":%d,\"sel_pending\":%d", sizes_open(), A.sel_pending);
+    snap_str(f, "pill", ui_pill_text());
+    fprintf(f, ",\"content_w\":%.2f,\"cell_h\":%.2f,\"probe\":%d,\"band\":%d,\"zv\":%.4f,\"icon_px\":%.2f,\"zoom\":%d,\"icon\":%d,\"column_rows\":%d,\"sort_key\":%d,\"sort_desc\":%d,\"view_own\":%d,\"view_diff_default\":%d",
             A.content_w, A.cell_h, A.probe_idx, ui_band_dragging(), A.zv, app_icon_size(), (int)(A.zv + 0.5f), A.last_icon, A.column_rows,
-            A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0,
-            A.zoom_rect.x, A.zoom_rect.y, A.zoom_rect.w, A.zoom_rect.h); json_text(f, A.search);
+            A.sort_key, A.sort_desc ? 1 : 0, A.view_own ? 1 : 0, A.view_diff_default ? 1 : 0);
+    ui_snap_rect(f, "slider", A.zoom_rect);
+    snap_str(f, "query", A.search);
     ui_update_snapshot(f);
     ui_crash_snapshot(f);
     ui_toast_snapshot(f);
     fsearch_chip_snapshot(f);
     fprintf(f, ",\"type_w\":%.1f", A.view == VIEW_LIST ? ui_list_column_width(3) : 0.0f);   /* the Type column of the folder list */
     cmp_snapshot(f);
-    fprintf(f, ",\"documents\":"); json_text(f, A.places[2]);
-    fprintf(f, ",\"place\":%d,\"drive\":", app_at_place(2));
-    json_text(f, A.drive_n ? A.drives[0].root : "");
+    snap_str(f, "documents", A.places[2]);
+    fprintf(f, ",\"place\":%d", app_at_place(2));
+    snap_str(f, "drive", A.drive_n ? A.drives[0].root : "");
     act_test_snapshot(f);
-    fprintf(f, ",\"delete_title\":"); json_text(f, ui_delete_prompt_title(A.ui));
+    snap_str(f, "delete_title", ui_delete_prompt_title(A.ui));
     dnd_snapshot(f);
     act_jobs_snapshot(f);
     ui_sidebar_snapshot(f);

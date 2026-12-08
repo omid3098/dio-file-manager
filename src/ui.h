@@ -8,6 +8,12 @@
 #include "shellmenu.h"
 #include <stdio.h>
 
+#ifdef _MSC_VER
+#define DFM_NOINLINE __declspec(noinline)
+#else
+#define DFM_NOINLINE
+#endif
+
 enum { LOC_FOLDER = 0, LOC_RECENT, LOC_STARRED, LOC_TRASH, LOC_OTHER, LOC_FRESH };
 enum { VIEW_GRID = 0, VIEW_LIST = 1 };
 enum { Z_DETAILS, Z_LIST, Z_SMALL, Z_MEDIUM, Z_LARGE, Z_EXTRA, Z_COUNT };
@@ -400,6 +406,8 @@ bool menu_row(const char *label, bool chosen); /* around each cui_menu_item (sam
 void menu_snapshot(FILE *f);                   /* test state: the highlighted menu row and the rows' view */                    /* around each cui_menu_item: scrolls the column to the row the keyboard highlights */
 
 /* ui_chrome.c */
+int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur);
+void ui_toast_hr(const char *title, uint32_t code, const char *path);
 void ui_sidebar_header(void);
 void ui_sidebar_places(void);
 void drive_usage_text(const fs_drive *d, char *out, size_t cap);   /* ui_views.c: the sidebar tooltip of a drive */
@@ -416,7 +424,6 @@ void app_toggle_default_fm(void);           /* main.c: the "Use as Default File 
 bool app_default_fm(void);
 void ui_content_header(void);
 void ui_bottom_bar(void);          /* narrow windows: Back, Forward and the view controls */
-void ui_search_bar(void);
 bool ui_state_view(const char *icon, const char *title, const char *detail, const char *action);   /* a whole view's message; true when its action button (NULL: none) was clicked */
 void ui_loading_shapes(float alpha);        /* the placeholder shapes of the current view, at an opacity */
 void ui_loading_view(void);                 /* a listing running 200 ms or more: placeholder shapes in the current view's form */
@@ -427,10 +434,15 @@ void ui_progress_bar(cui_ctx *ui, float value, float height, bool danger);
 bool ui_drive_meter_bar(cui_ctx *ui, const char *id_str, float frac, bool danger, bool *show_pct);
 bool ui_checkbox(cui_ctx *ui, const char *label, bool *value);
 bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled);
+bool ui_btn_i(cui_ctx *ui, const char *label, const char *icon, const char *tip, const char *shortcut, cui_button_variant var, cui_control_size sz, cui_size w, bool disabled);
 bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color);
 void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap);
+void ui_txt_fill(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, cui_text_align al, bool nowrap);
 void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap);
+void ui_box_pad(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap, float px, float py, cui_align al, cui_justify ju);
 #define ui_box_s(ui, dir, w, h, gap) CUI__SCOPE(ui_box_begin((ui), (dir), (w), (h), (gap)), cui_box_end(ui))
+#define ui_box_p(ui, dir, w, h, gap, px, py, al, ju) CUI__SCOPE(ui_box_pad((ui), (dir), (w), (h), (gap), (px), (py), (al), (ju)), cui_box_end(ui))
+void ui_skel(cui_ctx *ui, float w, float h);
 void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int *first, int *last);
 void ui_vlist_end(cui_ctx *ui);
 void ui_status_pill(void);

@@ -65,8 +65,6 @@ bool ui_motion_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts
 bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
                            float width, float pad, float gap, bool menu,
                            double duration, float dx, float dy, float a0);
-cui_path_bar_result ui_motion_path_bar(cui_ctx *ui, const char *id, const char *const *segments, int n,
-                                       const cui_path_bar_opts *opts);
 bool ui_motion_dialog_begin(cui_ctx *ui, const char *title, bool *open,
                             const cui_dialog_opts *opts);
 void ui_motion_dialog_end(cui_ctx *ui, bool open);

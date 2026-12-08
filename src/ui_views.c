@@ -78,16 +78,7 @@ void views_open_location(void) {
 
 static struct { bool delete_open, delete_focus, empty_open; char title[320]; char **ids; size_t n; } V;
 
-static void toast_hr(const char *title, long hr) {
-    wchar_t msg[256] = L"";
-    DWORD code = (DWORD)hr;
-    if ((code >> 16) == 0x8007) code &= 0xFFFF;
-    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, msg, 255, NULL);
-    while (n && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n' || msg[n - 1] == L' ' || msg[n - 1] == L'.')) msg[--n] = 0;
-    char m[512];
-    if (!n || !fs_w_to_u8(msg, m, sizeof m)) snprintf(m, sizeof m, "Error 0x%08lx", (unsigned long)hr);
-    ui_toast_s(title, m, CUI_TONE_DANGER, 7);
-}
+static void toast_hr(const char *title, long hr) { ui_toast_hr(title, (uint32_t)hr, NULL); }
 
 static char **selected_ids(size_t *n) {
     size_t count = 0;
@@ -102,11 +93,7 @@ static char **selected_ids(size_t *n) {
     return p;
 }
 
-static void free_ids(char **p, size_t n) {
-    if (!p) return;
-    for (size_t i = 0; i < n; i++) free(p[i]);
-    free(p);
-}
+static void free_ids(char **p, size_t n) { act_free_paths(p, n); }
 
 void views_restore_selection(void) {
     if (A.loc != LOC_TRASH || A.sel_n == 0 || views_task_busy()) return;
@@ -140,10 +127,10 @@ void ui_trash_bar(void) {
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
     bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
-    cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 8, .gap = 8, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 16, 8, CUI_ALIGN_CENTER, 0) {
         char t[64] = "";
         if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 item" : "%d items", A.vis_n);
-        cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
+        ui_txt_fill(ui, t, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, CUI_TEXT_LEFT, false);
         if (ui_btn(ui, "Restore", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, A.sel_n == 0 || busy)) views_restore_selection();
         if (ui_btn(ui, "Empty Trash\xE2\x80\xA6", CUI_BUTTON_DANGER, CUI_SIZE_SM, !loaded || A.list->count == 0 || busy)) views_ask_empty();
     }
@@ -153,12 +140,12 @@ void ui_trash_bar(void) {
 void ui_fresh_bar(void) {
     cui_ctx *ui = A.ui;
     bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
-    cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 8, .gap = 8, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 16, 8, CUI_ALIGN_CENTER, 0) {
         char t[160] = "";
         if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 group, last 24 hours" : "%d groups, last 24 hours", A.vis_n);
         if (fresh_missed()) snprintf(t + strlen(t), sizeof t - strlen(t), loaded ? ". Some changes were missed." : "Some changes were missed.");
-        cui_text(ui, t, .color = CUI_COLOR_TEXT_SECONDARY, .width = CUI_FILL);
-        if (cui_button(ui, "Move to Trash", .icon = CUI_ICON_TRASH_2, .size = CUI_SIZE_SM, .variant = CUI_BUTTON_DANGER, .disabled = A.sel_n == 0)) act_trash_groups();
+        ui_txt_fill(ui, t, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, CUI_TEXT_LEFT, false);
+        if (ui_btn_i(ui, "Move to Trash", CUI_ICON_TRASH_2, NULL, NULL, CUI_BUTTON_DANGER, CUI_SIZE_SM, CUI_FIT, A.sel_n == 0)) act_trash_groups();
     }
     cui_separator(ui);
 }

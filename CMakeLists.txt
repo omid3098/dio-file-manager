@@ -14,6 +14,8 @@ set(CUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CUI_TEXT_SHAPING ON CACHE BOOL "" FORCE)
 # Text uses Windows fonts; retain only Lucide from CUI's embedded fonts.
 set(CUI_DEFAULT_FONTS OFF CACHE BOOL "" FORCE)
+# Images are decoded with Windows WIC (src/imgdec.c), not stb_image.
+set(CUI_STB_IMAGE OFF CACHE BOOL "" FORCE)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cui-pin.cmake)
 if(NOT DFM_CUI_REPOSITORY STREQUAL "https://github.com/yappologistic/CUI.git")
   message(FATAL_ERROR "The CUI pin must use upstream yappologistic/CUI. Run: python tools/update_cui.py")
@@ -68,7 +70,7 @@ set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $
 target_compile_options(cui PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)
 # Delay-load heavy shell, graphics, network, and device DLLs so CLI commands and startup skip unused loaders.
 target_link_options(dio-file-manager-raw PRIVATE
-  /IGNORE:4199
+  /IGNORE:4199 /MANIFEST:NO
   /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll /DELAYLOAD:oleaut32.dll /DELAYLOAD:shlwapi.dll
   /DELAYLOAD:comctl32.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:setupapi.dll /DELAYLOAD:cfgmgr32.dll
   /DELAYLOAD:winhttp.dll /DELAYLOAD:bcrypt.dll /DELAYLOAD:opengl32.dll

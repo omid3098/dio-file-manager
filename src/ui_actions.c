@@ -87,27 +87,7 @@ static struct {
 
 static HWND hwnd(void) { return (HWND)A.hwnd; }
 
-static void error_text(DWORD code, const char *path, char *out, size_t cap) {
-    wchar_t msg[256] = L"";
-    if ((code >> 16) == 0x8007) code &= 0xFFFF;
-    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, msg, 255, NULL);
-    while (n && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n' || msg[n - 1] == L' ' || msg[n - 1] == L'.')) msg[--n] = 0;
-    char m[512];
-    if (!n || !fs_w_to_u8(msg, m, sizeof m)) snprintf(m, sizeof m, "Error %lu", (unsigned long)code);
-    const char *leaf = path ? strrchr(path, '\\') : NULL;
-    leaf = leaf ? leaf + 1 : path;
-    if (leaf && leaf[0]) {
-        char tail[520];
-        snprintf(tail, sizeof tail, ": %s", m);
-        dlg_quoted_leaf(leaf, tail, out, cap);   /* a long name is shortened at whole characters, never the message */
-    } else snprintf(out, cap, "%s", m);
-}
-
-static void toast_error(const char *title, DWORD code, const char *path) {
-    char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
-    error_text(code, path, d, sizeof d);
-    ui_toast_s(title, d, CUI_TONE_DANGER, 7);
-}
+static void toast_error(const char *title, DWORD code, const char *path) { ui_toast_hr(title, (uint32_t)code, path); }
 
 static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && A.list && fs_list_state(A.list) == FS_DONE; }
 void act_reselect(const char *name) { snprintf(G.reselect, sizeof G.reselect, "%s", name); G.reselect_reveal = false; }
@@ -748,7 +728,7 @@ static void name_popover(void) {
             cui_pop_id(ui);
             bool unchanged = rename && !strcmp(G.name, G.orig);
             bool ok = !err && !unchanged;
-            cui_row(ui, .width = CUI_FILL, .gap = 8, .justify = CUI_JUSTIFY_END) {
+            ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 0, 0, 0, CUI_JUSTIFY_END) {
                 if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_SM, false)) close = true;
                 G.pop_cancel = cui_last_rect(ui);
                 if (ui_btn(ui, rename ? "Rename" : "Create", CUI_BUTTON_PRIMARY, CUI_SIZE_SM, !ok)) { submit_popover(); close = true; }
@@ -769,50 +749,47 @@ static void conflict_dialog(void) {
     cui_ctx *ui = A.ui;
     if (!G.conflict_open || !G.conflict) return;
     char nm[260], dir[FS_PATH_MAX], t[400], d[700];
-    if (G.conflict->st.cannot_trash) {
+    bool trash_fail = G.conflict->st.cannot_trash;
+    const char *title;
+    if (trash_fail) {
         /* GNOME Files' question for an item the Trash cannot take. The item stays put until the answer is Delete. */
         dlg_short_leaf(G.conflict->st.conflict_source, nm, sizeof nm);
         snprintf(d, sizeof d, "\xE2\x80\x9C%s\xE2\x80\x9D cannot be moved to the Trash. If you delete it, it will be permanently lost.", nm);
         snprintf(G.dialog_text, sizeof G.dialog_text, "%s", d);
-        bool shown = true;
-        if (ui_dialog_begin(ui, "Cannot move file to trash, do you want to delete immediately?", &shown, d, true, true)) {
-            if (G.conflict->n > 1) ui_checkbox(ui, "Apply this action to all files", &G.apply_all);
-            cui_dialog_footer_begin(ui);
-            int ans = -1;
-            if (ui_btn(ui, "Cancel", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) { ops_cancel(G.conflict->job); G.conflict_open = false; G.conflict = NULL; }
-            G.conflict_buttons[0] = cui_last_rect(ui);
-            if (G.conflict && ui_btn(ui, "Skip", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_SKIP;
-            G.conflict_buttons[1] = cui_last_rect(ui);
-            if (G.conflict && ui_btn(ui, "Delete", CUI_BUTTON_DANGER, CUI_SIZE_MD, false)) ans = OPS_DELETE_NOW;
-            G.conflict_buttons[2] = cui_last_rect(ui);
-            cui_dialog_footer_end(ui);
-            ui_motion_dialog_end(ui, shown && G.conflict_open && ans < 0);
-            if (ans >= 0 && G.conflict) { ops_resolve(G.conflict->job, (ops_answer)ans, G.apply_all); G.conflict_open = false; G.conflict = NULL; }
-        }
-        return;
+        title = "Cannot move file to trash, do you want to delete immediately?";
+    } else {
+        dlg_short_leaf(G.conflict->st.conflict_target, nm, sizeof nm);
+        if (!fs_parent(G.conflict->st.conflict_target, dir, sizeof dir)) dir[0] = 0;
+        const char *dn = strrchr(dir, '\\');
+        char dnm[260];
+        dlg_short_name(dn && dn[1] ? dn + 1 : dir, dnm, sizeof dnm);
+        snprintf(t, sizeof t, "Replace \xE2\x80\x9C%s\xE2\x80\x9D?", nm);
+        snprintf(d, sizeof d, "Another file with the same name already exists in \xE2\x80\x9C%s\xE2\x80\x9D.", dnm);
+        title = t;
     }
-    dlg_short_leaf(G.conflict->st.conflict_target, nm, sizeof nm);
-    if (!fs_parent(G.conflict->st.conflict_target, dir, sizeof dir)) dir[0] = 0;
-    const char *dn = strrchr(dir, '\\');
-    char dnm[260];
-    dlg_short_name(dn && dn[1] ? dn + 1 : dir, dnm, sizeof dnm);
-    snprintf(t, sizeof t, "Replace \xE2\x80\x9C%s\xE2\x80\x9D?", nm);
-    snprintf(d, sizeof d, "Another file with the same name already exists in \xE2\x80\x9C%s\xE2\x80\x9D.", dnm);
     bool open = true;
-    if (ui_dialog_begin(ui, t, &open, d, true, true)) {
-        ui_checkbox(ui, "Apply this action to all files", &G.apply_all);
-        cui_dialog_footer_begin(ui);
-        ops_answer ans = (ops_answer)-1;
-        if (ui_btn(ui, "Skip", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_SKIP;
-        G.conflict_buttons[0] = cui_last_rect(ui);
-        if (ui_btn(ui, "Keep Both", CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) ans = OPS_KEEP_BOTH;
-        G.conflict_buttons[1] = cui_last_rect(ui);
-        if (ui_btn(ui, "Replace", CUI_BUTTON_DANGER, CUI_SIZE_MD, false)) ans = OPS_REPLACE;
-        G.conflict_buttons[2] = cui_last_rect(ui);
-        cui_dialog_footer_end(ui);
-        ui_motion_dialog_end(ui, open && (int)ans < 0);
-        if ((int)ans >= 0) { ops_resolve(G.conflict->job, ans, G.apply_all); G.conflict_open = false; G.conflict = NULL; }
+    if (!ui_dialog_begin(ui, title, &open, d, true, true)) return;
+    if (!trash_fail || G.conflict->n > 1) ui_checkbox(ui, "Apply this action to all files", &G.apply_all);
+    static const char *const lbl[2][3] = {
+        { "Skip", "Keep Both", "Replace" },
+        { "Cancel", "Skip", "Delete" },
+    };
+    static const int val[2][3] = {
+        { OPS_SKIP, OPS_KEEP_BOTH, OPS_REPLACE },
+        { -2, OPS_SKIP, OPS_DELETE_NOW },
+    };
+    cui_dialog_footer_begin(ui);
+    int ans = -1;
+    for (int i = 0; i < 3; i++) {
+        if (G.conflict && ui_btn(ui, lbl[trash_fail][i], i == 2 ? CUI_BUTTON_DANGER : CUI_BUTTON_SECONDARY, CUI_SIZE_MD, false)) {
+            if (val[trash_fail][i] == -2) { ops_cancel(G.conflict->job); G.conflict_open = false; G.conflict = NULL; }
+            else ans = val[trash_fail][i];
+        }
+        G.conflict_buttons[i] = cui_last_rect(ui);
     }
+    cui_dialog_footer_end(ui);
+    ui_motion_dialog_end(ui, open && G.conflict_open && ans < 0);
+    if (ans >= 0 && G.conflict) { ops_resolve(G.conflict->job, (ops_answer)ans, G.apply_all); G.conflict_open = false; G.conflict = NULL; }
 }
 
 static void delete_dialog(void) {
@@ -847,7 +824,7 @@ void act_job_button(void) {
     if (!G.jobs) {   /* the last job ended: a check or a cross takes the ring's place, holds, and dissolves */
         if (G.job_mark == CUI_STATUS_IDLE) return;
         bool shown = true;
-        cui_row(ui, .width = CUI_PX(36), .height = CUI_PX(36), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
+        ui_box_p(ui, CUI_ROW, CUI_PX(36), CUI_PX(36), 0, 0, 0, CUI_ALIGN_CENTER, CUI_JUSTIFY_CENTER) {
             cui_push_id_int(ui, G.mark_serial);
             shown = ui_job_end_mark(ui, "job-end", G.job_mark);
             cui_pop_id(ui);

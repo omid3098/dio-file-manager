@@ -55,12 +55,30 @@ static bool restore_hidden_rows(void) {
     return ok;
 }
 
-int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur) {
+DFM_NOINLINE int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur) {
     cui_toast_opts o = { .description = desc, .tone = tone, .duration = dur };
     return cui_toast_ex(A.ui, title, &o);
 }
 
-void ui_snap_rect(FILE *f, const char *key, cui_rect r) {
+void ui_toast_hr(const char *title, uint32_t code, const char *path) {
+    wchar_t msg[256] = L"";
+    DWORD c = (DWORD)code;
+    if ((c >> 16) == 0x8007) c &= 0xFFFF;
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, c, 0, msg, 255, NULL);
+    while (n && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n' || msg[n - 1] == L' ' || msg[n - 1] == L'.')) msg[--n] = 0;
+    char m[512], d[DLG_TOAST_DESC_CAP];
+    if (!n || !fs_w_to_u8(msg, m, sizeof m)) snprintf(m, sizeof m, (code & 0x80000000u) ? "Error 0x%08lx" : "Error %lu", (unsigned long)code);
+    const char *leaf = path ? strrchr(path, '\\') : NULL;
+    leaf = leaf ? leaf + 1 : path;
+    if (leaf && leaf[0]) {
+        char tail[520];
+        snprintf(tail, sizeof tail, ": %s", m);
+        dlg_quoted_leaf(leaf, tail, d, sizeof d);
+    } else snprintf(d, sizeof d, "%s", m);
+    ui_toast_s(title, d, CUI_TONE_DANGER, 7);
+}
+
+DFM_NOINLINE void ui_snap_rect(FILE *f, const char *key, cui_rect r) {
     if (key) fprintf(f, ",\"%s\":[%.2f,%.2f,%.2f,%.2f]", key, r.x, r.y, r.w, r.h);
     else fprintf(f, "[%.2f,%.2f,%.2f,%.2f]", r.x, r.y, r.w, r.h);
 }
@@ -105,7 +123,8 @@ static bool sb_right_click(bool over) {
 }
 
 /* After a row: a right click on it opens the menu for it. A row with no key (Other Locations) only offers Show Hidden Places. */
-static void row_rclick(cui_rect r, const char *key, bool added) {
+static DFM_NOINLINE void row_rclick(const char *key, bool added) {
+    cui_rect r = cui_last_rect(A.ui);
     if (srow_n < 96) { snprintf(srow[srow_n].key, sizeof srow[0].key, "%s", key[0] ? key : "other"); srow[srow_n].dim = false; srow[srow_n++].r = r; }
     if (!sb_right_click(cui_last_hovered(A.ui))) return;
     sbm.hit = true;
@@ -175,7 +194,7 @@ static header_plan plan_header(void) {
     return hp;
 }
 
-static bool mrow(cui_ctx *ui, const char *label, const char *icon, bool checked, const char *shortcut) {
+static DFM_NOINLINE bool mrow(cui_ctx *ui, const char *label, const char *icon, bool checked, const char *shortcut) {
     return menu_row(label, cui_menu_item(ui, label, .icon = icon, .checked = checked, .shortcut = shortcut));
 }
 
@@ -237,7 +256,7 @@ static void main_menu(const header_plan *hp) {
 void ui_sidebar_header(void) {
     cui_ctx *ui = A.ui;
     header_plan hp = plan_header();
-    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(HEADER_H), .pad_x = 8, .gap = 4) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(HEADER_H), 4, 8, 0, 0, 0) {
         cui_spacer(ui);
         main_menu(&hp);
     }
@@ -289,7 +308,7 @@ void ui_sidebar_slide_begin(float shown, float full, float height) {
 
 void ui_sidebar_slide_end(void) { cui__close(A.ui); }
 
-static bool nav_row(cui_ctx *ui, const char *label, const char *icon, bool selected, const char *badge) {
+static DFM_NOINLINE bool nav_row(cui_ctx *ui, const char *label, const char *icon, bool selected, const char *badge) {
     cui_id id = cui_make_id(ui, label) ^ 0x4A570005u;
     cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
     struct { float hover, focus; cui_spring press; } *st = cui_state(ui, id, sizeof *st);
@@ -365,6 +384,14 @@ void ui_sidebar_snapshot(FILE *f) {
     fprintf(f, "]");
 }
 
+static DFM_NOINLINE bool place_item(const char *key, const char *label, const char *icon, bool sel, const char *badge, const char *dest, int *top) {
+    if (sidebar_is_hidden(key)) return false;
+    (*top)++;
+    if (nav_row(A.ui, label, icon, sel, badge)) app_navigate(dest);
+    row_rclick(key, false);
+    return true;
+}
+
 void ui_sidebar_places(void) {
     cui_ctx *ui = A.ui;
     /* The sheet body must reserve the footer's height; only its places list scrolls. */
@@ -397,38 +424,23 @@ void ui_sidebar_places(void) {
     srow_n = 0;
     /* Scroll state must not share the navigation highlight group's "places" id. */
     cui_column(ui, .id = "places-scroll", .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_top = app_is_narrow() ? 8.0f : 0.0f, .pad_bottom = 8, .gap = 2, .scroll_y = true) {
-        if (!sidebar_is_hidden("recent")) {
-            top++;
-            if (place_row("Recent", CUI_ICON_CLOCK, A.loc == LOC_RECENT)) app_navigate("@1");
-            row_rclick(cui_last_rect(ui), "recent", false);
-        }
-        if (!sidebar_is_hidden("fresh")) {
-            top++;
+        place_item("recent", "Recent", CUI_ICON_CLOCK, A.loc == LOC_RECENT, NULL, "@1", &top);
+        {
             char fb[16];
             snprintf(fb, sizeof fb, "%d", fresh_group_total() > 99 ? 99 : fresh_group_total());
-            if (nav_row(A.ui, "Just Made", CUI_ICON_SPARKLES, A.loc == LOC_FRESH, fresh_group_total() > 0 ? fb : NULL)) app_navigate("@5");
-            row_rclick(cui_last_rect(ui), "fresh", false);
+            place_item("fresh", "Just Made", CUI_ICON_SPARKLES, A.loc == LOC_FRESH, fresh_group_total() > 0 ? fb : NULL, "@5", &top);
         }
-        if (!sidebar_is_hidden("starred")) {
-            top++;
-            if (place_row("Starred", CUI_ICON_STAR, A.loc == LOC_STARRED)) app_navigate("@2");
-            row_rclick(cui_last_rect(ui), "starred", false);
-        }
+        place_item("starred", "Starred", CUI_ICON_STAR, A.loc == LOC_STARRED, NULL, "@2", &top);
         for (int i = 0; i < 7; i++) {
             place_key(i, key);
-            if (!A.places[i][0] || sidebar_is_hidden(key)) continue;
-            top++;
-            if (place_row(PLACE_LABEL[i], PLACE_ICON[i], app_at_place(i))) app_navigate(A.places[i]);
-            row_rclick(cui_last_rect(ui), key, false);
-            dnd_row(A.places[i]);
+            if (A.places[i][0] && place_item(key, PLACE_LABEL[i], PLACE_ICON[i], app_at_place(i), NULL, A.places[i], &top))
+                dnd_row(A.places[i]);
         }
-        if (!sidebar_is_hidden("trash")) {
-            top++;
+        {
             char tb[16];
             snprintf(tb, sizeof tb, "%d", A.trash_n);
-            if (nav_row(ui, "Trash", CUI_ICON_TRASH_2, A.loc == LOC_TRASH, A.trash_n > 0 ? tb : NULL)) app_navigate("@3");
-            row_rclick(cui_last_rect(ui), "trash", false);
-            dnd_row("@3");
+            if (place_item("trash", "Trash", CUI_ICON_TRASH_2, A.loc == LOC_TRASH, A.trash_n > 0 ? tb : NULL, "@3", &top))
+                dnd_row("@3");
         }
         for (int i = 0; i < sidebar_count(); i++) {   /* the folders the user added, in the order added; a missing one is dimmed but still opens */
             const char *p = sidebar_path(i);
@@ -442,7 +454,7 @@ void ui_sidebar_places(void) {
                 if (gone) ui_node_opacity(0.5f);
                 if (place_row(label, CUI_ICON_FOLDER, A.loc == LOC_FOLDER && sidebar_same_path(A.path, p))) app_navigate(p);
                 cui_tooltip(ui, p);
-                row_rclick(cui_last_rect(ui), p, true);
+                row_rclick(p, true);
                 if (srow_n) srow[srow_n - 1].dim = gone;
                 if (!gone) dnd_row(p);   /* a drop goes into the folder; a missing one takes none */
             }
@@ -468,7 +480,7 @@ void ui_sidebar_places(void) {
                         else snprintf(dlabel, sizeof dlabel, "%s", A.drives[i].name);
                     }
                     if (place_row(chip_w > 0 ? dlabel : A.drives[i].name, CUI_ICON_SERVER, here)) app_navigate(A.drives[i].root);
-                    row_rclick(cui_last_rect(ui), key, false);
+                    row_rclick(key, false);
                     dnd_row(A.drives[i].root);
                     if (A.drives[i].total) {   /* how full the drive is: a thin bar under the label, in the Other Locations colours */
                         char tip[64];
@@ -499,7 +511,7 @@ void ui_sidebar_places(void) {
             cui_pop_id(ui);
         }
         if (place_row("Other Locations", CUI_ICON_PLUS, A.loc == LOC_OTHER)) app_navigate("@4");
-        row_rclick(cui_last_rect(ui), "", false);
+        row_rclick("", false);
     }
     version_rect = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
     ui_update_footer();
@@ -664,7 +676,7 @@ static void view_options_menu(cui_placement where) {
     ui_view_options_surface();
     cui_column(ui, .id = "view-scroll", .width = CUI_FILL, .gap = 4, .max_height = cui_viewport_size(ui).y - 80, .scroll_y = true) {
     /* Grid or list: three linked icon toggles, the current one lit. A click switches the view at once and the menu stays open. */
-    cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 0, 0, 0, 0, CUI_JUSTIFY_CENTER) {
         static const char *const modes[3] = { "Grid view", "List view", "Disk Tree (Ctrl 3)" };
         static const char *const mode_icons[3] = { CUI_ICON_GRID_3X3, CUI_ICON_LIST, CUI_ICON_LAYOUT_DASHBOARD };
         bool was_tree = app_tree_on();
@@ -724,7 +736,7 @@ static void view_options_menu(cui_placement where) {
         zoom_slider(ui, "View size", A.zv, 0, Z_COUNT - 1);   /* the ticks only mark the six stops */
         A.zoom_rect = cui_last_rect(ui);
         cui_canvas(ui, "zoom-ticks", CUI_FILL, CUI_PX(4), paint_zoom_ticks, NULL, 0);
-        cui_text(ui, names[A.zoom], .width = CUI_FILL, .align = CUI_TEXT_CENTER, .size = 13, .color = CUI_COLOR_TEXT_SECONDARY);
+        ui_txt_fill(ui, names[A.zoom], CUI_FONT_BODY, 13, CUI_COLOR_TEXT_SECONDARY, CUI_TEXT_CENTER, false);
     } else A.zoom_rect = (cui_rect){ 0 };
     cui_menu_separator(ui);
     menu_rows_begin("view-scroll");
@@ -738,14 +750,14 @@ static void view_options_menu(cui_placement where) {
         cui_menu_separator(ui);
         ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
             if (A.view_diff_default) {
-                if (cui_button(ui, "Set as Default", .variant = CUI_BUTTON_SECONDARY, .width = CUI_FILL)) {
+                if (ui_btn_i(ui, "Set as Default", NULL, NULL, NULL, CUI_BUTTON_SECONDARY, 0, CUI_FILL, false)) {
                     app_set_view_as_default();
                     ui_menu_eat_activation();
                 }
                 view_default_rect = cui_last_rect(ui);
             }
             if (A.view_own) {
-                if (cui_button(ui, "Reset", .variant = CUI_BUTTON_SECONDARY, .width = A.view_diff_default ? CUI_FIT : CUI_FILL)) {
+                if (ui_btn_i(ui, "Reset", NULL, NULL, NULL, CUI_BUTTON_SECONDARY, 0, A.view_diff_default ? CUI_FIT : CUI_FILL, false)) {
                     app_reset_folder_view();
                     ui_menu_eat_activation();
                 }
@@ -771,25 +783,226 @@ void ui_bottom_bar(void) {
     cui_ctx *ui = A.ui;
     cui_color dim = chrome_icon_color();
     cui_box(ui, .width = CUI_FILL, .height = CUI_PX(1), .bg = CUI_COLOR_BORDER_SUBTLE) {}
-    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BAR_H - 1), .pad_x = 8, .gap = 4, .align = CUI_ALIGN_CENTER) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(BAR_H - 1), 4, 8, 0, CUI_ALIGN_CENTER, 0) {
         history_buttons(dim);
         cui_spacer(ui);
         view_options_menu(CUI_PLACE_TOP_END);
     }
 }
 
-/* Matches cui__pb_state in the pinned cui_treetable.c so breadcrumb sibling menus use ui_motion_popup_begin. */
+/* Self-contained Halo breadcrumb path bar (replaces cui_path_bar_ex so cui_treetable.obj is not linked). */
 typedef struct {
-    bool editing, start_edit;
+    bool editing, start_edit, init;
     int menu_seg;
     cui_id menu_anchor, prev_focus;
     float hover;
-    bool init;
     char buf[1024];
 } path_bar_state;
 
-static bool path_bar_menu_begin(cui_ctx *ui, const char *id_str, int *segment) {
-    cui_id id = cui_make_id(ui, id_str);
+static DFM_NOINLINE cui_id pb_item_id(cui_ctx *ui, int k, const char *what) {
+    cui_push_id(ui, "pathbar");
+    if (k >= 0) cui_push_id_int(ui, k);
+    cui_id id = cui_make_id(ui, what);
+    if (k >= 0) cui_pop_id(ui);
+    cui_pop_id(ui);
+    return id;
+}
+
+static DFM_NOINLINE int pb_pill(cui_ctx *ui, cui_id id, float h, cui_interact *out, float *hv_out) {
+    cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
+    float *hv = cui_state(ui, id, sizeof *hv);
+    cui__tween(ui, hv, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+    int p = cui__node_new(ui, id);
+    cui_node *pn = &ui->nodes[p];
+    pn->dir = CUI_ROW; pn->align = CUI_ALIGN_CENTER; pn->justify = CUI_JUSTIFY_CENTER;
+    pn->h = CUI_PX(h);
+    pn->radius = CUI_CORNERS(CUI_MAX(CUI__R_SMALL, ui->theme.radius_control - 4));
+    pn->bg = cui_alpha(CUI_C(ui, HOVER), (*hv) * (r.pressed ? 1.6f : 1.0f));
+    cui__mark_interactive(ui, p, CUI_IF_FOCUSABLE);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, p);
+    *out = r;
+    if (hv_out) *hv_out = *hv;
+    return p;
+}
+
+static DFM_NOINLINE void pb_end(cui_ctx *ui, int p, bool fv) {
+    cui__close(ui);
+    cui__focus_ring(ui, p, fv ? 1.0f : 0.0f);
+}
+
+static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, int count,
+                                        const char *icon, float width, bool editable) {
+    cui_path_bar_result res = { .clicked = -1 };
+    cui_id id = cui_make_id(ui, "pathbar");
+    path_bar_state *st = cui_state(ui, id ^ 0x9A7B0u, sizeof *st);
+    if (!st->init) { st->menu_seg = -1; st->init = true; }
+    float h = cui__control_height(ui, CUI_SIZE_MD);
+    if (!editable) st->editing = false;
+    if (editable && !st->editing && !ui->edit && !ui->edit_prev && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_L)) {
+        ui->kpressed[CUI_KEY_L] = 0;
+        snprintf(st->buf, sizeof st->buf, "%s", A.path);
+        st->editing = st->start_edit = true;
+        st->prev_focus = ui->focus;
+    }
+    if (st->editing) {
+        cui_id fid = id ^ 0xED17u;
+        bool first = st->start_edit;
+        if (first) { ui->focus = fid; ui->tf_select_all = fid; ui->focus_visible = false; st->start_edit = false; }
+        if (ui->focus == fid && cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
+            ui->kpressed[CUI_KEY_ESCAPE] = 0;
+            st->editing = false;
+            ui->focus = st->prev_focus;
+        } else {
+            cui_input_opts io = { .width = CUI_FILL, .icon = icon, .placeholder = "Type a path" };
+            int wrap = cui__node_new(ui, id);
+            ui->nodes[wrap].w = CUI_PX(width); ui->nodes[wrap].h = CUI_PX(h);
+            cui__open(ui, wrap);
+            int f = cui__text_field(ui, fid, st->buf, sizeof st->buf, &io, false, 0, NULL);
+            cui__close(ui);
+            if (f & CUI_SUBMITTED) {
+                res.submitted = cui__frame_strdup(ui, st->buf, -1);
+                st->editing = false;
+                ui->focus = st->prev_focus;
+            } else if (!first && ui->focus != fid) {
+                st->editing = false;
+            }
+            res.editing = st->editing;
+            ui->last_id = id;
+            return res;
+        }
+    }
+    enum { PB_GAP = 2, PB_PAD = 8 };
+    float fs = cui__fs(ui, ui->theme.text_body), sep_w = editable ? 20.0f : 18.0f, more_w = 30.0f;
+    float pad_l = icon ? 10.0f : 4.0f, pad_r = 4.0f;
+    float avail = cui__has_prev_rect(ui, id) ? cui__prev_rect(ui, id).w - pad_l - pad_r - 2 - (icon ? 22.0f : 0.0f) : 1e9f;
+    float seg_w[32];
+    float total = 0;
+    for (int k = 0; k < count; k++) {
+        const char *s = segs[k] ? segs[k] : "";
+        seg_w[k] = 2 * PB_PAD + cui__text_width(ui, k == count - 1 ? CUI_FONT_MEDIUM : CUI_FONT_BODY, fs, s, (int)strlen(s), false);
+        total += seg_w[k] + (k ? sep_w + 2 * PB_GAP : 0);
+    }
+    int hide_from = count, hide_to = count;
+    if (count > 2 && total > avail) {
+        hide_from = hide_to = 1;
+        float t = total + more_w + sep_w + 2 * PB_GAP;
+        while (hide_to < count - 1 && t > avail) { t -= seg_w[hide_to] + sep_w + 2 * PB_GAP; hide_to++; }
+        if (t > avail) hide_from = 0;
+    } else if (count == 2 && total > avail) { hide_from = 0; hide_to = 1; }
+
+    cui_id more_id = pb_item_id(ui, -1, "more"), more_pid = id ^ 0x3011Eu, menu_pid = id ^ 0x5E9A0u;
+    cui_interact br = cui__interact(ui, id, 0);
+    cui__tween(ui, &st->hover, br.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+    int bar = cui__node_new(ui, id);
+    cui_node *bn = &ui->nodes[bar];
+    bn->dir = CUI_ROW; bn->align = CUI_ALIGN_CENTER; bn->gap = PB_GAP;
+    bn->h = CUI_PX(h); bn->w = CUI_PX(width); bn->min_w = 0;
+    bn->pad[3] = pad_l; bn->pad[1] = pad_r;
+    bn->radius = CUI_CORNERS(CUI__R_CONTROL(ui, h));
+    bn->bg = CUI_C(ui, SURFACE);
+    bn->border = 1; bn->border_color = cui__quiet_edge(ui, editable ? st->hover : 0);
+    bn->flags |= CUI_NF_CLIP;
+    cui__mark_interactive(ui, bar, 0);
+    if (br.hovered && editable) cui__set_cursor(ui, CUI_CURSOR_TEXT);
+    bool start = editable && br.clicked;
+    cui__open(ui, bar);
+    if (icon) { cui__icon_node(ui, icon, 16, CUI_C(ui, TEXT_SECONDARY)); cui__leaf(ui, 0, CUI_PX(4), CUI_PX(1)); }
+
+    float ph = h - 8;
+    cui_popup *mp = cui__popup_get(ui, menu_pid, false);
+    int items[33], ni = 0;
+    for (int k = 0; k < count; k++) {
+        if (k >= hide_from && k < hide_to) { if (k == hide_from) items[ni++] = -1; continue; }
+        items[ni++] = k;
+    }
+    bool menu_shown = false;
+    for (int i = 0; i < ni; i++) {
+        int k = items[i];
+        if (i > 0) {
+            int parent = items[i - 1] >= 0 ? items[i - 1] : hide_to - 1;
+            if (editable) {
+                cui_id sep_id = pb_item_id(ui, parent, "sep");
+                bool showing = mp && mp->open && st->menu_seg == parent;
+                if (showing) menu_shown = true;
+                cui_interact r; float hv = 0;
+                int p = pb_pill(ui, sep_id, ph, &r, &hv);
+                ui->nodes[p].w = CUI_PX(sep_w); ui->nodes[p].flags |= CUI_NF_KEEP_W;
+                if (showing) ui->nodes[p].bg = CUI_C(ui, ACTIVE);
+                cui__icon_node(ui, showing ? CUI_ICON_CHEVRON_DOWN : CUI_ICON_CHEVRON_RIGHT, 14,
+                               cui_mix(CUI_C(ui, TEXT_MUTED), CUI_C(ui, FOREGROUND), showing ? 1.0f : hv));
+                pb_end(ui, p, r.focus_visible);
+                if (r.clicked) {
+                    if (showing) cui__popup_set(ui, menu_pid, false);
+                    else {
+                        st->menu_seg = parent; st->menu_anchor = sep_id;
+                        cui__popup_set(ui, menu_pid, true);
+                        mp = cui__popup_get(ui, menu_pid, false);
+                        if (mp) mp->at_mouse = false;
+                        menu_shown = true;
+                    }
+                }
+            } else {
+                int box = cui__node_new(ui, 0);
+                ui->nodes[box].w = CUI_PX(sep_w); ui->nodes[box].dir = CUI_ROW;
+                ui->nodes[box].justify = CUI_JUSTIFY_CENTER; ui->nodes[box].flags |= CUI_NF_KEEP_W;
+                cui__open(ui, box);
+                cui__icon_node(ui, CUI_ICON_CHEVRON_RIGHT, 14, CUI_C(ui, TEXT_MUTED));
+                cui__close(ui);
+            }
+        }
+        cui_interact r; float hv = 0;
+        if (k < 0) {
+            int p = pb_pill(ui, more_id, ph, &r, NULL);
+            ui->nodes[p].w = CUI_PX(more_w); ui->nodes[p].flags |= CUI_NF_KEEP_W;
+            cui__icon_node(ui, CUI_ICON_ELLIPSIS, 16, CUI_C(ui, TEXT_SECONDARY));
+            pb_end(ui, p, r.focus_visible);
+            if (r.clicked) {
+                cui_popup *pp = cui__popup_get(ui, more_pid, true);
+                bool key_act = ui->focus == more_id && ui->focus_visible && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE));
+                if (pp && !(pp->open && key_act)) { cui__popup_set(ui, more_pid, !pp->open); pp->at_mouse = false; }
+            }
+            continue;
+        }
+        bool last = k == count - 1;
+        cui_id sid = pb_item_id(ui, k, "seg");
+        int p = pb_pill(ui, sid, ph, &r, &hv);
+        ui->nodes[p].pad[1] = ui->nodes[p].pad[3] = PB_PAD;
+        if (!last) ui->nodes[p].flags |= CUI_NF_KEEP_W;
+        cui_text_opts to = { .nowrap = true, .line_height = 1.3f,
+                             .font = last ? CUI_FONT_MEDIUM : CUI_FONT_BODY,
+                             .color = last ? CUI_C(ui, FOREGROUND) : cui_mix(CUI_C(ui, TEXT_SECONDARY), CUI_C(ui, FOREGROUND), hv) };
+        cui_text_ex(ui, segs[k] ? segs[k] : "", &to);
+        pb_end(ui, p, r.focus_visible);
+        if (r.clicked) {
+            if (!last) res.clicked = k;
+            else if (editable) start = true;
+        }
+    }
+    cui__close(ui);
+    if (mp && mp->open && !menu_shown) cui__popup_set(ui, menu_pid, false);
+    if (hide_to > hide_from && ui_motion_popup_begin(ui, more_pid, more_id, CUI_PLACE_BOTTOM_START,
+                                                     0, 6, 0, true, UI_MOTION_CTX_S, 0.0f, UI_MOTION_POP_DY, UI_MOTION_PANEL_A0)) {
+        for (int k = hide_from; k < hide_to; k++) {
+            cui_push_id_int(ui, k);
+            if (cui_menu_item(ui, segs[k] ? segs[k] : "", .icon = (icon && k == 0) ? icon : NULL)) res.clicked = k;
+            cui_pop_id(ui);
+        }
+        cui__popup_end(ui);
+    }
+    if (start) {
+        cui__close_all_popups(ui);
+        snprintf(st->buf, sizeof st->buf, "%s", A.path);
+        st->editing = st->start_edit = true;
+        st->prev_focus = ui->focus;
+        ui->animating = true;
+    }
+    ui->last_id = id;
+    return res;
+}
+
+static bool path_bar_menu_begin(cui_ctx *ui, int *segment) {
+    cui_id id = cui_make_id(ui, "pathbar");
     path_bar_state *st = cui_state(ui, id ^ 0x9A7B0u, sizeof *st);
     if (!st->init || st->menu_seg < 0 || st->editing) return false;
     if (!ui_motion_popup_begin(ui, id ^ 0x5E9A0u, st->menu_anchor, CUI_PLACE_BOTTOM_START,
@@ -805,7 +1018,7 @@ void ui_content_header(void) {
     static struct { bool init, was_open; uint64_t gen; ui_motion motion; } search_hdr;
     if (!search_hdr.init) { search_hdr.init = true; search_hdr.was_open = A.search_open; }
     else if (search_hdr.was_open != A.search_open) { search_hdr.was_open = A.search_open; search_hdr.gen++; }
-    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(HEADER_H), .pad_x = 8, .gap = 4) {
+    ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(HEADER_H), 4, 8, 0, 0, 0) {
         cui_color dim = chrome_icon_color();
         if (app_is_narrow()) {
             if (ui_ibtn(ui, CUI_ICON_PANEL_LEFT, "Sidebar", NULL, false, false, dim)) A.sidebar_open = true;
@@ -828,14 +1041,8 @@ void ui_content_header(void) {
         } else {
         const char *segs[32];
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
-        cui_path_bar_result pr = ui_motion_path_bar(ui, "pathbar", segs, n, &(cui_path_bar_opts){
-            .icon = home_first ? CUI_ICON_HOUSE : NULL, .width = CUI_PX(hp.path_w),
-            .menus = A.loc == LOC_FOLDER, .no_edit = A.loc != LOC_FOLDER, .text = A.path });
-        if (n >= 2) {
-            cui_push_id(ui, "pathbar"); cui_push_id_int(ui, n - 2);
-            dfm_menu.path_sep = cui_get_rect(ui, cui_make_id(ui, "sep"));
-            cui_pop_id(ui); cui_pop_id(ui);
-        }
+        cui_path_bar_result pr = dfm_path_bar(ui, segs, n, home_first ? CUI_ICON_HOUSE : NULL, hp.path_w, A.loc == LOC_FOLDER);
+        if (n >= 2) dfm_menu.path_sep = cui_get_rect(ui, pb_item_id(ui, n - 2, "sep"));
         cui_rect bar = cui_last_rect(ui);   /* CUI reports the bar's full width, also the part its row cuts off */
         if (bar.w > hp.path_w) bar.w = hp.path_w;
         chrome_nodrag(bar);
@@ -852,7 +1059,7 @@ void ui_content_header(void) {
                 }
             }
             int seg;
-            if (path_bar_menu_begin(ui, "pathbar", &seg)) {
+            if (path_bar_menu_begin(ui, &seg)) {
                 static char names[24][128];
                 char picked[FS_PATH_MAX] = "";
                 int m = (seg >= 0 && seg < n) ? fs_subdirs(seg_path[seg], names, 24) : 0;
@@ -864,7 +1071,7 @@ void ui_content_header(void) {
                     }
                     cui_pop_id(ui);
                 }
-                cui_path_bar_menu_end(ui);
+                cui__popup_end(ui);
                 if (picked[0]) app_navigate(picked);
             }
         }
@@ -882,8 +1089,6 @@ void ui_content_header(void) {
     }
 }
 
-void ui_search_bar(void) {}   /* the field lives in the content header now */
-
 /* ---- states and the status pill ---- */
 
 /* A whole view with nothing to show. Only an unreadable folder passes an action ("Try Again"): a normal button under the reason. */
@@ -891,12 +1096,13 @@ bool ui_state_view(const char *icon, const char *title, const char *detail, cons
     cui_ctx *ui = A.ui;
     bool tight = A.content_h < 260;   /* a short window (360x280 leaves 188 px): a smaller picture, so the text still fits */
     bool clicked = false;
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 10, .pad = tight ? 8.0f : 24.0f) {
+    float pad = tight ? 8.0f : 24.0f;
+    ui_box_p(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 10, pad, pad, CUI_ALIGN_CENTER, CUI_JUSTIFY_CENTER) {
         if (!(tight && action)) cui_icon(ui, icon, tight ? 56.0f : 96.0f, cui_alpha(CUI_COLOR_TEXT_MUTED, 0.7f));   /* a short window: the button needs the room */
         cui_gap(ui, tight ? 0.0f : 6.0f);
-        cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 22, .align = CUI_TEXT_CENTER, .width = CUI_FILL);
-        if (detail && detail[0]) cui_text(ui, detail, .color = CUI_COLOR_TEXT_SECONDARY, .align = CUI_TEXT_CENTER, .width = CUI_FILL);
-        if (action) clicked = cui_button(ui, action, .icon = CUI_ICON_REFRESH_CW);
+        ui_txt_fill(ui, title, CUI_FONT_MEDIUM, 22, (cui_color){0}, CUI_TEXT_CENTER, false);
+        if (detail && detail[0]) ui_txt_fill(ui, detail, CUI_FONT_BODY, 0, CUI_COLOR_TEXT_SECONDARY, CUI_TEXT_CENTER, false);
+        if (action) clicked = ui_btn_i(ui, action, CUI_ICON_REFRESH_CW, NULL, NULL, 0, 0, CUI_FIT, false);
     }
     return clicked;
 }
@@ -1149,21 +1355,62 @@ void ui_vlist_begin(cui_ctx *ui, const char *id_str, int count, float row_h, int
     cui__open(ui, rows);
 }
 
-bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled) {
-    return cui_button(ui, label, .variant = var, .size = sz, .disabled = disabled);
+DFM_NOINLINE bool ui_btn(cui_ctx *ui, const char *label, cui_button_variant var, cui_control_size sz, bool disabled) {
+    return ui_btn_i(ui, label, NULL, NULL, NULL, var, sz, CUI_FIT, disabled);
 }
 
-bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color) {
+DFM_NOINLINE bool ui_btn_i(cui_ctx *ui, const char *label, const char *icon, const char *tip, const char *shortcut, cui_button_variant var, cui_control_size sz, cui_size w, bool disabled) {
+    return cui_button(ui, label, .icon = icon, .tooltip = tip, .shortcut = shortcut, .variant = var, .size = sz, .width = w, .disabled = disabled);
+}
+
+DFM_NOINLINE bool ui_ibtn(cui_ctx *ui, const char *icon, const char *tip, const char *shortcut, bool selected, bool disabled, cui_color color) {
     return cui_icon_button(ui, icon, .tooltip = tip, .shortcut = shortcut, .selected = selected, .disabled = disabled, .color = color);
 }
 
-void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap) {
+DFM_NOINLINE void ui_txt(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, bool nowrap) {
     cui_text(ui, s, .font = font, .size = size, .color = col, .nowrap = nowrap);
 }
 
-void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap) {
-    cui_box b = { .dir = dir, .width = w, .height = h, .gap = gap };
+DFM_NOINLINE void ui_txt_fill(cui_ctx *ui, const char *s, cui_font font, float size, cui_color col, cui_text_align al, bool nowrap) {
+    cui_text(ui, s, .font = font, .size = size, .color = col, .align = al, .width = CUI_FILL, .nowrap = nowrap);
+}
+
+DFM_NOINLINE void ui_box_begin(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap) {
+    ui_box_pad(ui, dir, w, h, gap, 0, 0, 0, 0);
+}
+
+DFM_NOINLINE void ui_box_pad(cui_ctx *ui, cui_dir dir, cui_size w, cui_size h, float gap, float px, float py, cui_align al, cui_justify ju) {
+    cui_box b = { .dir = dir, .width = w, .height = h, .gap = gap, .pad_x = px, .pad_y = py, .align = al, .justify = ju };
     cui_box_begin(ui, &b);
+}
+
+static void paint_skel(cui_ctx *ui, cui_node *n, void *data) {
+    (void)data;
+    cui_rect r = n->rect;
+    cui_draw_rect(ui, r, n->radius, CUI_C(ui, ACTIVE));
+    if (ui->theme.motion > 0) {
+        cui_color shine = cui_alpha(CUI_C(ui, FOREGROUND), ui->mode == CUI_THEME_DARK ? 0.06f : 0.05f);
+        cui_color clear = shine; clear.a = 0;
+        float w = CUI_MAX(80.0f, A.content_w * 0.4f);
+        float x = A.sidebar_px - w + (A.content_w + 2 * w) * (float)fmod(ui->time / 1.6, 1.0);
+        cui_push_clip(ui, r);
+        cui_cvert v[6];
+        float xs[3] = { x, x + w * 0.5f, x + w };
+        cui_color cs[3] = { clear, shine, clear };
+        for (int k = 0; k < 3; k++) { v[k * 2] = (cui_cvert){ xs[k], r.y, cs[k] }; v[k * 2 + 1] = (cui_cvert){ xs[k], r.y + r.h, cs[k] }; }
+        static const uint32_t idx[12] = { 0, 2, 3, 0, 3, 1, 2, 4, 5, 2, 5, 3 };
+        cui__draw_triangles(ui, v, 6, idx, 12);
+        cui_pop_clip(ui);
+        ui->animating = true;
+    }
+}
+
+DFM_NOINLINE void ui_skel(cui_ctx *ui, float w, float h) {
+    int i = cui__leaf(ui, 0, CUI_PX(w), CUI_PX(h));
+    cui_node *n = &ui->nodes[i];
+    n->radius = CUI_CORNERS(CUI_MIN(8.0f, h * 0.5f));
+    n->self_align = CUI__ALIGN_NOSTRETCH;
+    n->paint = paint_skel;
 }
 
 void ui_vlist_end(cui_ctx *ui) {
@@ -1314,7 +1561,7 @@ void ui_status_pill(void) {
     float line = cui_measure_text(ui, CUI_FONT_BODY, th->text_body * th->font_scale, buf, (int)strlen(buf)).height, h = line + 18.0f;
     /* Many toasts in a short window can fill the pane: the label then waits (it never sits under a toast) and returns when they go. */
     if (!buf[0] || 2 * PILL_PAD + want + h > A.content_h) { pill_r[0] = pill_r[1] = pill_r[2] = pill_r[3] = 0; return; }
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_END, .justify = CUI_JUSTIFY_END, .pad = PILL_PAD) {
+    ui_box_p(ui, CUI_COLUMN, CUI_FILL, CUI_FILL, 0, PILL_PAD, PILL_PAD, CUI_ALIGN_END, CUI_JUSTIFY_END) {
         cui_row(ui, .bg = CUI_COLOR_SURFACE_RAISED, .radius = 14, .border = 1, .border_color = CUI_COLOR_BORDER,
                 .elevation = CUI_ELEVATION_FLOATING, .pad_x = 14, .pad_y = 8, .max_width = pill_room() + 30.0f) {
             ui_txt(ui, buf, CUI_FONT_BODY, 0, (cui_color){0}, true);

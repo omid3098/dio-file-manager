@@ -26,9 +26,6 @@ KERNEL32_FUNCS = [
     b'VirtualFree',
     b'FlushInstructionCache',
     b'ExitProcess',
-    b'CreateThread',
-    b'WaitForSingleObject',
-    b'CloseHandle',
 ]
 
 PAGE_READONLY = 0x02
@@ -254,7 +251,7 @@ def parse_insn_header(buf, pos, limit):
     return i, mod_fops, fops
 
 
-def filter_text(text):
+def filter_text(text, p_map=None, n_p=0):
     main_s = bytearray()
     s32 = [bytearray() for _ in range(7)]
     s8 = [bytearray() for _ in range(3)]
@@ -281,6 +278,12 @@ def filter_text(text):
                 if fk <= F_RIP:
                     rel = struct.unpack_from('<i', text, cur)[0]
                     v = (rel + end_pos) & 0xFFFFFFFF
+                    if fk == F_CALL and n_p:
+                        if v in p_map:
+                            v = p_map[v]
+                        else:
+                            assert v < 0xFFFFFFFF - n_p
+                            v += n_p
                 else:
                     v = zz32(struct.unpack_from('<I', text, cur)[0])
                 s32[fk - F_CALL] += struct.pack('>I', v)
@@ -294,7 +297,7 @@ def filter_text(text):
     return bytes(main_s), [bytes(b) for b in s32], [bytes(b) for b in s8]
 
 
-def unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, out_len):
+def unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, out_len, p_begins=None):
     """Exact mirror of src/stub/stub.c unfilter_text() to prove 100% lossless round-trip."""
     p32 = list(s32_off)
     p8 = list(s8_off)
@@ -302,6 +305,7 @@ def unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, out_len):
     mi = 0
     oi = 0
     ml = len(main_s)
+    n_p = len(p_begins) if p_begins else 0
     while oi < out_len and mi < ml:
         parsed = parse_insn_header(main_s, mi, ml)
         if parsed is None:
@@ -329,6 +333,8 @@ def unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, out_len):
                 v = struct.unpack_from('>I', s32_blob, p32[idx])[0]
                 p32[idx] += 4
                 if fk <= F_RIP:
+                    if fk == F_CALL and n_p:
+                        v = p_begins[v] if v < n_p else ((v - n_p) & 0xFFFFFFFF)
                     v = (v - oi_end) & 0xFFFFFFFF
                 else:
                     v = unzz32(v)
@@ -442,7 +448,7 @@ def extract_compact_imports(data, pe, rdata_mut, rdata_va):
         out += dll_name + b'\0'
         for kind, val in entries:
             if kind == 0:
-                out.append(0)
+                assert val and val[0] != 1, f'Unexpected import name byte: {val!r}'
                 out += val + b'\0'
             else:
                 out.append(1)
@@ -511,9 +517,20 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
     for idx in (0, 9, 14):
         assert pe['dirs'][idx][1] == 0, f'Unsupported PE DataDirectory[{idx}] size={pe["dirs"][idx][1]}'
 
-    # 1. Split .text into instruction stream + 32-bit streams + 8-bit streams and verify 100% lossless round-trip
+    # 1. Read .pdata begin addresses so F_CALL targets hitting a .pdata function encode as compact table indices.
+    pdata_sec = sec_by_name['.pdata']
+    pdata_raw = pdata_sec['data'][:pdata_sec['vs']]
+    assert len(pdata_raw) % 12 == 0
+    pd_n = len(pdata_raw) // 12
+    text_va = sec_by_name['.text']['va']
+    p_begins = [((struct.unpack_from('<I', pdata_raw, k * 12)[0] - text_va) & 0xFFFFFFFF) for k in range(pd_n)]
+    p_map = {}
+    for k, addr in enumerate(p_begins):
+        p_map.setdefault(addr, k)
+
+    # Split .text into instruction stream + 32-bit streams + 8-bit streams and verify 100% lossless round-trip
     text_raw = sec_by_name['.text']['data'][:sec_by_name['.text']['vs']]
-    main_s, s32_list, s8_list = filter_text(text_raw)
+    main_s, s32_list, s8_list = filter_text(text_raw, p_map, pd_n)
 
     s32_blob = bytearray()
     s32_off = []
@@ -527,7 +544,7 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
         s8_off.append(len(s8_blob))
         s8_blob += b
 
-    assert unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, len(text_raw)) == text_raw
+    assert unfilter_text_verify(main_s, s32_blob, s32_off, s8_blob, s8_off, len(text_raw), p_begins) == text_raw
 
     # 2. Prepare .rdata (strip duplicate import tables -> compact_imp)
     rdata_sec = sec_by_name['.rdata']
@@ -573,37 +590,56 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
     data_raw = dbytes[:end]
 
     # 5. Prepare .pdata (gap from prev_e + length + zigzag unwind delta inside stream 1)
-    pdata_sec = sec_by_name['.pdata']
-    pdata_raw = pdata_sec['data'][:pdata_sec['vs']]
-    assert len(pdata_raw) % 12 == 0
-    pd_n = len(pdata_raw) // 12
     p_b, p_l, p_u = bytearray(), bytearray(), bytearray()
     prev_e = prev_u = 0
     for k in range(pd_n):
         b, e, u = struct.unpack_from('<III', pdata_raw, k * 12)
+        assert (u & 3) == 0, f'Unaligned unwind RVA {u:#x}'
         p_b += struct.pack('>I', zz32(b - prev_e))
         p_l += struct.pack('>I', (e - b) & 0xFFFFFFFF)
-        p_u += struct.pack('>I', zz32(u - prev_u))
+        p_u += struct.pack('>I', zz32((u - prev_u) >> 2))
         prev_e, prev_u = e, u
     pdata_off = len(s32_blob)
     s32_blob += p_b + p_l + p_u
 
-    # 6. Prepare .reloc bytes and stream 3 (opcode tables + rdata + data + reloc + compact_imp)
+    # 6. Prepare .reloc bytes and stream 3 (stub_meta + opcode tables + rdata + data + reloc + compact_imp)
     rel_rva, rel_sz = pe['dirs'][5]
     reloc_raw = b''
     if rel_rva and rel_sz:
         roff = rva_to_off(pe, rel_rva)
         reloc_raw = raw[roff:roff + rel_sz]
 
-    s3_raw = bytearray()
-    s3_raw += build_opcode_tables()
-    s3_raw += bytes(rdata_mut)
+    pack_secs = [
+        (sec_by_name['.text']['va'], len(text_raw), sec_by_name['.text']['vs'], PAGE_EXECUTE_READ | 0x10000),
+        (rdata_sec['va'], len(rdata_mut), rdata_sec['vs'], PAGE_READONLY),
+    ]
     if data_raw:
-        s3_raw += data_raw
-    reloc_off = len(s3_raw)
-    s3_raw += reloc_raw
-    imp_off = len(s3_raw)
-    s3_raw += compact_imp
+        pack_secs.append((data_sec['va'], len(data_raw), data_sec['vs'], PAGE_READWRITE))
+    pack_secs.append((pdata_sec['va'], len(pdata_raw), pdata_sec['vs'], PAGE_READONLY | 0x20000))
+    assert len(pack_secs) <= 4
+    rw_span = (pdata_sec['va'] + pdata_sec['vs']) - sec_by_name['.text']['va']
+
+    s3_body = bytearray()
+    s3_body += build_opcode_tables()
+    s3_body += bytes(rdata_mut)
+    if data_raw:
+        s3_body += data_raw
+    meta_size = 152
+    reloc_off = meta_size + len(s3_body)
+    s3_body += reloc_raw
+    imp_off = meta_size + len(s3_body)
+    s3_body += compact_imp
+
+    # Exact C struct layout of stub_meta in src/stub/stub.c: Q, 9*I, 10*I, 4*(4*I), I = 152 B
+    meta_bytes = bytearray()
+    meta_bytes += struct.pack('<QIIIIIIIII', pe['img_base'], pe['oep'], len(pack_secs), rw_span,
+                              reloc_off, len(reloc_raw), imp_off, len(compact_imp), pdata_off, pd_n)
+    meta_bytes += struct.pack('<7I3I', *s32_off, *s8_off)
+    for k in range(4):
+        meta_bytes += struct.pack('<4I', *(pack_secs[k] if k < len(pack_secs) else (0, 0, 0, 0)))
+    meta_bytes += struct.pack('<I', 0)
+    assert len(meta_bytes) == meta_size
+    s3_raw = bytes(meta_bytes) + bytes(s3_body)
 
     # 7. Compress the 4 streams with tailored LZMA1 parameters
     raw_streams = [main_s, bytes(s32_blob), bytes(s8_blob), bytes(s3_raw)]
@@ -611,7 +647,7 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
         [(4, 0, 0), (3, 0, 0)],
         [(0, 2, 2)],
         [(0, 0, 0), (1, 0, 0), (2, 0, 0)],
-        [(1, 0, 1), (2, 1, 1), (3, 0, 2), (3, 0, 0)],
+        [(1, 0, 1), (2, 0, 1), (2, 1, 1), (3, 0, 2), (3, 0, 0)],
     ]
     comp_streams = []
     stream_props = []
@@ -645,10 +681,6 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
     imp_dir_size = 40
     stub_buf += b'\0' * imp_dir_size
 
-    ilt_off = len(stub_buf)
-    ilt_rva = stub_va + ilt_off
-    stub_buf += b'\0' * iat_size
-
     dll_name_off = len(stub_buf)
     dll_name_rva = stub_va + dll_name_off
     stub_buf += b'KERNEL32.dll\0'
@@ -663,9 +695,8 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
             stub_buf.append(0)
 
     for k, rva in enumerate(hn_rvas):
-        struct.pack_into('<Q', stub_buf, ilt_off + k * 8, rva)
         struct.pack_into('<Q', stub_buf, iat_off + k * 8, rva)
-    struct.pack_into('<IIIII', stub_buf, imp_dir_off, ilt_rva, 0, 0, dll_name_rva, iat_rva)
+    struct.pack_into('<IIIII', stub_buf, imp_dir_off, 0, 0, 0, dll_name_rva, iat_rva)
 
     dbg_dir_rva = 0
     dbg_dir_sz = 0
@@ -682,39 +713,21 @@ def pack(raw_exe_path, stub_pe_path, out_exe_path):
         stub_buf += struct.pack('<IIHHIIII', d_chars, d_ts, d_maj, d_min, d_typ, len(rsds_record), rsds_rva, rsds_file_ptr)
         stub_buf += rsds_record
 
-    stream_rvas = []
+    streams_rva = stub_va + len(stub_buf)
     for c in comp_streams:
-        stream_rvas.append(stub_va + len(stub_buf))
         stub_buf += c
 
     stub_vsize = len(stub_buf)
 
-    # 9. Patch stub_desc inside stub_buf
-    pack_secs = [
-        (sec_by_name['.text']['va'], len(text_raw), sec_by_name['.text']['vs'], PAGE_EXECUTE_READ | 0x10000),
-        (rdata_sec['va'], len(rdata_mut), rdata_sec['vs'], PAGE_READONLY),
-    ]
-    if data_raw:
-        pack_secs.append((data_sec['va'], len(data_raw), data_sec['vs'], PAGE_READWRITE))
-    pack_secs.append((pdata_sec['va'], len(pdata_raw), pdata_sec['vs'], PAGE_READONLY | 0x20000))
-    assert len(pack_secs) <= 4
-    rw_span = (pdata_sec['va'] + pdata_sec['vs']) - sec_by_name['.text']['va']
-
-    # Exact C struct layout of stub_desc in src/stub/stub.c:
-    # Q, 4*I, Q, 7*I, 7*I, 3*I, 4*(4*I), 4*(4*I)
-    desc_bytes = bytearray()
-    desc_bytes += struct.pack('<QIIII', STUB_MAGIC, stub_va + desc_off, iat_rva, pe['oep'], len(pack_secs))
-    desc_bytes += struct.pack('<QIIIIIII', pe['img_base'], rw_span, reloc_off, len(reloc_raw),
-                              imp_off, len(compact_imp), pdata_off, pd_n)
-    desc_bytes += struct.pack('<7I', *s32_off)
-    desc_bytes += struct.pack('<3I', *s8_off)
-    for k in range(4):
-        desc_bytes += struct.pack('<4I', stream_rvas[k], len(comp_streams[k]), len(raw_streams[k]), stream_props[k])
-    for k in range(4):
-        if k < len(pack_secs):
-            desc_bytes += struct.pack('<4I', *pack_secs[k])
-        else:
-            desc_bytes += struct.pack('<4I', 0, 0, 0, 0)
+    # 9. Patch stub_desc inside stub_buf (exact C layout: Q, 3*I, 4*B, 4*I, 4*I = 56 B)
+    desc_bytes = struct.pack(
+        '<QIII4B4I4I',
+        STUB_MAGIC, stub_va + desc_off, iat_rva, streams_rva,
+        *stream_props,
+        *(len(c) for c in comp_streams),
+        *(len(r) for r in raw_streams),
+    )
+    assert len(desc_bytes) == 56
 
     stub_buf[desc_off:desc_off + len(desc_bytes)] = desc_bytes
     stub_raw_aligned = bytes(stub_buf) + b'\0' * (align_up(stub_vsize, file_align) - stub_vsize)
