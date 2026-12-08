@@ -20,7 +20,8 @@ Restart preserves the current place, safely quoted drive roots or spaced paths, 
 Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
 The v0.1.14 target is a shipping build with only the GitHub feed.
 
-The executable cap is 299,999 bytes (under 300 KB). MinSizeRel uses whole-program optimization across the app and CUI
+The working executable size budget is 299,999 bytes (under 300 KB; see "Size budget").
+MinSizeRel uses whole-program optimization across the app and CUI
 together with in-place W^X PE section compression (`tools/pack_pe.py` + `src/stub/stub.c`).
 Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
 only a 59-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
@@ -641,7 +642,8 @@ additions). Not in this version: a Week/Month switch and selecting the new files
 Keyboard: the popover's rows are buttons (Tab, Enter) and Esc closes it; the chip itself is not reachable by Tab.
 
 Budgets, each a check that fails over it (`tests/use/growth_budget.py`, a scan of `E:\w`, with the same exe built without this
-feature as the baseline): exe at most 30,000 bytes larger (20,480: 712,192 against 691,712) and under 819,200; every window message
+feature as the baseline): exe at most 30,000 bytes larger (20,480 before PE packing, 712,192 against 691,712)
+and within the 299,999-byte working budget; every window message
 answered in under 50 ms during the scan (15 to 50 ms measured); peak working set at most the baseline's plus 20 MB (it was below
 it); idle CPU below 0.1 % of one core after the scan (0.08 %); `growth.txt` at most 512 KB (25 KB for `E:\w`). The scan of `E:\w` takes
 about 160 s at below-normal priority.
@@ -664,7 +666,12 @@ are +38.8 GB and +73.5 GB. Raw evidence is in the task's `r6-installed-real` fol
 
 ## Size budget
 
-The release exe is strictly under 300 KB (at most 299,999 bytes). The build fails over it.
+Shipping executables (`Release` and `MinSizeRel`) stay under 300 KB (at most 299,999 bytes).
+The post-build check fails a shipping build that exceeds this working size budget.
+Try smaller designs first for every feature so size stays an explicit factor in feature work.
+Do not raise `MAX_BYTES` just to make a build pass. When practically no viable smaller implementation
+remains, bring the measured byte cost and alternatives tried for an explicit maintainer decision on
+whether to revise `MAX_BYTES` in `CMakeLists.txt`. Update the docs and budget checks with any approved revision.
 
 ## Memory budget
 

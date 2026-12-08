@@ -51,7 +51,9 @@ MinSizeRel keeps /GL + /LTCG, /Gw, /Gy, /GF, /Oi, /OPT:REF and /OPT:ICF=10. The 
 `cmake/pack_exe.cmake` invokes `tools/pack_pe.py` with the CRT-less W^X stub `dfm-stub` (`src/stub/stub.c`)
 to compress `.text`, `.rdata`, `.data` and `.pdata` in place (x64 instruction-field splitting + 4-stream LZMA1)
 while keeping exact section RVAs, uncompressed `.rsrc`, `.pdata` exception directory and uncompressed RSDS PDB
-identity in `.stub`. The post-build guard enforces a 299,999-byte cap (under 300 KB).
+identity in `.stub`. The post-build check in `cmake/size_check.cmake` fails shipping builds over the
+299,999-byte working size budget (under 300 KB). Exhaust smaller designs first and get an explicit
+maintainer decision before revising `MAX_BYTES`. See [Size budget](design.md#size-budget).
 `ui_update.c` owns consent, toast, footer, narrow indicator and dialog; the core never calls CUI or writes the real
 installation in a test. The first-update preview must serve a separately built production target.
 
@@ -230,7 +232,9 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config MinSizeRel -j 8
 ```
 
-The post-build guard refuses an executable of 300,000 bytes or more (budget 299,999 bytes).
+`cmake/size_check.cmake` fails a `Release` or `MinSizeRel` build whose executable exceeds the
+299,999-byte working size budget. Exhaust smaller designs first and get an explicit maintainer
+decision before revising `MAX_BYTES`. See [Size budget](design.md#size-budget).
 Install for the current Windows user. No administrator access is needed:
 
 ```powershell
