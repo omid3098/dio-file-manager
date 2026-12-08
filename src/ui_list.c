@@ -242,7 +242,7 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
     bool reveal = cursor_set;
     (void)cui__interact(ui, g->id, CUI_IF_FOCUSABLE);
     g->focused = ui->focus == g->id;
-    if (g->focused && !ui_popup_open_any(ui) && !(ui->mods & CUI_MOD_ALT) && nrows > 0) {
+    if (g->focused && A.list_keys && !ui_popup_open_any(ui) && !(ui->mods & CUI_MOD_ALT) && nrows > 0) {
         int c = st->cursor;
         int page = CUI_MAX(1, (int)(view_h / DETAILS_ROW_H) - 1);
         bool nav = false;
@@ -269,8 +269,6 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
             st->anchor = st->cursor;
             app_count_selection();
         }
-        if ((ui->mods & CUI_MOD_PRIMARY) && cui_key_pressed(ui, CUI_KEY_A)) { app_select_all(); st->cursor = A.cursor; }
-        if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { app_clear_selection(); st->cursor = st->anchor = -1; }
     }
     if (reveal && st->cursor >= 0) {
         float top = st->cursor * DETAILS_ROW_H, bottom = top + DFM_GRID_HEAD + DETAILS_ROW_H;

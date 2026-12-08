@@ -711,6 +711,7 @@ static void mouse_nav(void) {
 
 static void global_keys(void) {
     path_key = false;
+    A.list_keys = false;
     cui_ctx *ui = A.ui;
     if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
     mouse_nav();
@@ -750,6 +751,7 @@ static void global_keys(void) {
     if (cui_shortcut(ui, 0, CUI_KEY_ENTER) && A.cursor >= 0) app_open_vis(A.cursor);
     if (ui_tree_shown()) ui_tree_keys();
     else if (A.view == VIEW_GRID) ui_grid_keys();
+    else A.list_keys = !A.sidebar_open;
 }
 
 /* ---- the frame ---- */

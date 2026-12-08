@@ -88,6 +88,7 @@ typedef struct app_t {
     int reveal1;                     /* an item to scroll into view, as index + 1 (0: none); the view takes it on its next frame */
     cui_rect first_rect;             /* first built grid row, for the input smoke test */
     bool ctx_item;                   /* the last right click was on an item */
+    bool list_keys;                  /* set by global_keys when Details view may consume navigation keys this frame */
     void *hwnd;                      /* the native window, for shell calls */
     int trash_n;                     /* items in the Recycle Bin, for the sidebar */
 } app_t;
