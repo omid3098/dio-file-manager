@@ -30,6 +30,7 @@
 #include "update.h"
 #include "folderview.h"
 #include "views.h"
+#include "winplace.h"
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -101,6 +102,8 @@ static void nav_press(int dir) {
     if (A.ui) cui_request_redraw(A.ui);
 }
 
+static bool keep_place;   /* a window on the desktop (not a screenshot or a check) leaves its place for the next one */
+
 static void stop_size_move_timer(HWND h) {
     if (size_move_timer) {
         KillTimer(h, TIMER_SIZEMOVE);
@@ -141,6 +144,7 @@ static void request_window_redraw(HWND h) {
 static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
     bool sync_after = false;
+    if ((m == WM_CLOSE || m == WM_DESTROY) && keep_place) winplace_save(h);
     switch (m) {
     case WM_ENTERSIZEMOVE:
         in_size_move = true;
@@ -1417,7 +1421,9 @@ int main(void) {
         sb_log = fopen(flog, "w");
     }
     ui_window_callback(g_app, window_frame, o.test_state);
-    if (!shot) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); if (o.take_window) bring_front(hwnd); }
+    keep_place = !shot && !test_mode;
+    bool maximized = keep_place && winplace_restore(hwnd);   /* where the last window closed */
+    if (!shot) { ShowWindow(hwnd, maximized ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT); UpdateWindow(hwnd); if (o.take_window) bring_front(hwnd); }
 
     int frames = 0, rc = 0, ready = 0, ready_search = 0;
     bool searched = false;
