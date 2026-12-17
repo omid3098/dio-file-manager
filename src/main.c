@@ -44,6 +44,9 @@ static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_IC
 app_t A;
 static cui_app *g_app;
 static WNDPROC test_window_proc;
+static enum { POINTER_CURRENT, POINTER_RELEASE_PENDING, POINTER_MOVE_DEFERRED } pointer_input;
+static LPARAM deferred_pointer_pos;
+static cui_vec2 deferred_scroll;
 static bool in_size_move;
 static UINT size_move_timer;   /* 0 is off, 1 is redraw-driven, otherwise the wakeup interval in ms */
 static const wchar_t file_icons_message_name[] = L"DioFileManager.FileIconsChanged";
@@ -142,6 +145,31 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT chrome_result;
     bool sync_after = false;
     switch (m) {
+    case WM_MOUSEMOVE:
+        /* The frame handling a release still uses the current pointer for hit tests and drags. */
+        if (pointer_input != POINTER_CURRENT && !(w & MK_LBUTTON)) {
+            deferred_pointer_pos = l;
+            pointer_input = POINTER_MOVE_DEFERRED;
+            return 0;
+        }
+        pointer_input = POINTER_CURRENT;
+        break;
+    case WM_LBUTTONUP:
+        pointer_input = POINTER_RELEASE_PENDING;
+        break;
+    case WM_MOUSELEAVE: case WM_NCMOUSELEAVE:
+        if (test_mode) return 0;   /* the hidden desktop's hover comes from the driver */
+        /* fall through */
+    case WM_NCMOUSEMOVE: case WM_ACTIVATE: case WM_SETFOCUS: case WM_KILLFOCUS: case WM_CANCELMODE:
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_NCLBUTTONDOWN: case WM_NCLBUTTONUP: case WM_NCLBUTTONDBLCLK:
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
+    case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
+    case WM_NCRBUTTONDOWN: case WM_NCRBUTTONUP: case WM_NCRBUTTONDBLCLK:
+    case WM_NCMBUTTONDOWN: case WM_NCMBUTTONUP: case WM_NCMBUTTONDBLCLK:
+    case WM_NCXBUTTONDOWN: case WM_NCXBUTTONUP: case WM_NCXBUTTONDBLCLK:
+        pointer_input = POINTER_CURRENT;
+        break;
     case WM_ENTERSIZEMOVE:
         in_size_move = true;
         sync_after = true;
@@ -150,6 +178,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         sync_after = true;
         break;
     case WM_EXITSIZEMOVE: case WM_CLOSE: case WM_DESTROY:
+        pointer_input = POINTER_CURRENT;
         in_size_move = false;
         stop_size_move_timer(h);
         break;
@@ -157,6 +186,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
         sync_after = w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l);
         if (!sync_after) {
+            pointer_input = POINTER_CURRENT;
             if (A.ui && test_mode) test_minimizations++;
             stop_size_move_timer(h);
         }
@@ -235,8 +265,6 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     }
     if (m == WM_COPYDATA && test_mode && (dnd_test_message((void *)l) || cmp_test_message((void *)l))) return TRUE;
-    if (m == WM_NCMOUSELEAVE && test_mode) return 0;   /* same reason: the maximize button's hover comes from the driver */
-    if (m == WM_MOUSELEAVE && test_mode) return 0;
     /* A press can arrive two ways: WM_XBUTTONUP, which DefWindowProc would turn into WM_APPCOMMAND, or WM_APPCOMMAND
      * itself (browser keys, drivers). Answering TRUE to each means one press moves once, never twice. */
     if (m == WM_XBUTTONUP || m == WM_NCXBUTTONUP) {
@@ -271,6 +299,13 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
         zoom_wheel += (float)(short)HIWORD(w) / WHEEL_DELTA;
         cui_request_redraw(A.ui);
+        return 0;
+    }
+    /* CUI routes wheel input under the pointer at the start of the frame. */
+    if (pointer_input == POINTER_MOVE_DEFERRED && (m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL)) {
+        float delta = (float)(short)HIWORD(w) / WHEEL_DELTA;
+        if (m == WM_MOUSEWHEEL) deferred_scroll.y += delta;
+        else deferred_scroll.x -= delta;
         return 0;
     }
     if (m == WM_CHAR && w > 0x20 && w != 0x7F && typed_n < 15 &&
@@ -1191,6 +1226,14 @@ static void window_frame(cui_ctx *ui, void *user) {
     bool overlay_motion = ui_motion_finish_frame(ui);
     QueryPerformanceCounter(&t1);
     cui_end_frame(ui);
+    bool replay_move = pointer_input == POINTER_MOVE_DEFERRED;
+    pointer_input = POINTER_CURRENT;
+    if (replay_move) CallWindowProcW(test_window_proc, A.hwnd, WM_MOUSEMOVE, 0, deferred_pointer_pos);
+    /* A new button can supersede the position, but the wheel still turned. */
+    if (deferred_scroll.x || deferred_scroll.y) {
+        cui_input_scroll(ui, deferred_scroll.x, deferred_scroll.y);
+        deferred_scroll = (cui_vec2){0};
+    }
     ui_motion_post_frame(ui);
     QueryPerformanceFrequency(&hz);
     if (A.frame_log) {   /* test mode: one line per drawn frame, so checks can see motion and idleness */

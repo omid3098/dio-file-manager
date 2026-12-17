@@ -34,6 +34,10 @@ set_source_files_properties("${cui_SOURCE_DIR}/src/platform/cui_win32_compositio
   TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(cui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/cui_opaque.c")
 target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src/platform")
+# Use the existing Windows image codec for screenshots. Only rename the bundled
+# implementation so its callers still link to cui_write_png and /OPT:REF drops stb.
+set_property(SOURCE "${cui_SOURCE_DIR}/src/render/cui_render_sw.c" TARGET_DIRECTORY cui
+  APPEND PROPERTY COMPILE_DEFINITIONS cui_write_png=dfm_unused_stb_png)
 
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # The .rc embeds the icon (resource id 1: CUI loads it as the window class icon).
@@ -64,7 +68,7 @@ target_link_libraries(dio-file-manager-raw PRIVATE cui::cui shell32 ole32 oleaut
 set(DFM_SHIP "$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>")
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-target_compile_options(dio-file-manager-raw PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob2> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)
+target_compile_options(dio-file-manager-raw PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob2> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)
 # These inlining levels help keep the shipping executable within the size cap.
 set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<${DFM_SHIP}:/Ob0>)
 target_compile_options(cui PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)

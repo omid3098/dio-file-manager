@@ -46,8 +46,10 @@ Rollback retries transient file locks five times and removes failed staging afte
 `DFM_LOCAL_UPDATE_FEED` is a compile-time, loopback-only bootstrap option, with update-local.txt storage.
 Shipping builds ignore runtime feed overrides except `DFM_TEST_UPDATE_FEED` together with --test-state.
 The update smoke additionally uses the test-state-only DFM_TEST_UPDATE_CRASH hook.
-MinSizeRel keeps /GL + /LTCG, /Gw, /Gy, /GF, /Oi, /OPT:REF and /OPT:ICF=10. The app uses /Ob2
-(/Ob0 on `main.c` and `ui_motion.c`); CUI uses /Ob0. /Zi and /DEBUG:FULL produce a release PDB while
+MinSizeRel keeps /GL + /LTCG, /Gw, /Gy, /GF, /OPT:REF and /OPT:ICF=10. The app uses /Ob2
+(/Ob0 on `main.c` and `ui_motion.c`). CUI uses /Ob0 and /Oi. Screenshots use the Windows Imaging
+Component in `imgdec.c` so the executable can omit the bundled PNG writer.
+/Zi and /DEBUG:FULL produce a release PDB while
 `cmake/pack_exe.cmake` invokes `tools/pack_pe.py` with the CRT-less W^X stub `dfm-stub` (`src/stub/stub.c`)
 to compress `.text`, `.rdata`, `.data` and `.pdata` in place (x64 instruction-field splitting + 4-stream LZMA1)
 while keeping exact section RVAs, uncompressed `.rsrc`, `.pdata` exception directory and uncompressed RSDS PDB

@@ -29,6 +29,63 @@ def drag(a, start, end, mods=(), steps=4):
     return a.snap()
 
 
+def release_edge(a):
+    s = set_stop(a, 0)
+    x, y, _, h = s['row']
+    first = s['first']
+    down, above = y + h + 1, y + h - 3
+    # Crossing the edge by four pixels while held really does select both rows.
+    s = drag(a, (x + 300, down), (x + 300, above), steps=1)
+    assert s['band'], 'No box while held across the edge'
+    release(a, x + 300, above)
+    s = a.snap()
+    assert s['selection'] == NAMES([first, first + 1]), ('drag', s['selection'])
+
+    failures = []
+    for batch in ('burst', 'split'):
+        for dx, label, seed in ((60, 'name', 4), (300, 'blank', 6)):
+            a.click(x + 60, y + (seed + .5) * h)
+            assert a.snap()['selection'] == NAMES([first + seed]), ('seed', batch, label)
+            at, after = a.point(x + dx, down), a.point(x + dx, above)
+            if batch == 'split':
+                press(a, x + dx, down)
+                a.snap()  # Ensure the press reached a frame before release.
+            else:
+                a.msg(0x200, 0, at)
+                assert U.PostMessageW(a.hwnd, 0x201, 1, at)
+            # Queue the release and the unheld move together, with no delay.
+            assert U.PostMessageW(a.hwnd, 0x202, 0, at)
+            assert U.PostMessageW(a.hwnd, 0x200, 0, after)
+            time.sleep(.1)
+            s = a.snap()
+            if s['band'] or s['selection'] != NAMES([first + 1]):
+                failures.append((batch, label, s['selection'], s['band']))
+    assert not failures, ('move after release', failures)
+
+    # Scroll over the sidebar immediately after leaving the clicked row.
+    press(a, x + 60, down)
+    a.snap()
+    assert U.PostMessageW(a.hwnd, 0x202, 0, a.point(x + 60, down))
+    assert U.PostMessageW(a.hwnd, 0x200, 0, a.point(80, down))
+    assert U.PostMessageW(a.hwnd, 0x20A, (0x10000 - 480) << 16, 0)
+    time.sleep(.5)
+    s = a.snap()
+    assert s['first'] == first and s['row'][1] == y, ('sidebar wheel scrolled files', s['row'])
+
+    # A subsequent button replaces the hover position, not the wheel delta.
+    press(a, x + 60, down)
+    a.snap()
+    at = a.point(x + 300, down)
+    assert U.PostMessageW(a.hwnd, 0x202, 0, a.point(x + 60, down))
+    assert U.PostMessageW(a.hwnd, 0x200, 0, at)
+    assert U.PostMessageW(a.hwnd, 0x20A, (0x10000 - 480) << 16, 0)
+    assert U.PostMessageW(a.hwnd, 0x207, 16, at)
+    assert U.PostMessageW(a.hwnd, 0x208, 0, at)
+    time.sleep(.5)
+    s = a.snap()
+    assert s['first'] > first or s['row'][1] < y, ('lost wheel input', s['row'])
+
+
 def details(a, theme):
     dpi = U.GetDpiForWindow(a.hwnd) / 96
     U.SetWindowPos(a.hwnd, None, 0, 0, int(1100 * dpi), int(1000 * dpi), 0x16)   # tall enough for rows 3 to 20 without the edge scroll
@@ -226,6 +283,7 @@ def inside():
 
     check('1-details-dark', WORK / 'many', lambda a: details(a, 'dark'), theme='dark')
     check('1-details-light', WORK / 'many', lambda a: details(a, 'light'))
+    check('1b-release-edge', WORK / 'many', release_edge)
     check('2-list', WORK / 'many', lambda a: grid(a, 1, 'list-light'))
     check('3-icons-medium', WORK / 'many', lambda a: grid(a, 3, 'icons-light'))
     check('4-icons-small', WORK / 'many', lambda a: grid(a, 2, 'small-icons-light'))

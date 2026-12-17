@@ -238,13 +238,17 @@ coordinate lookup and two clicks, with no screenshot between the clicks.
 
 ## Selection box from an item's blank part
 
-`tests/use/band_anywhere_smoke.py` (thirteen checks, about 5 minutes, real input on the private desktop, no clipboard) imports
+`tests/use/band_anywhere_smoke.py` (fourteen checks, about 5 minutes, real input on the private desktop, no clipboard) imports
 `press`, `move` and `release` from `select_smoke.py`. It checks that a drag from the Size, Modified or Type cell or
 from beside a Details name draws the box (5,200 files: row 3's Size cell to row 20 selects exactly 18 rows, in dark and light), that
 a Details press on the name text or a tile's icon draws none, that auto-scroll past the bottom extends the box, that
 List, Small, Medium and Large icons start from the padding between icons, Ctrl+drag adds, a click with no drag on
 a blank part selects the item, a press in the padding above a Small or Medium icon cell (inside the cell, outside the drawn icon and name) draws the box, Persian names (a short one with a blank part, a long one that fills its column), and a
 360x280 window in Details and icons, and a double click on a folder's blank part opening it. Pictures of the whole window go to `final/` of `DFM_USE_WORK`.
+
+`USE_ONLY=1b-release-edge` checks a release one pixel into the next Details row followed immediately by
+a move back over its edge, both on a name and in blank space. Only the clicked row should be selected.
+Moving the same distance with the button held should select both rows.
 
 ## Drag and drop
 

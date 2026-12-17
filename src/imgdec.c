@@ -4,6 +4,7 @@
 #include "fs.h"
 #include <windows.h>
 #include <wincodec.h>
+#include <cui/cui_render.h>
 #include <process.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,46 @@ static void unref(imgdec_job *j) {
 }
 
 #define REL(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
+
+/* The window thread has already initialized COM. WIC accepts straight RGBA
+ * as an input bitmap and handles the PNG encoder's native channel order. */
+bool cui_write_png(const char *path, const void *rgba, int width, int height, int stride) {
+    static const GUID png = { 0x1b7cfaf4, 0x713f, 0x473c, { 0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf } };
+    wchar_t file[32768];
+    if (!path || !rgba || width <= 0 || height <= 0 || stride <= 0 || width > stride / 4 ||
+        (UINT)height > UINT_MAX / (UINT)stride) return false;
+    /* CUI passes the CRT's getenv pointer verbatim. Only app paths are UTF-8. */
+    if (path == getenv("CUI_SCREENSHOT")) {
+        DWORD n = GetEnvironmentVariableW(L"CUI_SCREENSHOT", file, 32768);
+        if (!n || n >= 32768) return false;
+        if (n >= MAX_PATH) {
+            int cap = (int)n * 3 + 1;
+            char *utf8 = malloc(cap);
+            bool ok = utf8 && fs_w_to_u8(file, utf8, cap) && fs_u8_to_w_long(utf8, file, 32768);
+            free(utf8);
+            if (!ok) return false;
+        }
+    } else if (fs_u8_to_w_long(path, file, 32768) <= 0) return false;
+    IWICImagingFactory *fac = NULL;
+    IWICStream *out = NULL;
+    IWICBitmapEncoder *enc = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    IWICBitmap *bitmap = NULL;
+    bool ok = SUCCEEDED(CoCreateInstance(&K_CLSID_FACTORY, NULL, CLSCTX_INPROC_SERVER, &K_IID_FACTORY, (void **)&fac))
+        && SUCCEEDED(IWICImagingFactory_CreateBitmapFromMemory(fac, width, height, &K_FMT_RGBA,
+                      stride, (UINT)stride * height, (BYTE *)rgba, &bitmap))
+        && SUCCEEDED(IWICImagingFactory_CreateEncoder(fac, &png, NULL, &enc))
+        && SUCCEEDED(IWICImagingFactory_CreateStream(fac, &out))
+        && SUCCEEDED(IWICStream_InitializeFromFilename(out, file, GENERIC_WRITE))
+        && SUCCEEDED(IWICBitmapEncoder_Initialize(enc, (IStream *)out, WICBitmapEncoderNoCache))
+        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(enc, &frame, NULL))
+        && SUCCEEDED(IWICBitmapFrameEncode_Initialize(frame, NULL))
+        && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(frame, (IWICBitmapSource *)bitmap, NULL))
+        && SUCCEEDED(IWICBitmapFrameEncode_Commit(frame))
+        && SUCCEEDED(IWICBitmapEncoder_Commit(enc));
+    REL(frame); REL(enc); REL(out); REL(bitmap); REL(fac);
+    return ok;
+}
 
 static bool decode(imgdec_job *j) {
     IWICImagingFactory *fac = NULL;
