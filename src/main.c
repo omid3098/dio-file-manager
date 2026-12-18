@@ -1400,7 +1400,7 @@ int main(void) {
     HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, &pre, 0, NULL);
     bool shot = o.shot[0] != 0;
     g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
-                                            .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
+                                            .custom_title_bar = true, .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
     if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
     else gui_preload_proc(&pre);
     if (!g_app) return 1;
@@ -1429,7 +1429,7 @@ int main(void) {
     fresh_start(A.hwnd, watch_notify);
     if (test_mode && getenv("DFM_TEST_FSZ_DELAY_MS")) fsz_test_delay((unsigned)atoi(getenv("DFM_TEST_FSZ_DELAY_MS")));
     ui_text_clipboard(A.ui);
-    chrome_init(hwnd, o.w, o.h, 360, 280);
+    chrome_init(hwnd);
     if (o.inactive) chrome_set_active(false);
     app_load_view();
     A.show_app_icons = fv_file_icons_enabled();

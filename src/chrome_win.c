@@ -1,7 +1,6 @@
-/* The window's header is its title bar, as in GNOME Files. The Windows caption is cut away by WM_NCCALCSIZE
- * (the style keeps WS_CAPTION and WS_THICKFRAME, so the resize borders, the shadow and Windows 11's rounded corners stay),
- * the two 46 px header rows become the top of the window, and hit-testing tells Windows which header space drags.
- * This file holds the Win32 side (it sits in front of CUI's window procedure) and the three window buttons. */
+/* CUI creates the window with room for our 46 px headers at the top of the client area.
+ * WS_CAPTION and WS_THICKFRAME keep the resize borders, shadow and Windows 11's rounded corners.
+ * This file handles the three window buttons and tells Windows which header space drags. */
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>
@@ -16,8 +15,6 @@ enum { NODRAG_MAX = 48, BTN_MIN = 0, BTN_MAX = 1, BTN_CLOSE = 2 };
 
 static struct {
     bool inactive;                  /* the window lacks focus; dims the header's icons */
-    bool installed;
-    int min_w, min_h;               /* logical minimum size of the client */
     cui_rect nodrag[NODRAG_MAX];    /* header controls from the last frame, in points */
     int nodrag_n;
     cui_rect btn[3];                /* the three window buttons, in points */
@@ -31,14 +28,12 @@ static struct {
 
 static UINT (WINAPI *p_dpi)(HWND);
 static int (WINAPI *p_metric)(int, UINT);
-static BOOL (WINAPI *p_adjust)(LPRECT, DWORD, BOOL, DWORD, UINT);
 
 static void resolve(void) {
     if (p_dpi) return;
     HMODULE u = GetModuleHandleW(L"user32.dll");
     p_dpi = (UINT (WINAPI *)(HWND))(void *)GetProcAddress(u, "GetDpiForWindow");
     p_metric = (int (WINAPI *)(int, UINT))(void *)GetProcAddress(u, "GetSystemMetricsForDpi");
-    p_adjust = (BOOL (WINAPI *)(LPRECT, DWORD, BOOL, DWORD, UINT))(void *)GetProcAddress(u, "AdjustWindowRectExForDpi");
 }
 
 static UINT dpi_of(HWND h) { resolve(); return p_dpi ? p_dpi(h) : 96; }
@@ -51,19 +46,6 @@ static float scale_of(HWND h) {
 
 static int metric(int what, UINT dpi) { resolve(); return p_metric ? p_metric(what, dpi) : GetSystemMetrics(what); }
 
-static int frame_px(UINT dpi) { return metric(SM_CYSIZEFRAME, dpi) + metric(SM_CXPADDEDBORDER, dpi); }
-
-/* The window rect around a client of cw x ch, with the caption left out. */
-static void window_size(HWND h, int cw, int ch, int *ww, int *wh) {
-    resolve();
-    UINT dpi = dpi_of(h);
-    RECT r = { 0, 0, cw, ch };
-    DWORD style = (DWORD)GetWindowLongW(h, GWL_STYLE);
-    if (p_adjust) p_adjust(&r, style, FALSE, 0, dpi); else AdjustWindowRectEx(&r, style, FALSE, 0);
-    *ww = r.right - r.left;
-    *wh = r.bottom;   /* the client starts at the window's top edge: only the bottom border is added */
-}
-
 static void set_icons(HWND h, UINT dpi) {
     HINSTANCE inst = GetModuleHandleW(NULL);
     int big = metric(SM_CXICON, dpi), small = metric(SM_CXSMICON, dpi);
@@ -73,17 +55,7 @@ static void set_icons(HWND h, UINT dpi) {
     if (s) SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)s);
 }
 
-void chrome_init(void *hwnd, int client_w, int client_h, int min_w, int min_h) {
-    HWND h = hwnd;
-    C.min_w = min_w; C.min_h = min_h;
-    C.installed = true;
-    set_icons(h, dpi_of(h));
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    float s = scale_of(h);
-    int ww, wh;
-    window_size(h, (int)(client_w * s), (int)(client_h * s), &ww, &wh);
-    SetWindowPos(h, NULL, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-}
+void chrome_init(void *hwnd) { set_icons(hwnd, dpi_of(hwnd)); }
 
 void chrome_set_active(bool active) { C.inactive = !active; if (A.ui) cui_request_redraw(A.ui); }
 bool chrome_is_active(void) { return !C.inactive; }
@@ -163,32 +135,9 @@ static void feed_click(HWND h, LPARAM screen) {
 bool chrome_message(void *hwnd, unsigned msg, uintptr_t w, intptr_t l, intptr_t *result) {
     HWND h = hwnd;
     switch (msg) {
-    case WM_NCCALCSIZE: {
-        if (!C.installed) return false;
-        RECT *r = w ? &((NCCALCSIZE_PARAMS *)l)->rgrc[0] : (RECT *)l;
-        LONG top = r->top;
-        LRESULT res = DefWindowProcW(h, msg, w, l);
-        r->top = top;
-        if (IsZoomed(h)) r->top += frame_px(dpi_of(h));   /* a maximized window overhangs the screen by its frame */
-        *result = res;
-        return true;
-    }
     case WM_NCHITTEST:
-        if (!C.installed) return false;
         *result = hit_test(h, l);
         return true;
-    case WM_GETMINMAXINFO: {
-        if (!C.installed) return false;
-        DefWindowProcW(h, msg, w, l);
-        MINMAXINFO *mm = (MINMAXINFO *)l;
-        float s = scale_of(h);
-        int ww, wh;
-        window_size(h, (int)(C.min_w * s), (int)(C.min_h * s), &ww, &wh);
-        mm->ptMinTrackSize.x = ww;
-        mm->ptMinTrackSize.y = wh;
-        *result = 0;
-        return true;
-    }
     case WM_ACTIVATE:
         chrome_set_active(LOWORD(w) != WA_INACTIVE);
         return false;
@@ -224,8 +173,16 @@ bool chrome_message(void *hwnd, unsigned msg, uintptr_t w, intptr_t l, intptr_t 
             TrackMouseEvent(&t);
             C.tracking = true;
         }
-        if (over != C.nc_hover) { C.nc_hover = over; if (!over) C.nc_pressed = false; redraw(); }
-        return false;   /* Windows 11 shows its snap layouts from here */
+        if (over != C.nc_hover) {
+            C.nc_hover = over;
+            if (over && A.ui) cui_input_mouse_leave(A.ui);   /* clear the previous client hover */
+            if (!over) C.nc_pressed = false;
+            redraw();
+        }
+        if (!over) return false;
+        /* CUI consumes HTMAXBUTTON hover in custom title bar mode. Windows needs it for snap layouts. */
+        *result = DefWindowProcW(h, msg, w, l);
+        return true;
     }
     case WM_NCMOUSELEAVE:
         C.tracking = false;

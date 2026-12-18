@@ -374,7 +374,7 @@ void theme_apply(cui_ctx *ui, bool dark);
 unsigned theme_hairline(bool dark);        /* 0xRRGGBB of the pane hairline, also the window border */
 
 /* chrome_win.c: the header is the window's title bar */
-void chrome_init(void *hwnd, int client_w, int client_h, int min_w, int min_h);
+void chrome_init(void *hwnd);
 bool chrome_message(void *hwnd, unsigned msg, uintptr_t w, intptr_t l, intptr_t *result);   /* true: handled, *result is the answer */
 void chrome_begin_frame(void);
 void chrome_nodrag(cui_rect r);             /* a header control: it takes clicks, the empty space around it drags the window */
