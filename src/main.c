@@ -378,12 +378,7 @@ void app_set_theme(int pref) {
 void app_set_search_open(bool open) {
     if (open) { A.search_focus = true; cmp_close(); }
     A.search_open = open;
-    if (!open) {
-        bool was = A.searching || A.search[0];
-        fsearch_end();
-        A.search[0] = 0;
-        if (was) app_rebuild_view();
-    }
+    if (!open) app_clear_search();
 }
 
 /* ---- selection ---- */
@@ -423,10 +418,17 @@ void app_select_all(void) {
 
 /* ---- the filtered view of a listing ---- */
 
+/* A worker can finish between two controls in the same frame. Only poll_list()
+ * makes the result and the filtered rows available to the window together. */
+int app_list_state(void) {
+    if (!A.list) return FS_FAILED;
+    return A.list_seen ? fs_list_state(A.list) : FS_LOADING;
+}
+
 void app_rebuild_view(void) {
     ui_band_cancel();
     A.vis_n = 0;
-    if (A.list && fs_list_state(A.list) == FS_DONE) {
+    if (app_list_state() == FS_DONE) {
         if (A.list->count > A.vis_cap) {
             int nc = A.list->count + 64;
             A.vis = realloc(A.vis, (size_t)nc * sizeof *A.vis);
@@ -461,15 +463,15 @@ void app_rebuild_view(void) {
 }
 
 void app_resort(void) {
-    if (A.list && fs_list_state(A.list) == FS_DONE) {
+    if (app_list_state() == FS_DONE) {
         sizes_fill();
         fs_list_sort(A.list, A.sort_key, A.sort_desc);
         app_rebuild_view();
     }
 }
 
-static void poll_list(void) {
-    if (!A.list || A.list_seen || fs_list_state(A.list) == FS_LOADING) return;
+static bool poll_list(void) {
+    if (!A.list || A.list_seen || fs_list_state(A.list) == FS_LOADING) return false;
     A.list_seen = true;
     ui_crash_note(CR_LIST_DONE, 0, 0);
     if (fs_list_state(A.list) == FS_DONE &&
@@ -481,6 +483,16 @@ static void poll_list(void) {
     if (A.skel_shown && A.vis_n > 0 && app_animations()) A.fade_t = cui_time(A.ui);   /* the real items fade in over the placeholders, which fade out (list_body) */
     else A.skel_shown = false;
     act_list_ready();
+    return true;
+}
+
+void app_clear_search(void) {
+    bool was = A.searching || A.search[0];
+    A.search[0] = 0;
+    fsearch_end();
+    /* A refresh can finish while search owns the view. Consume it before drawing
+     * the folder, or clear the search rows even if the listing is still running. */
+    if (was && !poll_list()) app_rebuild_view();
 }
 
 /* ---- navigation ---- */
@@ -604,11 +616,10 @@ void app_reload_quiet(void) {
 /* The selection, cursor and anchor are read when the new listing replaces the old one, not when it was asked for:
  * the user may have clicked meanwhile. Names point into the old listing, which lives until they are used. */
 static void poll_next(void) {
-    if (!next_list) return;
-    if (fs_list_state(next_list) == FS_LOADING) { cui_request_wakeup(A.ui, 0.03f); return; }
+    if (!next_list || fs_list_state(next_list) == FS_LOADING) return;
     /* a check holds the swap while this file exists, to change the selection during a slow listing */
     const char *gate = test_mode ? getenv("DFM_TEST_HOLD_RELOAD") : NULL;
-    if (gate && GetFileAttributesA(gate) != INVALID_FILE_ATTRIBUTES) { cui_request_wakeup(A.ui, 0.03f); return; }
+    if (gate && GetFileAttributesA(gate) != INVALID_FILE_ATTRIBUTES) return;
     if (A.loc != LOC_FOLDER || A.searching || strcmp(next_list->path, A.path) != 0 || fs_list_state(next_list) != FS_DONE) {
         /* the folder cannot be read any more (deleted, drive gone): show what F5 would show */
         bool gone = A.loc == LOC_FOLDER && !A.searching && !strcmp(next_list->path, A.path) && fs_list_state(next_list) == FS_FAILED;
@@ -816,7 +827,7 @@ static void fit_title_name(const char *whole, char out[UI_NAME_BYTES]) {
 
 static void list_body(void) {
     cui_ctx *ui = A.ui;
-    int st = A.list ? fs_list_state(A.list) : FS_FAILED;
+    int st = app_list_state();
     if (st == FS_FAILED) {
         if (A.loc != LOC_FOLDER) { ui_state_view(CUI_ICON_LOCK, "Unable to load this view", "Try again in a moment.", NULL); return; }
         const char *base = strrchr(A.path, '\\');
@@ -941,7 +952,6 @@ static void frame(void) {
     poll_watch();
     sizes_frame();
     fsearch_frame();
-    if (A.list && fs_list_state(A.list) == FS_LOADING) cui_request_wakeup(ui, 0.02f);
     ui_zoom_tick();
     global_keys();
     cui_vec2 vp = cui_viewport_size(ui);
@@ -996,6 +1006,13 @@ static void frame(void) {
     dnd_frame_end();
     field_keys = cui_wants_keyboard(ui) || path_key;
     ui_popup_tooltips(ui);
+    /* Navigation and the folder watch can start listings after poll_list() and
+     * poll_next(). Keep waking until the UI has consumed each worker's result. */
+    if (A.list && !A.list_seen) {
+        if (fs_list_state(A.list) == FS_LOADING) cui_request_wakeup(ui, 0.02f);
+        else cui_request_redraw(ui);
+    }
+    if (next_list) cui_request_wakeup(ui, 0.03f);
 }
 
 /* ---- start ---- */
@@ -1146,12 +1163,12 @@ static void test_snapshot(const char *base) {
     fprintf(f, "],\"view\":%d,\"state\":%d,\"count\":%d,\"selected\":%d,\"cursor\":%d,"
                "\"first\":%d,\"last\":%d,\"cols\":%d,\"hidden\":%d,\"narrow\":%d,\"overlay\":%d,"
                "\"typing\":%d,\"ctx\":%d,\"search\":%d,\"searching\":%d,\"act\":%d",
-            A.view, A.list ? (A.list_seen ? fs_list_state(A.list) : FS_LOADING) : -1, A.vis_n, A.sel_n, A.cursor,
+            A.view, A.list ? app_list_state() : -1, A.vis_n, A.sel_n, A.cursor,
             A.first_row, A.last_row, A.cols, A.show_hidden, app_is_narrow(), A.sidebar_open,
             cui_wants_keyboard(A.ui), ctxmenu_is_open(A.ui), A.search_open, A.searching, act_state());
     ui_snap_rect(f, "row", A.first_rect);
     snap_names(f, "selection", 0);
-    fprintf(f, ",\"listed\":%d,\"skel\":%d,\"loads\":%u,\"watch\":%d,\"watch_events\":%u,\"watch_ms\":%lld", A.list ? A.list->count : 0, A.skel_frames, A.nav_gen, watch_is_open(), watch_test_events(), (long long)(swap_tick - watch_test_t0()));
+    fprintf(f, ",\"listed\":%d,\"skel\":%d,\"loads\":%u,\"watch\":%d,\"watch_events\":%u,\"watch_ms\":%lld", app_list_state() == FS_DONE ? A.list->count : 0, A.skel_frames, A.nav_gen, watch_is_open(), watch_test_events(), (long long)(swap_tick - watch_test_t0()));
     snap_names(f, "incoming", 1);
     snap_names(f, "names", 2);
     fprintf(f, ",\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_app_icons, test_icon_wakes);

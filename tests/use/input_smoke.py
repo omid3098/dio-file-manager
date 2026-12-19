@@ -10,6 +10,7 @@ from ctypes import wintypes as W
 import json
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 import time
@@ -254,7 +255,7 @@ class App:
         x,y,w,h = s['row']
         col = index % s['cols']
         row = index // s['cols'] - s['first']
-        return x + 16 + (col+.5)*(w-32)/s['cols'], y + row*h + 40
+        return x + 16 + (col+.5)*(w-32)/s['cols'], y + row*h + min(40, h/2)
 
     def until(self, what, cond, seconds=5):
         deadline = time.monotonic() + seconds
@@ -266,11 +267,7 @@ class App:
         raise AssertionError(what)
 
     def cell(self, index, mods=()):
-        s = self.snap()
-        x,y,w,h = s['row']
-        col = index % s['cols']
-        row = index // s['cols'] - s['first']
-        self.click(x + 16 + (col+.5)*(w-32)/s['cols'], y + row*h + 40, mods)
+        self.click(*self.cell_xy(index), mods)
 
     def menu_choose(self, label):
         for _ in range(130):
@@ -422,7 +419,7 @@ def inside():
     def mouse_navigation(a):
         # The side buttons as Windows reports them: WM_XBUTTONDOWN/UP (XBUTTON1 back, XBUTTON2 forward) and
         # WM_APPCOMMAND (keyboard browser keys, drivers). One press must move exactly one step.
-        fixture = WORK/'fixture'
+        fixture = a.folder
         def at(expected, what=''):
             time.sleep(.4)  # long enough for a second, wrong step to show
             got = a.wait_ready()['path']
@@ -439,8 +436,35 @@ def inside():
         back(); at(fixture, 'Back at the first folder of a new window does nothing')
         a.key(37, (18,)); at(fixture, 'Alt+Left at the first folder of a new window does nothing')
         x, y = a.cell_xy(0)
-        a.click(x, y); a.click(x, y)
-        assert a.wait_ready()['path'] == str(fixture/'A'), 'Double click did not open folder'
+        # A snapshot or even WM_NULL wakes an idle window and can hide a stalled listing.
+        # Watch the frame log for the last visible grid cell of the destination instead.
+        parent = a.snap()['probe']
+        with a.base.with_suffix('.frames').open() as frames:
+            def timed_press(button, probe, expected):
+                frames.seek(0, 2)
+                start = time.monotonic()
+                press(button, x, y)
+                while time.monotonic() - start < .5:
+                    row = frames.readline().split()
+                    if not row:
+                        time.sleep(.002)
+                    elif len(row) == 10 and row[0][0].isdigit() and int(row[6]) == probe:
+                        break
+                else:
+                    raise AssertionError(f'XBUTTON{button} did not draw {expected} within 500 ms without more input')
+                ms = (time.monotonic() - start) * 1000
+                assert a.wait_ready()['path'] == str(expected)
+                return round(ms, 1)
+
+            elapsed = []
+            for _ in range(8):
+                a.click(x, y); a.click(x, y)
+                child = a.wait_ready()
+                assert child['path'] == str(fixture/'A') and child['probe'] != parent, child['path']
+                elapsed.append(timed_press(1, parent, fixture))
+            print(json.dumps({'mouse_back_ms': elapsed}), flush=True)
+            assert median(elapsed[-3:]) < median(elapsed[:3]) + 100, elapsed
+            timed_press(2, child['probe'], fixture/'A')
         a.path(fixture/'B')
         back(); at(fixture/'A', 'Back button over the content: one step to A')
         forward(); at(fixture/'B', 'Forward button over the content')
@@ -905,15 +929,18 @@ def inside():
         time.sleep(.5)
         a.until('long folder listed', lambda: a.snap()['state'] == 1 and a.snap()['count'] == 2)
         a.snap('long-small-dark')
-    def prepare_copy():
+    def prepare_mouse_navigation():
         import shutil
+        # Nine items here and one in A give the frame log distinct grid probes.
+        for folder in ('A/inside', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'):
+            (WORK/'mouse-nav'/folder).mkdir(parents=True, exist_ok=True)
         for d in ('copy-src', 'copy-dst'):
             shutil.rmtree(WORK/d, ignore_errors=True); (WORK/d).mkdir(parents=True)
         block = b'copy popup check' + bytes(1) + b'x' * (1024*1024 - 17)
         with (WORK/'copy-src'/'big.bin').open('wb') as f:
             for _ in range(64): f.write(block)
         os.environ['DFM_TEST_COPY_DELAY_MS'] = '50'   # slow enough that the copy outlives the checks
-    check('14-mouse-navigation', WORK/'fixture', mouse_navigation, prep=prepare_copy)
+    check('14-mouse-navigation', WORK/'mouse-nav', mouse_navigation, prep=prepare_mouse_navigation)
     check('15-long-folder-grid', WORK/'longroot', long_folder, prep=long_chain)
     check('15-long-folder-list', WORK/'longroot', long_folder, 'list', prep=long_chain)
     check('15-long-folder-limit', long_limit_chain(), long_limit)

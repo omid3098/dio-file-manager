@@ -89,9 +89,9 @@ static HWND hwnd(void) { return (HWND)A.hwnd; }
 
 static void toast_error(const char *title, DWORD code, const char *path) { ui_toast_hr(title, (uint32_t)code, path); }
 
-static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && A.list && fs_list_state(A.list) == FS_DONE; }
+static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && app_list_state() == FS_DONE; }
 void act_reselect(const char *name) { snprintf(G.reselect, sizeof G.reselect, "%s", name); G.reselect_reveal = false; }
-static bool in_folder(void) { return A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) == FS_DONE; }
+static bool in_folder(void) { return A.loc == LOC_FOLDER && !A.searching && app_list_state() == FS_DONE; }
 
 static int first_selected(void) {
     for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) return i;
@@ -293,7 +293,7 @@ static void remove_recent(void) {
 
 /* Just Made: a row is a group, not a folder to delete: only the files that arrived in it go to the Recycle Bin (one job, one Undo). */
 void act_trash_groups(void) {
-    if (A.loc != LOC_FRESH || A.sel_n == 0 || !A.list || fs_list_state(A.list) != FS_DONE) return;
+    if (A.loc != LOC_FRESH || A.sel_n == 0 || app_list_state() != FS_DONE) return;
     char **all = NULL;
     size_t total = 0, cap = 0;
     if (!act_jobs_active()) fresh_armed_clear();   /* a job still running keeps asking for the files it was handed: only an idle moment forgets them */

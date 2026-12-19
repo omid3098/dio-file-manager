@@ -113,8 +113,11 @@ def inside():
         e0 = s0['watch_events']
         t0 = time.monotonic()
         (d / 'new file.txt').write_text('hello', encoding='utf-8')
-        dt = wait_name(a, 'new file.txt')
-        # polling and the dump cost time themselves; the file must show within half a second of the write
+        # Leave the window idle through the 450 ms deadline. Polling would wake it to finish the reload.
+        time.sleep(.5)
+        wait_name(a, 'new file.txt')
+        dt = time.monotonic() - t0
+        # The app has 450 ms to update the list. Allow one second overall for polling and capture.
         assert s_ms_ok(a), f'the app took {a.snap()["watch_ms"]} ms from the change to the new list'
         assert dt < 1.0, f'the new file took {dt:.2f} s (this includes the check own polling and picture)'
         s = a.snap()

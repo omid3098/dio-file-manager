@@ -184,7 +184,9 @@ def inside():
         assert target.read_text(encoding='utf-8') == 'search trash check'
         a.key(27)
         a.until('Esc did not leave search', lambda: not a.snap()['searching'])
-        assert a.wait_ready()['count'] == 6, 'Folder listing stale after trash and Undo'
+        s = a.wait_ready()
+        assert s['count'] == 6, 'Folder listing stale after trash and Undo'
+        assert s['skel'] == 0, 'Leaving search flashed placeholders for the refreshed folder'
 
     # Either Keyboard Search. Names in the sandbox: a Persian name, one with a zero-width non-joiner, one with Arabic letters,
     # one with Latin digits, and sub/readme.md. The Persian-layout letters are the standard Windows Persian layout.

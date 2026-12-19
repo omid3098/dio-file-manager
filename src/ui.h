@@ -101,6 +101,7 @@ void app_back(void);
 void app_forward(void);
 void app_up(void);
 void app_reload(void);
+int app_list_state(void);                  /* FS_LOADING until the window has processed the listing */
 void app_rebuild_view(void);                /* after sort, filter or search changes */
 void app_resort(void);
 void app_open_vis(int vis_index);
@@ -168,6 +169,7 @@ void app_toggle_file_icons(void);
 bool app_is_narrow(void);
 void app_set_theme(int pref);              /* 0 system, 1 light, 2 dark */
 void app_set_search_open(bool open);
+void app_clear_search(void);               /* restore the folder when the query is cleared or search closes */
 bool app_sidebar_has(const char *path);    /* the folder already has a sidebar row (a visible place or drive, or an added folder that is saved) */
 void app_sidebar_add(const char *path);    /* Add to Sidebar: adds the folder as a row, or says it is there already */
 bool app_at_place(int which);              /* is the sidebar place 0..6 (Home..Videos) the current folder */

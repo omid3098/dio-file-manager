@@ -126,7 +126,7 @@ void views_ask_empty(void) {
 void ui_trash_bar(void) {
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
-    bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
+    bool loaded = app_list_state() == FS_DONE;
     ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 16, 8, CUI_ALIGN_CENTER, 0) {
         char t[64] = "";
         if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 item" : "%d items", A.vis_n);
@@ -139,7 +139,7 @@ void ui_trash_bar(void) {
 
 void ui_fresh_bar(void) {
     cui_ctx *ui = A.ui;
-    bool loaded = A.list && fs_list_state(A.list) == FS_DONE;
+    bool loaded = app_list_state() == FS_DONE;
     ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8, 16, 8, CUI_ALIGN_CENTER, 0) {
         char t[160] = "";
         if (loaded) snprintf(t, sizeof t, A.vis_n == 1 ? "1 group, last 24 hours" : "%d groups, last 24 hours", A.vis_n);

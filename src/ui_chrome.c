@@ -1522,7 +1522,7 @@ static void pill_fit_leaf(const char *path, const char *tail, char *out, size_t 
 void ui_status_pill(void) {
     cui_ctx *ui = A.ui;
     char buf[400] = "";
-    bool loading = A.list && fs_list_state(A.list) == FS_LOADING;
+    bool loading = app_list_state() == FS_LOADING;
     if (A.sel_n == 1) {
         int idx = -1;
         for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) { idx = i; break; }

@@ -337,7 +337,7 @@ static void resolve(void) {
         if (h >= 0 && h < A.vis_n && (app_item(h)->flags & FS_DIR) && !(app_item(h)->flags & FS_INCOMING) && A.loc != LOC_TRASH && A.loc != LOC_OTHER) {
             D.kind = K_FOLDER; D.item = h;
             app_path_of(h, D.dest, sizeof D.dest);
-        } else if (folder_view() && A.list && fs_list_state(A.list) == FS_DONE) {
+        } else if (folder_view() && app_list_state() == FS_DONE) {
             D.kind = K_BG; snprintf(D.dest, sizeof D.dest, "%s", A.path);
         }
     }

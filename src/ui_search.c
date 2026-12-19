@@ -17,6 +17,7 @@ static search_state st;
 static bool running;           /* the worker has not finished */
 static fs_list *saved;         /* the folder's list while a search is open */
 static bool saved_seen;
+static double saved_load_t;
 static bool cross = true;      /* also look for the reading on the other keyboard (Match Across Keyboards) */
 static bool exact_once;        /* the reading was dismissed for this query */
 static int filter_alt;         /* Recent, Starred and Trash: the entries only the other reading found */
@@ -44,6 +45,7 @@ void fsearch_refresh(void) {
     fs_list_release(saved);
     saved = fs_list_start(A.path, A.sort_key, A.sort_desc);
     saved_seen = false;
+    saved_load_t = cui_time(A.ui);
     sizes_forget();   /* the folder's listing is made again: its children are measured again when search closes */
     int kept = 0;
     for (int i = 0; i < A.list->count; i++) {
@@ -67,6 +69,11 @@ void fsearch_end(void) {
     fs_list_release(A.list);
     A.list = saved;
     A.list_seen = saved_seen;
+    if (!A.list_seen) {
+        A.load_t = saved_load_t;
+        A.skel_shown = false;
+        A.skel_frames = 0;
+    }
     saved = NULL;
     A.searching = false;
     sizes_forget();   /* back in the folder: its children are measured again */
@@ -80,7 +87,7 @@ static void begin(void) {
     l->sort_key = A.sort_key; l->sort_desc = A.sort_desc;
     snprintf(l->path, sizeof l->path, "%s", A.path);
     if (A.searching) fs_list_release(A.list);
-    else { saved = A.list; saved_seen = A.list_seen; }
+    else { saved = A.list; saved_seen = A.list_seen; saved_load_t = A.load_t; }
     A.list = l;
     A.list_seen = true;
     A.searching = true;
@@ -99,12 +106,7 @@ void fsearch_changed(void) {
     cmp_close();
     exact_once = false;
     if (A.loc != LOC_FOLDER) { app_rebuild_view(); return; }
-    if (!A.search[0]) {
-        bool was = A.searching;
-        fsearch_end();
-        if (was) app_rebuild_view();
-        return;
-    }
+    if (!A.search[0]) { app_clear_search(); return; }
     due = cui_time(A.ui) + 0.25;
 }
 
