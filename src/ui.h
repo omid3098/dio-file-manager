@@ -138,6 +138,7 @@ float ui_list_row_y(int row);                               /* Details: offset b
 bool ui_grid_gliding(void);                  /* a glide is running */
 void ui_scroll_get(const char *id, float *y, float *ty, float *view_h);   /* a scroll area's state from the last frame */
 void ui_scroll_jump(const char *id, float y);        /* set offset and target at once, no tween */
+void ui_reveal_row(const char *id, float top, float bottom, float total, float header);
 bool ui_wheel_scrolling(void);                        /* wheel input is scrolling this frame */
 void ui_push_alpha(float a);                          /* draw everything until ui_pop_alpha at this opacity */
 void ui_pop_alpha(void);
@@ -263,7 +264,7 @@ void ui_trash_bar(void);
 void ui_fresh_bar(void);                    /* Just Made: the line above the groups */
 void act_trash_groups(void);                /* Just Made: the selected groups' new files go to the Recycle Bin */
 void ui_other_locations(void);
-void act_reselect(const char *name);
+void act_navigate_reveal(const char *folder, const char *name);
 
 /* ui_ctxmenu.c */
 void ui_anchor_passthrough(cui_ctx *ui);

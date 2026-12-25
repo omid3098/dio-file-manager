@@ -410,7 +410,7 @@ def inside():
             assert_live_unchanged()
         print(json.dumps(results[-1]), flush=True)
 
-    on = lambda: exe_run(['--default-fm', 'on', '--test-state', str(BASE)])
+    on = lambda extra_env=None: exe_run(['--default-fm', 'on', '--test-state', str(BASE)], extra_env=extra_env)
     off_raw = lambda: exe_run(['--default-fm', 'off', '--test-state', str(BASE)])
 
     def explorer_restarts():
@@ -850,7 +850,8 @@ time.sleep(600)
         deep = sandbox / ('目' * 150)
         deep.mkdir(exist_ok=True)
         longname = '文' * 90 + '.txt'
-        (sandbox / longname).write_text('x', encoding='utf-8')
+        target = deep / longname
+        Path('\\\\?\\' + str(target)).write_text('x', encoding='utf-8')
         seed_rich()
         assert on() == 0
         reset_case()
@@ -861,12 +862,48 @@ time.sleep(600)
         assert off() == 0
         base.EXE = APP_EXE
         # Let Explorer's /select request supply the folder instead of the driver's --path.
-        a = base.App('default-fm-long', sandbox, 'grid', 'light', extra=('--path', '', '/select,' + str(sandbox / longname)))
+        a = base.App('default-fm-long', sandbox, 'grid', 'light', extra=('--path', '', '/select,' + str(target)))
         try:
-            a.until('The long file name was not selected', lambda: a.snap()['selected'] == 1, seconds=10)
+            assert Path(a.snap()['path']) == deep and a.snap()['selection'] == [longname]
         finally:
             a.close()
 
+
+    def cold_reveal(zoom, request, leaf, hidden=False, by_size=False):
+        import input_smoke as base
+        from shortcut_smoke import assert_revealed
+        folder = sandbox / 'reveal'
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir()
+        if by_size:
+            label = 'size'
+            # With no folders to measure, the final size sort runs before the first paint.
+            for i in range(180):
+                (folder / ('z%03d.txt' % i)).write_bytes(b'x' * (i * 2))
+            (folder / leaf).write_bytes(b'x' * 279)
+        else:
+            label = 'hidden' if hidden else 'case' if request != leaf else str(zoom)
+            # Folders sort first, so even the dotfile is well beyond the first screen.
+            for i in range(140):
+                (folder / ('dir%03d' % i)).mkdir()
+            for i in range(90):  # Leave room to scroll past the target, including in List.
+                (folder / ('z%03d.txt' % i)).touch()
+            (folder / leaf).touch()
+        settings = WORK / 'appdata/dio-file-manager/view.txt'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('view-v2 3 3 240\nsort %d 0\n' % by_size, encoding='ascii')
+        a = base.App('select-' + label, folder,
+                     extra=('--path', '', '--zoom', str(zoom), '/select,' + str(folder / request)))
+        try:
+            s = a.snap()
+            assert s['zoom'] == zoom and Path(s['path']) == folder
+            assert s['hidden'] == int(hidden), s['hidden']
+            if by_size:
+                assert s['sort_key'] == 1 and s['cursor'] == 140, (s['sort_key'], s['cursor'])
+            assert_revealed(s, leaf)
+        finally:
+            a.close()
 
     # ---- Win+E: the resident process, DisabledHotkeys and the Run entry ----
 
@@ -888,7 +925,7 @@ u.DefWindowProcW.restype = ctypes.c_ssize_t
 PROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 def proc(h, m, wp, lp):
     if m == 0x0010:   # WM_CLOSE: what the app sends the Explorer window it replaces
-        print('closed', flush=True)
+        print('closed', time.monotonic() - listed, flush=True)
         u.DestroyWindow(h)
         return 0
     if m == 0x0002:
@@ -905,9 +942,13 @@ h = u.CreateWindowExW(0, sys.argv[1], '', 0x00CF0000, 0, 0, 300, 200, None, None
 assert h
 u.ShowWindow(ctypes.c_void_p(h), 4)   # shown without taking the focus: the event the Win+E process watches
 print('ready', flush=True)
+listed = None
 def titles():   # like Explorer: listed with its folder first, the item selected a moment later
+    global listed
     for t in sys.argv[2:]:
         time.sleep(.15)
+        if listed is None:
+            listed = time.monotonic()
         u.SetWindowTextW(ctypes.c_void_p(h), t)
 threading.Thread(target=titles, daemon=True).start()
 m = w.MSG()
@@ -941,8 +982,12 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         shutil.rmtree(sandbox, ignore_errors=True)
         sandbox.mkdir(parents=True)
         (sandbox / 'picked file.txt').write_text('x', encoding='utf-8')
+        for i in range(200):
+            (sandbox / (('file' if i < 140 else 'z') + '%03d.txt' % i)).touch()
+        empty = sandbox / 'subfolder'
+        empty.mkdir()
         folder, picked = str(sandbox), str(sandbox / 'picked file.txt')
-        assert on() == 0
+        assert on({'DFM_TEST_PROBE_FOLDER': '1'}) == 0
         resident_up()
         # the reveal: the window is listed first, its item selected a moment later
         p = explorer_window(folder, folder + '\t' + picked)
@@ -950,6 +995,34 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert closed(p, 8), 'The Explorer window of a reveal was not closed: %r' % lines()
         assert 'arrive-folder\t%s\tpicked file.txt' % folder in got, 'The reveal did not open its folder with the file selected: %r' % got
         assert has_line('take-window'), 'The Win+E process did not hand the window over: %r' % res_lines()
+        # Read the actual window started by the resident, beyond the pre-UI arrival log.
+        from shortcut_smoke import assert_revealed
+        request = BASE.with_suffix('.request')
+        user = ctypes.windll.user32
+        user.FindWindowW.restype = ctypes.c_void_p
+        hwnd = wait_for('No handoff window', lambda: user.FindWindowW(None, 'Dio File Manager'))
+        def loaded():
+            request.touch()
+            user.InvalidateRect(ctypes.c_void_p(hwnd), None, False)
+            wait_for('No handoff snapshot', lambda: not request.exists())
+            s = json.loads(BASE.with_suffix('.json').read_text(encoding='utf-8'))
+            return s if s['state'] and s['row'][3] else None
+        s = wait_for('No handoff listing', loaded)
+        assert Path(s['path']) == sandbox
+        assert_revealed(s, 'picked file.txt')
+        kill_apps()
+        OPENED.unlink(missing_ok=True)
+        p = explorer_window('%s\\.\\\t%s\\' % (folder, empty))
+        got = arrival()
+        assert closed(p, 8) and 'arrive-folder\t%s\tsubfolder' % folder in got, got
+        kill_apps()
+        OPENED.unlink(missing_ok=True)
+        p = explorer_window(str(empty))
+        got = arrival()
+        out, _ = p.communicate(timeout=8)
+        assert 'arrive-folder\t%s\t' % empty in got and out.startswith(b'closed '), (got, out)
+        print(json.dumps({'empty_folder_close_ms': round(float(out.split()[1]) * 1000, 1)}), flush=True)
+        assert float(out.split()[1]) < .4, ('Empty folder waited for selection', out)
         kill_apps()
         OPENED.unlink(missing_ok=True)
         # a folder opened with nothing selected (explorer.exe <folder> started directly): the folder opens here
@@ -958,6 +1031,18 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert closed(p, 8), 'The Explorer window of a folder was not closed: %r' % lines()
         assert 'arrive-folder\t%s\t' % folder in got, 'The folder did not open here: %r' % got
         kill_apps()
+        OPENED.unlink(missing_ok=True)
+        # A selection that cannot fit must leave the entire window in Explorer.
+        p = explorer_window(folder + '\t' + picked.ljust(520, 'x'))
+        try:
+            wait_for('No decision on oversized selection', lambda: lines())
+            assert any(l.startswith('take-left') for l in lines()), lines()
+            assert not closed(p, .5), 'A window with an oversized selection was closed'
+            assert not any(l.startswith('arrive-') for l in lines()), lines()
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
         OPENED.unlink(missing_ok=True)
         # Control Panel, Home and the like: Explorer keeps the window, nothing opens here
         p = explorer_window('-')
@@ -1437,6 +1522,11 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         check('29-launcher-keeps-recovery-after-a-failed-restore', launcher_keeps_failed_recovery)
         check('30-defer-refresh-while-launcher-is-mapped-on-another-desktop', locked_launcher_update)
         check('31-launcher-cleans-itself-at-sign-in-after-uninstall', bridge_with_deleted_app)
+        for zoom, view in ((3, 'grid'), (0, 'details'), (1, 'columns')):
+            check('32-select-' + view, lambda: cold_reveal(zoom, 'picked.txt', 'picked.txt'))
+        check('33-select-case', lambda: cold_reveal(3, 'ÉCOLE.TXT', 'école.txt'))
+        check('34-select-hidden', lambda: cold_reveal(3, '.env', '.env', True))
+        check('35-select-size', lambda: cold_reveal(0, 'picked.txt', 'picked.txt', by_size=True))
     finally:
         try:
             assert_live_unchanged()

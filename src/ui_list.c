@@ -468,15 +468,11 @@ void ui_list_view(void) {
     cui_table_sort sort = { cur, A.sort_desc };
     int star_click = -1;
     star_hot_prev = star_hot_now; star_hot_now = false;
-    bool reset = A.reset_scroll;   /* a new listing starts at the top: the rows built last are not the ones in view */
-    if (reset) { ui_list_scroll_to("list", 0); A.reset_scroll = false; }
-    if (A.reveal1) {   /* an item chosen by a program: in view, centred when it is off screen */
+    if (A.reveal1) {
         int idx = A.reveal1 - 1;
-        A.reveal1 = 0;
-        float view_h = A.content_h > 50 ? A.content_h : 400;
-        if (reset || idx < A.first_row || idx >= A.last_row - 1)
-            ui_list_scroll_to("list", (ui_list_row_y(idx) + ui_list_row_y(idx + 1) - view_h + 40.0f) / 2);
-    }
+        ui_reveal_row("list", ui_list_row_y(idx), ui_list_row_y(idx + 1), ui_list_row_y(A.vis_n), DFM_GRID_HEAD);
+    } else if (A.reset_scroll) ui_list_scroll_to("list", 0);
+    A.reset_scroll = false;
     dfm_grid g;
     dfm_grid_begin(ui, &g, id, &cs, A.vis_n, &sort);
     {

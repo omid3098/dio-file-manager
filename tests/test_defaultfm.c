@@ -1,11 +1,18 @@
 #include <windows.h>
 #include <aclapi.h>
+#include <shlobj.h>
+#include <exdisp.h>
+#include <shobjidl.h>
 #include <stddef.h>
 
 static BOOL move_for_test(LPCWSTR, LPCWSTR, DWORD);
+static HRESULT WINAPI create_shell(REFCLSID, IUnknown *, DWORD, REFIID, void **);
 #define MoveFileExW move_for_test
+#define CoCreateInstance create_shell
 #include "../src/defaultfm.c"
+#undef CoCreateInstance
 #undef MoveFileExW
+#include "../src/reselect.h"
 
 #define check(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s (Windows error %lu)\n", __FILE__, __LINE__, #c, GetLastError()); exit(1); } } while (0)
 static bool resident_alive, other_desktop, reject_replace;
@@ -44,6 +51,25 @@ bool resident_keys_restore(void) { check_swap(false); return true; }
 bool resident_keys_reset_wine(void) { return true; }
 int fs_w_to_u8(const wchar_t *in, char *out, int cap) { return WideCharToMultiByte(CP_UTF8, 0, in, -1, out, cap, NULL, NULL); }
 int fs_u8_to_w(const char *in, wchar_t *out, int cap) { return MultiByteToWideChar(CP_UTF8, 0, in, -1, out, cap); }
+const char *fs_name(const fs_list *list, int i) { return list->names + list->items[i].name_off; }
+
+static void reselect_names(void) {
+    /* No administrator rights or case-sensitive NTFS directory required. */
+    fs_entry items[] = {
+        {.flags = FS_HIDDEN},
+        {.name_off = sizeof "other"},
+        {.name_off = sizeof "other\0Report.txt", .flags = FS_HIDDEN},
+    };
+    fs_list list = {.items = items, .count = 3, .names = "other\0Report.txt\0report.txt"};
+    int vis[] = {1};
+    check(reselect_index(&list, "report.txt", true, vis, 1) == 2);
+    check(reselect_index(&list, "Report.txt", true, vis, 1) == 1);
+    check(reselect_index(&list, "REPORT.TXT", true, vis, 1) == -1);
+    check(reselect_index(&list, "OTHER", true, vis, 1) == 0);
+    check(reselect_index(&list, "report.txt", false, vis, 1) == 0);
+    check(reselect_index(&list, "other", false, vis, 1) == -1);
+    puts("PASS reveal prefers exact hidden spelling, ignores ambiguous matches and keeps rename visible-only");
+}
 
 static BOOL move_for_test(LPCWSTR staged, LPCWSTR path, DWORD flags) {
     if (reject_replace && (flags & MOVEFILE_REPLACE_EXISTING)) {
@@ -62,6 +88,185 @@ static void set_string(const wchar_t *path, const wchar_t *name, const wchar_t *
 }
 
 static bool exists(const wchar_t *path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+
+static void request_bounds(void) {
+    /* A real 519-character file path is valid. Adding even one character must not select that file. */
+    wchar_t arg[DFM_REQ_PATH + 10] = L"/select,", disk[DFM_REQ_PATH + 8];
+    wchar_t *path = arg + wcslen(arg);
+    wcscpy_s(path, DFM_REQ_PATH, work);
+    size_t parent = wcslen(path);
+    while (DFM_REQ_PATH - 1 - wcslen(path) > 200) {
+        size_t pos = wcslen(path);
+        path[pos++] = L'\\';
+        wmemset(path + pos, L'd', 100);
+        path[pos + 100] = 0;
+        check(CreateDirectoryW(disk_path(path, disk), NULL));
+    }
+    size_t pos = wcslen(path);
+    path[pos++] = L'\\';
+    wmemset(path + pos, L'f', DFM_REQ_PATH - 1 - pos);
+    path[DFM_REQ_PATH - 1] = 0;
+    HANDLE file = CreateFileW(disk_path(path, disk), GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    check(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    dfm_request valid, oversized, folder;
+    wchar_t *args[] = { arg };
+    defaultfm_request(args, 1, &valid);
+    path[DFM_REQ_PATH - 1] = L'x';
+    defaultfm_request(args, 1, &oversized);
+    path[DFM_REQ_PATH - 1] = 0;
+    check(DeleteFileW(disk_path(path, disk)));
+    check(CreateDirectoryW(disk_path(path, disk), NULL));
+    path[DFM_REQ_PATH - 1] = L'x';
+    defaultfm_request(&path, 1, &folder);
+    path[DFM_REQ_PATH - 1] = 0;
+    check(RemoveDirectoryW(disk_path(path, disk)));
+    *wcsrchr(path, L'\\') = 0;
+    while (wcslen(path) > parent) {
+        check(RemoveDirectoryW(disk_path(path, disk)));
+        *wcsrchr(path, L'\\') = 0;
+    }
+    check(valid.kind == REQ_FOLDER && strlen(valid.select) == DFM_REQ_PATH - 1 - pos);
+    check(oversized.kind == REQ_FALLBACK);
+    check(folder.kind == REQ_FALLBACK);
+    puts("PASS /select accepts a complete 519-character path and rejects a longer path with that prefix");
+}
+
+/* Drive the shell reader through the same COM interfaces as Explorer, including a second tab on one HWND. */
+static SHANDLE_PTR handles[] = {23, 42, 19};
+static int current, released, queries;
+static HRESULT count_result, display_result;
+static const wchar_t *selection;
+static IShellWindows shell;
+static IDispatch dispatch;
+static IWebBrowser2 browser;
+static IServiceProvider provider;
+static IShellBrowser top_level;
+static IShellView view;
+static IFolderView2 folder_view;
+static IShellItemArray array;
+static IShellItem item;
+
+static HRESULT WINAPI create_shell(REFCLSID cls, IUnknown *outer, DWORD flags, REFIID iid, void **p) {
+    check(IsEqualIID(cls, &CLSID_ShellWindows) && IsEqualIID(iid, &IID_IShellWindows));
+    *p = &shell;
+    return S_OK;
+}
+#define COM_RELEASE(type) static ULONG WINAPI release_##type(type *p) { released++; return 0; }
+COM_RELEASE(IShellWindows)
+COM_RELEASE(IDispatch)
+COM_RELEASE(IWebBrowser2)
+COM_RELEASE(IServiceProvider)
+COM_RELEASE(IShellBrowser)
+COM_RELEASE(IShellView)
+COM_RELEASE(IFolderView2)
+COM_RELEASE(IShellItemArray)
+COM_RELEASE(IShellItem)
+#undef COM_RELEASE
+static HRESULT WINAPI get_count(IShellWindows *s, long *n) { *n = _countof(handles); return S_OK; }
+static HRESULT WINAPI get_window(IShellWindows *s, VARIANT index, IDispatch **d) {
+    check(index.vt == VT_I4 && index.lVal >= 0 && index.lVal < _countof(handles));
+    current = index.lVal;
+    *d = &dispatch;
+    return S_OK;
+}
+static HRESULT WINAPI get_browser(IDispatch *d, REFIID iid, void **p) {
+    check(IsEqualIID(iid, &IID_IWebBrowser2)); *p = &browser; return S_OK;
+}
+static HRESULT WINAPI get_hwnd(IWebBrowser2 *b, SHANDLE_PTR *h) { *h = handles[current]; return S_OK; }
+static HRESULT WINAPI get_provider(IWebBrowser2 *b, REFIID iid, void **p) {
+    check(IsEqualIID(iid, &IID_IServiceProvider)); *p = &provider; queries++; return S_OK;
+}
+static HRESULT WINAPI get_top_level(IServiceProvider *sp, REFGUID svc, REFIID iid, void **p) {
+    check(IsEqualIID(svc, &SID_STopLevelBrowser) && IsEqualIID(iid, &IID_IShellBrowser));
+    *p = &top_level; return S_OK;
+}
+static HRESULT WINAPI get_view(IShellBrowser *b, IShellView **p) { *p = &view; return S_OK; }
+static HRESULT WINAPI get_fv(IShellView *v, REFIID iid, void **p) {
+    check(IsEqualIID(iid, &IID_IFolderView2)); *p = &folder_view; return S_OK;
+}
+static HRESULT WINAPI view_count(IFolderView2 *fv, UINT type, int *n) {
+    check(type == SVGIO_ALLVIEW); *n = 101; return count_result;
+}
+static HRESULT WINAPI get_folder(IFolderView2 *fv, REFIID iid, void **p) { return E_FAIL; }
+static HRESULT WINAPI get_selection(IFolderView2 *fv, BOOL none, IShellItemArray **p) { *p = &array; return S_OK; }
+static HRESULT WINAPI item_count(IShellItemArray *a, DWORD *n) { *n = 1; return S_OK; }
+static HRESULT WINAPI get_item(IShellItemArray *a, DWORD index, IShellItem **p) {
+    check(index == 0); *p = &item; return S_OK;
+}
+static HRESULT WINAPI get_display_name(IShellItem *it, SIGDN type, LPWSTR *p) {
+    check(type == SIGDN_FILESYSPATH);
+    if (FAILED(display_result)) return display_result;
+    size_t bytes = (wcslen(selection) + 1) * sizeof(wchar_t);
+    *p = CoTaskMemAlloc(bytes);
+    check(*p);
+    memcpy(*p, selection, bytes);
+    return S_OK;
+}
+
+static void read_view(int hwnd, bool safe, bool expect_view, int expected_rows) {
+    bool found;
+    int rows = -1;
+    wchar_t folder[DFM_REQ_PATH], sel[DFM_REQ_PATH];
+    released = queries = 0;
+    bool ok = shell_window_read((HWND)(UINT_PTR)hwnd, &found, folder, sel, &rows);
+    check(found == expect_view && rows == expected_rows && queries == expect_view);
+    /* One shell, two interfaces per tab, and six for the single matching view and its selection. */
+    check(released == 1 + 2 * _countof(handles) + 6 * expect_view);
+    check(ok == safe);
+    if (safe && found) check(!wcscmp(sel, selection));
+}
+
+static void shell_views(void) {
+    static IShellWindowsVtbl a = { .get_Count=get_count, .Item=get_window, .Release=release_IShellWindows };
+    static IDispatchVtbl b = { .QueryInterface=get_browser, .Release=release_IDispatch };
+    static IWebBrowser2Vtbl c = { .QueryInterface=get_provider, .get_HWND=get_hwnd, .Release=release_IWebBrowser2 };
+    static IServiceProviderVtbl d = { .QueryService=get_top_level, .Release=release_IServiceProvider };
+    static IShellBrowserVtbl e = { .QueryActiveShellView=get_view, .Release=release_IShellBrowser };
+    static IShellViewVtbl f = { .QueryInterface=get_fv, .Release=release_IShellView };
+    static IFolderView2Vtbl g = { .ItemCount=view_count, .GetFolder=get_folder, .GetSelection=get_selection, .Release=release_IFolderView2 };
+    static IShellItemArrayVtbl h = { .GetCount=item_count, .GetItemAt=get_item, .Release=release_IShellItemArray };
+    static IShellItemVtbl i = { .GetDisplayName=get_display_name, .Release=release_IShellItem };
+    shell.lpVtbl = &a; dispatch.lpVtbl = &b; browser.lpVtbl = &c; provider.lpVtbl = &d;
+    top_level.lpVtbl = &e; view.lpVtbl = &f; folder_view.lpVtbl = &g; array.lpVtbl = &h; item.lpVtbl = &i;
+    selection = L"C:\\picked.txt";
+    read_view(77, true, false, -1);
+    read_view(42, true, true, 101);
+    count_result = E_FAIL;
+    read_view(42, true, true, -1);
+    count_result = S_OK;
+    handles[2] = 42;
+    read_view(42, false, true, 101);
+    handles[2] = 19;
+    wchar_t oversized[DFM_REQ_PATH + 1] = {0};
+    selection = wmemset(oversized, L'x', DFM_REQ_PATH);
+    read_view(42, false, true, 101);
+    display_result = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    read_view(42, false, true, 101);
+    puts("PASS shell tab ownership, row count fallback, balanced releases and oversized selections");
+}
+
+static void reveal_wait(const wchar_t *file) {
+    ULONGLONG populated = 0;
+    check(folder_contents(work) == FOLDER_EMPTY);
+    check(!wait_for_selection(FOLDER_EMPTY, -1, 100, 100, &populated));
+    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, NULL);
+    check(h != INVALID_HANDLE_VALUE && CloseHandle(h));
+    check(folder_contents(work) == FOLDER_HIDDEN);
+    check(!wait_for_selection(FOLDER_HIDDEN, 0, 100, 500, &populated));
+    check(SetFileAttributesW(file, FILE_ATTRIBUTE_NORMAL));
+    check(folder_contents(work) == FOLDER_VISIBLE);
+    check(DeleteFileW(file));
+    check(wait_for_selection(FOLDER_VISIBLE, -1, 100, 499, &populated));
+    check(!wait_for_selection(FOLDER_VISIBLE, -1, 100, 500, &populated));
+    check(wait_for_selection(FOLDER_VISIBLE, 0, 100, 850, &populated));
+    check(wait_for_selection(FOLDER_VISIBLE, 5, 100, 900, &populated));
+    check(wait_for_selection(FOLDER_VISIBLE, 6, 100, 1299, &populated));
+    check(!wait_for_selection(FOLDER_VISIBLE, 6, 100, 1300, &populated));
+    populated = 0;
+    check(wait_for_selection(FOLDER_VISIBLE, 0, 100, 1599, &populated));
+    check(!wait_for_selection(FOLDER_VISIBLE, 1, 100, 1600, &populated));
+    puts("PASS reveal waits for populated rows, bounded by the listing deadline");
+}
 
 static void seed(const wchar_t *app) {
     wchar_t p[520];
@@ -266,6 +471,10 @@ int wmain(int argc, wchar_t **argv) {
     swprintf_s(local, _countof(local), L"%s\\launcher", work);
     swprintf_s(installed, _countof(installed), L"%s\\installed.exe", work);
     check(CreateDirectoryW(work, NULL));
+    reveal_wait(installed);
+    reselect_names();
+    request_bounds();
+    shell_views();
     SetEnvironmentVariableW(L"DFM_TEST_REGROOT", root);
     SetEnvironmentVariableW(L"DFM_TEST_LOCAL", local);
     defaultfm_test_mode(arg);

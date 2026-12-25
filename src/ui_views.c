@@ -68,8 +68,7 @@ void views_open_location(void) {
         app_path_of(i, p, sizeof p);
         if (!fs_parent(p, d, sizeof d)) return;
         const char *leaf = strrchr(p, '\\');
-        act_reselect(leaf ? leaf + 1 : p);
-        app_navigate(d);
+        act_navigate_reveal(d, leaf ? leaf + 1 : p);
         return;
     }
 }

@@ -427,6 +427,7 @@ int app_list_state(void) {
 
 void app_rebuild_view(void) {
     ui_band_cancel();
+    A.reveal1 = 0;
     A.vis_n = 0;
     if (app_list_state() == FS_DONE) {
         if (A.list->count > A.vis_cap) {
@@ -521,7 +522,7 @@ static void load_entry(const char *entry) {
     sizes_forget();
     A.last_click_idx = -1;
     A.load_t = cui_time(A.ui); A.skel_shown = false; A.skel_frames = 0;
-    A.list_seen = false; A.vis_n = 0; A.sel_n = 0; A.cursor = A.anchor = -1; A.reset_scroll = true;
+    A.list_seen = false; A.vis_n = 0; A.sel_n = 0; A.cursor = A.anchor = -1; A.reset_scroll = true; A.reveal1 = 0;
     A.search[0] = 0; A.search_open = false; A.sidebar_open = false;
     if (navigating) {
         if (entry[0] == '@') {
@@ -687,6 +688,9 @@ static void poll_watch(void) {
  * nothing jumps under the pointer. */
 void app_resort_keep(void) {
     if (A.loc != LOC_FOLDER || A.searching || !A.list || !A.list_seen || next_list || fs_list_state(A.list) != FS_DONE) return;
+    /* A file-only folder can finish measuring before its first view consumes the reveal. */
+    bool was_reset = A.reset_scroll;
+    const char *rev = A.reveal1 > 0 && A.reveal1 <= A.vis_n ? app_item_name(A.reveal1 - 1) : NULL;
     const char **keep = malloc(((size_t)A.sel_n + 1) * sizeof *keep);
     const char *cur = A.cursor >= 0 && A.cursor < A.vis_n ? app_item_name(A.cursor) : NULL;
     const char *anc = A.anchor >= 0 && A.anchor < A.vis_n ? app_item_name(A.anchor) : NULL;
@@ -702,19 +706,20 @@ void app_resort_keep(void) {
     sizes_fill();
     fs_list_sort(A.list, A.sort_key, A.sort_desc);
     app_rebuild_view();
-    A.reset_scroll = false;
+    A.reset_scroll = was_reset;
     int top_idx = -1;
     for (int i = 0; i < A.vis_n; i++) {
         const char *name = app_item_name(i);
         if (n && bsearch(&name, keep, (size_t)n, sizeof *keep, cmp_name)) { A.sel[i] = true; if (first < 0) first = i; }
-        if (cur && A.cursor < 0 && !strcmp(name, cur)) A.cursor = i;
-        if (anc && A.anchor < 0 && !strcmp(name, anc)) A.anchor = i;
-        if (top && top_idx < 0 && !strcmp(name, top)) top_idx = i;
+        if (name == cur) A.cursor = i;
+        if (name == anc) A.anchor = i;
+        if (name == rev) A.reveal1 = i + 1;
+        if (name == top) top_idx = i;
     }
     if (A.cursor < 0) A.cursor = first;
     if (n) app_count_selection();
     free(keep);
-    if (A.view == VIEW_LIST && top_idx >= 0) {
+    if (!was_reset && !A.reveal1 && A.view == VIEW_LIST && top_idx >= 0) {
         ui_scroll_jump("list", y + ui_list_row_y(top_idx) - old_top_y);
     }
 }
@@ -1462,11 +1467,11 @@ int main(void) {
     app_set_theme(o.theme);
     const char *start = o.path[0] ? o.path : A.places[0];
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
-    if (rq.kind == REQ_FOLDER && rq.select[0]) act_reselect(rq.select);   /* "show in folder": open the folder, select the file */
     if (!o.update_ready[0]) defaultfm_sync();
     update_start(hwnd, shot, test_mode, o.update_ready);
     if (!shot && !o.update_ready[0]) ui_crash_arm();
-    app_navigate(start);
+    if (!o.loc && start == o.path && rq.kind == REQ_FOLDER && rq.select[0]) act_navigate_reveal(start, rq.select);
+    else app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();
     if (test_mode) {

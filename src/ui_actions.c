@@ -16,6 +16,7 @@
 #include "sidebar.h"
 #include "views.h"
 #include "recent.h"
+#include "reselect.h"
 #include "shortcut.h"
 #include "update.h"
 
@@ -90,7 +91,18 @@ static HWND hwnd(void) { return (HWND)A.hwnd; }
 static void toast_error(const char *title, DWORD code, const char *path) { ui_toast_hr(title, (uint32_t)code, path); }
 
 static bool files_view(void) { return A.loc != LOC_OTHER && A.loc != LOC_TRASH && A.loc != LOC_FRESH && app_list_state() == FS_DONE; }
-void act_reselect(const char *name) { snprintf(G.reselect, sizeof G.reselect, "%s", name); G.reselect_reveal = false; }
+static void act_reselect(const char *name) { snprintf(G.reselect, sizeof G.reselect, "%s", name); G.reselect_reveal = false; }
+
+void act_navigate_reveal(const char *folder, const char *name) {
+    unsigned gen = A.nav_gen;
+    app_navigate(folder);
+    if (name && name[0] && A.nav_gen != gen) {
+        act_reselect(name);
+        G.reselect_reveal = true;
+        G.reselect_gen = A.nav_gen;
+    }
+}
+
 static bool in_folder(void) { return A.loc == LOC_FOLDER && !A.searching && app_list_state() == FS_DONE; }
 
 static int first_selected(void) {
@@ -434,9 +446,7 @@ static void lnk_poll(void) {
     } else {
         char folder[FS_PATH_MAX], leaf[FS_PATH_MAX];
         shortcut_place(shortcut_input(j), folder, sizeof folder, leaf, sizeof leaf);
-        unsigned gen = A.nav_gen;
-        app_navigate(folder);
-        if (leaf[0] && A.nav_gen != gen) { act_reselect(leaf); G.reselect_reveal = true; G.reselect_gen = A.nav_gen; }   /* only when the folder opened: the pick waits for its listing */
+        act_navigate_reveal(folder, leaf);
     }
     shortcut_release(j);
 }
@@ -1002,12 +1012,27 @@ void act_frame(void) {
     delete_dialog();
 }
 
-/* A finished listing may hold the item a rename or new folder just made. */
 void act_list_ready(void) {
     if (!G.reselect[0]) return;
-    if (G.reselect_reveal && G.reselect_gen != A.nav_gen) { G.reselect[0] = 0; G.reselect_reveal = false; return; }   /* its destination was left before it listed */
-    for (int i = 0; i < A.vis_n; i++)
-        if (!strcmp(app_item_name(i), G.reselect)) { app_select_only(i); A.cursor = i; if (G.reselect_reveal) A.reveal1 = i + 1; break; }
+    bool reveal = G.reselect_reveal;
+    int idx = -1;
+    if (app_list_state() == FS_DONE && (!reveal || G.reselect_gen == A.nav_gen))
+        idx = reselect_index(A.list, G.reselect, reveal, A.vis, A.vis_n);
+    if (reveal && idx >= 0) {
+        int raw = idx;
+        if ((A.list->items[raw].flags & FS_HIDDEN) && !A.show_hidden) {
+            A.show_hidden = true;
+            app_rebuild_view();
+        }
+        idx = -1;
+        for (int i = 0; i < A.vis_n; i++)
+            if (A.vis[i] == raw) { idx = i; break; }
+    }
+    if (idx >= 0) {
+        app_select_only(idx);
+        if (reveal) A.reveal1 = idx + 1;
+        cui_request_redraw(A.ui);
+    }
     G.reselect[0] = 0;
     G.reselect_reveal = false;
 }

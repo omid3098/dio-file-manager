@@ -34,9 +34,34 @@ set_source_files_properties("${cui_SOURCE_DIR}/src/platform/cui_win32_compositio
   TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(cui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/cui_opaque.c")
 target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src/platform")
-# Use the existing Windows image codec for screenshots. Only rename the bundled
-# implementation so its callers still link to cui_write_png and /OPT:REF drops stb.
-set_property(SOURCE "${cui_SOURCE_DIR}/src/render/cui_render_sw.c" TARGET_DIRECTORY cui
+# Keep the software renderer's dirty tiles, without the optional scroll-blit cache.
+# CUI has no build switch for it. Specialize only the two guards in build-tree copies.
+function(dfm_cui_scroll_source name guard)
+  set(src "${cui_SOURCE_DIR}/src/${name}.c")
+  set(dst "${CMAKE_CURRENT_BINARY_DIR}/${name}.c")
+  get_filename_component(dir "${src}" DIRECTORY)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
+  file(READ "${src}" code)
+  string(FIND "${code}" "${guard}" first)
+  string(FIND "${code}" "${guard}" last REVERSE)
+  if(first EQUAL -1 OR NOT first EQUAL last)
+    message(FATAL_ERROR "Expected exactly one CUI scroll-blit guard in ${src}")
+  endif()
+  string(REPLACE "${guard}" "false && ${guard}" small "${code}")
+  if(EXISTS "${dst}")
+    file(READ "${dst}" existing)
+  endif()
+  if(NOT EXISTS "${dst}" OR NOT existing STREQUAL small)
+    file(WRITE "${dst}" "${small}")
+  endif()
+  set_source_files_properties("${src}" TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
+  set_source_files_properties("${dst}" TARGET_DIRECTORY cui PROPERTIES INCLUDE_DIRECTORIES "${dir}")
+  target_sources(cui PRIVATE "${dst}")
+endfunction()
+dfm_cui_scroll_source(render/cui_render_sw "dd->scroll_blit_count > 0")
+dfm_cui_scroll_source(cui_layout "(n->flags & CUI_NF_SCROLL_Y) != 0 && !xf")
+# WIC supplies cui_write_png. Rename the bundled implementation so /OPT:REF drops stb.
+set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/render/cui_render_sw.c" TARGET_DIRECTORY cui
   APPEND PROPERTY COMPILE_DEFINITIONS cui_write_png=dfm_unused_stb_png)
 
 file(GLOB DFM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)

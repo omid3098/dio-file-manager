@@ -85,6 +85,23 @@ def names(a):
     return a.snap()['names']
 
 
+def assert_revealed(s, leaf):
+    """Use the first laid-out cell's screen position. The built range includes offscreen rows."""
+    assert s['selection'] == [leaf] and s['cursor'] == s['names'].index(leaf), (s['selection'], s['cursor'])
+    idx = s['cursor']
+    x, y, w, h = s['row']
+    assert h > 0 and w > 0, s['row']
+    if s['zoom'] == 1:  # List wraps down columns. The row snapshot includes 16 px padding on both sides.
+        col, row = divmod(idx, s['column_rows'])
+        x += 16 + (col - s['first']) * 240
+        assert s['sidebar_px'] - 1 <= x and x + 240 <= s['vw'] + 1, (leaf, x, s['sidebar_px'], s['vw'])
+    else:
+        row = idx // s['cols'] - s['first']
+    y += row * h
+    top = 46 + (40 if s['zoom'] == 0 else 0)
+    assert top - 1 <= y and y + h <= s['vh'] + 1, (leaf, y, h, top, s['vh'])
+
+
 def open_menu(a, name, label=None):
     """Right click the named item. Its cell is brought into view first with the keyboard."""
     s = a.snap()
@@ -249,6 +266,16 @@ def inside():
         a.menu_choose('Open File Location')
         a.until('Search result did not open the target', lambda: a.snap()['path'].lower() == str(FAR).lower() and not a.snap()['searching'] and a.snap()['selection'] == ['f099.txt'], 15)
 
+    def search_location(a):
+        a.key(ord('F'), (17,))
+        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        typed(a, 'f200.txt')
+        a.until('Search result missing', lambda: a.snap()['names'] == ['f200.txt'], 10)
+        open_menu(a, 'f200.txt')
+        a.menu_choose('Open Item Location')
+        a.until('Did not leave search', lambda: not a.snap()['searching'] and a.snap()['state'] != 0)
+        assert_revealed(a.snap('search-location'), 'f200.txt')
+
     def small_window(a):
         dpi = U.GetDpiForWindow(a.hwnd) / 96
         U.SetWindowPos(a.hwnd, None, 0, 0, int(360*dpi), int(280*dpi), 0x16)
@@ -288,16 +315,9 @@ def inside():
             assert s['lnk']['item'] == 1
             a.menu_choose('Open File Location')
             a.until('Far target not selected', lambda: a.snap()['path'].lower() == str(DEEP).lower() and a.snap()['selection'] == [leaf], 15)
-            idx = names(a).index(leaf)
-            def in_view():
-                s = a.snap()
-                if a.view == 'grid' and s['zoom'] == 1:   # the column view: the target's column is among the built ones
-                    return s['first'] <= idx // s['column_rows'] < s['last']
-                return s['first'] * s['cols'] <= idx < (s['last'] + 1) * s['cols']
-            a.until('Far target not scrolled into view', in_view, 6)
             time.sleep(.5)
             s = a.snap('lnk-far-' + leaf)
-            assert in_view(), ('Far target left out of view', idx, s['first'], s['last'], s['cols'], s['column_rows'])
+            assert_revealed(s, leaf)
             assert s['type_w'] == type_w, ('The Type column changed width', type_w, s['type_w'])
         return run
 
@@ -319,6 +339,7 @@ def inside():
     check('16-far-target-icons', far_target('f100.lnk', 'f100.txt', True), folder=SCROLLED, extra=('--zoom', '3'))
     check('17-far-target-columns', far_target('a.lnk', 'f200.txt', False), folder=SCROLLED, extra=('--zoom', '1'))
     check('18-far-target-details', far_target('a.lnk', 'f200.txt', False), 'list', folder=SCROLLED, extra=('--zoom', '0'))
+    check('19-search-location', search_location, folder=DEEP)
     (WORK/'shortcut-results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     return int(any(r['result'] != 'passed' for r in results))
 

@@ -47,7 +47,9 @@ Rollback retries transient file locks five times and removes failed staging afte
 Shipping builds ignore runtime feed overrides except `DFM_TEST_UPDATE_FEED` together with --test-state.
 The update smoke additionally uses the test-state-only DFM_TEST_UPDATE_CRASH hook.
 MinSizeRel keeps /GL + /LTCG, /Gw, /Gy, /GF, /OPT:REF and /OPT:ICF=10. The app uses /Ob2
-(/Ob0 on `main.c` and `ui_motion.c`). CUI uses /Ob0 and /Oi. Screenshots use the Windows Imaging
+(/Ob0 on `main.c` and `ui_motion.c`). CUI uses /Ob0 and /Oi. To fit the size budget, CMake disables the optional
+scroll-blit cache in build-tree copies of CUI's layout and software renderer. Software scrolling repaints changed
+tiles. The upstream tree stays read-only. Screenshots use the Windows Imaging
 Component in `imgdec.c` so the executable can omit the bundled PNG writer.
 /Zi and /DEBUG:FULL produce a release PDB while
 `cmake/pack_exe.cmake` invokes `tools/pack_pe.py` with the CRT-less W^X stub `dfm-stub` (`src/stub/stub.c`)
@@ -330,8 +332,9 @@ until restoration finishes (including nested checks and exception paths).
   holds an out-of-context `EVENT_OBJECT_SHOW` hook and starts the saved App with `--take-window <hwnd hex>` and its own
   arguments for each top-level `CabinetWClass` window it has not handed over in the last 30 s, unless it is a bridge.
   `main()` handles `--take-window` before any UI: `defaultfm_take_window` checks the switch, reads the folder and the
-  first selected item through `IShellWindows` -> `IWebBrowser2` -> `SID_STopLevelBrowser` -> `IFolderView2`, posts
-  `WM_CLOSE` to the window and returns a folder request; false (not a folder on disk, gone, too long) exits with
+  first selected item through `IShellWindows` -> `IWebBrowser2` -> `SID_STopLevelBrowser` -> `IFolderView2`. Multiple
+  entries for the same HWND cancel the handoff. A directory probe and the view's item count distinguish an empty
+  folder from one still loading. On success Dio posts `WM_CLOSE` and returns a folder request. Failure exits with
   nothing shown. In a check the class is `DioTestCabinetWClass`, the folder and selection come from the stand-in's
   title, and `BASE.opened` gets `take-closed` or `take-left`.
 - Requests: `defaultfm_request` turns the arguments into a folder (with an optional name to select), a place

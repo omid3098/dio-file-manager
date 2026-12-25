@@ -190,7 +190,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   icons, folders and image thumbnails at 38% opacity (pre-blended flat against the tile surface on
   multi-shape icons so overlapping folder/file layers never double-blend or show internal seams),
   unselected names and Details cells at 48% opacity — with no extra badge or icon. Selected hidden items
-  keep full-contrast selection text so they stay readable.
+  keep full-contrast selection text so they stay readable. Revealing a hidden item turns on Show Hidden Files
+  for that window. Renaming or creating an item leaves the setting alone.
 - **Selection:** the icon gets a rounded `selected` fill; the name gets an accent pill with
   `accent-fg` text. Click selects, Ctrl+click toggles, Shift+click selects a range. Dragging from
   anywhere but an item's icon or name text draws a rubber band: from the empty background,
@@ -482,9 +483,11 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
     process watches for new Explorer windows (`SetWinEventHook`, `EVENT_OBJECT_SHOW`, class `CabinetWClass`, out of
     context: nothing is loaded into Explorer) and starts the app with `--take-window <hwnd>` for each one. The app
     reads the window's folder and first selected item through the shell's window list (`IShellWindows`), waiting up
-    to 3 s for the window to be listed and then up to 0.4 s for a selection, closes the window (`WM_CLOSE`) and opens
-    the same folder with that item selected. A window on a place that is not a folder on disk (Home, This PC,
-    Control Panel) stays in Explorer. File Explorer Interceptor (github.com/abdonkov/FileExplorerInterceptor) works the
+    to 3 s for the window to be listed. It skips the selection wait for empty folders and normally allows 0.4 s.
+    If Explorer is still loading a nonempty folder, the wait can extend to 1.5 s from listing. Dio closes the
+    window (`WM_CLOSE`) and opens the same folder with the item selected and in view, as it does for Open Item
+    Location. Windows with multiple listed tabs and virtual places such as Home, This PC and Control Panel
+    stay in Explorer. File Explorer Interceptor (github.com/abdonkov/FileExplorerInterceptor) works the
     same way. Explorer's window shows for a moment before it closes. A reveal of a
     folder that already has an Explorer window reuses that window and stays in Explorer. After a turn-off nothing is
     watched. In a check the process watches the class `DioTestCabinetWClass` only, so it never touches the owner's

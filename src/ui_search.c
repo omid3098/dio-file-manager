@@ -94,6 +94,7 @@ static void begin(void) {
     A.vis_n = 0;
     if (A.sel && A.vis_cap) memset(A.sel, 0, (size_t)A.vis_cap * sizeof *A.sel);
     A.sel_n = 0; A.sel_bytes = 0; A.cursor = A.anchor = -1;
+    A.reveal1 = 0;
     A.reset_scroll = true;
     memset(&st, 0, sizeof st);
     job = search_start_ex(A.path, A.search, A.show_hidden, cross && !exact_once);

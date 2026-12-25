@@ -788,19 +788,40 @@ static bool is_home(const wchar_t *s) {
     return !s[0] || eq_nocase(s, a) || eq_nocase(s, b);
 }
 
+/* Keep the ordinary path in the request, even when Win32 needs the extended form. */
+static const wchar_t *disk_path(const wchar_t *p, wchar_t *buf) {
+    if (wcslen(p) < 248 || (p[0] == L'\\' && (p[2] == L'?' || p[2] == L'.'))) return p;
+    bool unc = p[0] == L'\\';
+    _snwprintf_s(buf, DFM_REQ_PATH + 8, _TRUNCATE, unc ? L"\\\\?\\UNC\\%s" : L"\\\\?\\%s", p + (unc ? 2 : 0));
+    return buf;
+}
+
+static DWORD path_attributes(const wchar_t *p) {
+    wchar_t buf[DFM_REQ_PATH + 8];
+    return GetFileAttributesW(disk_path(p, buf));
+}
+
 static bool dir_exists(const wchar_t *p) {
-    DWORD a = GetFileAttributesW(p);
+    DWORD a = path_attributes(p);
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* A truncated prefix can itself be a valid path. */
+static bool copy_req_path(wchar_t *dst, const wchar_t *src) {
+    size_t len = wcslen(src);
+    if (len >= DFM_REQ_PATH) return false;
+    memcpy(dst, src, (len + 1) * sizeof *dst);
+    return true;
 }
 
 /* A name the file system can open: absolute, with a drive letter or a share. */
 static bool full_path(const wchar_t *in, wchar_t *out) {
-    wchar_t tmp[DFM_REQ_PATH];
-    wcsncpy_s(tmp, DFM_REQ_PATH, in, _TRUNCATE);
-    size_t l = wcslen(tmp);
-    if (l == 2 && tmp[1] == L':') { tmp[2] = L'\\'; tmp[3] = 0; }
-    DWORD n = GetFullPathNameW(tmp, DFM_REQ_PATH, out, NULL);
-    return n && n < DFM_REQ_PATH;
+    wchar_t root[] = { in[0], L':', L'\\', 0 };
+    if (in[0] && in[1] == L':' && !in[2]) in = root;
+    DWORD n = GetFullPathNameW(in, DFM_REQ_PATH, out, NULL);
+    if (!n || n >= DFM_REQ_PATH) return false;
+    while (n > 3 && out[n - 1] == L'\\') out[--n] = 0;
+    return true;
 }
 
 static bool known_place_path(const wchar_t *s, wchar_t *out) {
@@ -841,7 +862,10 @@ void defaultfm_request(wchar_t **args, int n, dfm_request *out) {
             if (sel || root || e) {
                 if (!rest[0] && sel && i + 1 < n) rest = args[++i];      /* "/select, C:\file" in two arguments */
                 if (e && (rest[0] == L'/' || rest[0] == L'-')) { a = rest; continue; }
-                if (rest[0]) { wcsncpy_s(sel ? select : target, DFM_REQ_PATH, rest, _TRUNCATE); if (sel) select_wanted = true; else have_target = true; }
+                if (rest[0]) {
+                    if (!copy_req_path(sel ? select : target, rest)) return;
+                    if (sel) select_wanted = true; else have_target = true;
+                }
                 a = NULL;
                 continue;
             }
@@ -850,19 +874,17 @@ void defaultfm_request(wchar_t **args, int n, dfm_request *out) {
             return;                                                    /* a switch we do not know */
         }
         if (!a) continue;
-        if (!have_target) { wcsncpy_s(target, DFM_REQ_PATH, a, _TRUNCATE); have_target = true; }
-        else return;
+        if (have_target || !copy_req_path(target, a)) return;
+        have_target = true;
     }
     /* The registered "%1" for C:\ is "C:\": the backslash escapes the closing quote and the argument is C:" */
     { size_t l = wcslen(target); while (l && target[l - 1] == L'"') target[--l] = 0; }
     { size_t l = wcslen(select); while (l && select[l - 1] == L'"') select[--l] = 0; }
     if (select_wanted) {
-        if (!full_path(select, full) || GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) return;
-        size_t l = wcslen(full);
-        while (l > 3 && full[l - 1] == L'\\') full[--l] = 0;
+        if (!full_path(select, full) || path_attributes(full) == INVALID_FILE_ATTRIBUTES) return;
         wchar_t *slash = wcsrchr(full, L'\\');
-        if (l <= 3 || !slash) { folder_request(out, full, NULL); return; }   /* a drive root */
-        wcsncpy_s(select, DFM_REQ_PATH, slash + 1, _TRUNCATE);
+        if (!slash || !slash[1]) { folder_request(out, full, NULL); return; }   /* a drive root */
+        copy_req_path(select, slash + 1);   /* a suffix of the bounded full path */
         if (slash == full + 2) full[3] = 0; else *slash = 0;        /* a file in a drive root is selected in that root */
         folder_request(out, full, select);
         return;
@@ -897,14 +919,15 @@ void defaultfm_arrival(const dfm_request *r) {
  * app reads the window's folder and selection through the shell's window list, closes it, and opens the same place. */
 
 /* What the window shows: found is false until the window is listed with a view; folder is empty for a place that is
- * not a folder on disk; sel is the first selected item's full path, or empty. */
-static void shell_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel) {
+ * not a folder on disk; sel is the first selected item's full path, or empty. Leave shared HWNDs and oversized paths alone. */
+static bool shell_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel, int *view_items) {
     IShellWindows *sw = NULL;
-    long n = 0;
+    long n = 0, matches = 0;
+    bool fits = true;
     *found = false; folder[0] = sel[0] = 0;
-    if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IShellWindows, (void **)&sw)) || !sw) return;
+    if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IShellWindows, (void **)&sw)) || !sw) return true;
     sw->lpVtbl->get_Count(sw, &n);
-    for (long i = 0; i < n && !*found; i++) {
+    for (long i = 0; i < n && matches < 2; i++) {
         VARIANT v;
         IDispatch *d = NULL;
         IWebBrowser2 *wb = NULL;
@@ -915,8 +938,9 @@ static void shell_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel
         SHANDLE_PTR wh = 0;
         VariantInit(&v); v.vt = VT_I4; v.lVal = i;
         if (FAILED(sw->lpVtbl->Item(sw, v, &d)) || !d) continue;
+        /* Count a tab even when its view is still loading. Closing the HWND would close every tab. */
         if (SUCCEEDED(d->lpVtbl->QueryInterface(d, &IID_IWebBrowser2, (void **)&wb)) && wb &&
-            SUCCEEDED(wb->lpVtbl->get_HWND(wb, &wh)) && (HWND)wh == h &&
+            SUCCEEDED(wb->lpVtbl->get_HWND(wb, &wh)) && (HWND)wh == h && ++matches == 1 &&
             SUCCEEDED(wb->lpVtbl->QueryInterface(wb, &IID_IServiceProvider, (void **)&sp)) && sp &&
             SUCCEEDED(sp->lpVtbl->QueryService(sp, &SID_STopLevelBrowser, &IID_IShellBrowser, (void **)&sb)) && sb &&
             SUCCEEDED(sb->lpVtbl->QueryActiveShellView(sb, &view)) && view &&
@@ -924,24 +948,27 @@ static void shell_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel
             IPersistFolder2 *pf = NULL;
             IShellItemArray *items = NULL;
             *found = true;
+            if (FAILED(fv->lpVtbl->ItemCount(fv, SVGIO_ALLVIEW, view_items))) *view_items = -1;
             if (SUCCEEDED(fv->lpVtbl->GetFolder(fv, &IID_IPersistFolder2, (void **)&pf)) && pf) {
                 PIDLIST_ABSOLUTE pidl = NULL;
                 if (SUCCEEDED(pf->lpVtbl->GetCurFolder(pf, &pidl)) && pidl) {
-                    if (!SHGetPathFromIDListEx(pidl, folder, DFM_REQ_PATH, GPFIDL_DEFAULT)) folder[0] = 0;
+                    fits = SHGetPathFromIDListEx(pidl, folder, DFM_REQ_PATH, GPFIDL_DEFAULT) != FALSE;
+                    if (!fits) folder[0] = 0;
                     CoTaskMemFree(pidl);
                 }
                 pf->lpVtbl->Release(pf);
             }
-            if (SUCCEEDED(fv->lpVtbl->GetSelection(fv, FALSE, &items)) && items) {
+            if (fits && SUCCEEDED(fv->lpVtbl->GetSelection(fv, FALSE, &items)) && items) {
                 IShellItem *it = NULL;
                 DWORD count = 0;
                 if (SUCCEEDED(items->lpVtbl->GetCount(items, &count)) && count &&
                     SUCCEEDED(items->lpVtbl->GetItemAt(items, 0, &it)) && it) {
                     wchar_t *p = NULL;
-                    if (SUCCEEDED(it->lpVtbl->GetDisplayName(it, SIGDN_FILESYSPATH, &p)) && p) {
-                        wcsncpy_s(sel, DFM_REQ_PATH, p, _TRUNCATE);
+                    HRESULT hr = it->lpVtbl->GetDisplayName(it, SIGDN_FILESYSPATH, &p);
+                    if (SUCCEEDED(hr) && p) {
+                        fits = copy_req_path(sel, p);
                         CoTaskMemFree(p);
-                    }
+                    } else if (hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)) fits = false;
                     it->lpVtbl->Release(it);
                 }
                 items->lpVtbl->Release(items);
@@ -955,55 +982,94 @@ static void shell_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel
         d->lpVtbl->Release(d);
     }
     sw->lpVtbl->Release(sw);
+    return fits && matches < 2;
 }
 
 /* A check's stand-in window (class DioTestCabinetWClass, on the check's own desktop) carries "folder" or
  * "folder<TAB>selected path" as its title; an empty title is a window that is not listed yet, "-" one that is not a
  * folder on disk. */
-static void test_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel) {
+static bool test_window_read(HWND h, bool *found, wchar_t *folder, wchar_t *sel) {
     wchar_t t[2 * DFM_REQ_PATH + 2] = L"";
     *found = false; folder[0] = sel[0] = 0;
     GetWindowTextW(h, t, 2 * DFM_REQ_PATH + 2);
-    if (!t[0]) return;
+    if (!t[0]) return true;
     *found = true;
-    if (!wcscmp(t, L"-")) return;
+    if (!wcscmp(t, L"-")) return true;
     wchar_t *tab = wcschr(t, L'\t');
-    if (tab) { *tab = 0; wcsncpy_s(sel, DFM_REQ_PATH, tab + 1, _TRUNCATE); }
-    wcsncpy_s(folder, DFM_REQ_PATH, t, _TRUNCATE);
+    if (tab) { *tab = 0; if (!copy_req_path(sel, tab + 1)) return false; }
+    return copy_req_path(folder, t);
+}
+
+/* Only a known-empty folder can skip the selection wait. A hidden-only folder may never populate. */
+enum { FOLDER_EMPTY, FOLDER_VISIBLE, FOLDER_HIDDEN };
+static int folder_contents(const wchar_t *folder) {
+    wchar_t buf[DFM_REQ_PATH + 8], pattern[DFM_REQ_PATH + 10];
+    const wchar_t *p = disk_path(folder, buf);
+    size_t len = wcslen(p);
+    _snwprintf_s(pattern, _countof(pattern), _TRUNCATE, L"%s%s", p, len && p[len - 1] == L'\\' ? L"*" : L"\\*");
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &f, FindExSearchNameMatch, NULL, 0);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? FOLDER_EMPTY : -1;
+    int result = FOLDER_EMPTY;
+    do {
+        if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+        if (!(f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) { result = FOLDER_VISIBLE; break; }
+        result = FOLDER_HIDDEN;
+    } while (FindNextFileW(h, &f));
+    if (result != FOLDER_VISIBLE && GetLastError() != ERROR_NO_MORE_FILES) result = -1;
+    FindClose(h);
+    return result;
+}
+
+static bool wait_for_selection(int contents, int view_items, ULONGLONG listed, ULONGLONG now, ULONGLONG *populated) {
+    if (contents == FOLDER_EMPTY || now - listed >= 1500) return false;
+    if (contents != FOLDER_VISIBLE || view_items < 0) return now - listed < 400;
+    if (view_items && !*populated) *populated = now;
+    return !*populated || now - *populated < 400;
 }
 
 bool defaultfm_take_window(HWND h, dfm_request *out) {
-    wchar_t folder[DFM_REQ_PATH], sel[DFM_REQ_PATH], full[DFM_REQ_PATH];
+    wchar_t folder[DFM_REQ_PATH] = L"", sel[DFM_REQ_PATH], folder_full[DFM_REQ_PATH], full[DFM_REQ_PATH];
     bool found = false;
     memset(out, 0, sizeof *out);
     out->kind = REQ_FALLBACK;
     if (!defaultfm_enabled() || !IsWindow(h)) return false;
     HRESULT co = test_on ? E_FAIL : CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);   /* this runs before the window's own COM start */
-    void (*read)(HWND, bool *, wchar_t *, wchar_t *) = test_on ? test_window_read : shell_window_read;
-    /* The window is listed in the shell's window list once its first folder is shown, and a "show in folder" selects
-     * the item a moment later. Wait up to 3 s for the listing and then up to 0.4 s for a selection. */
-    ULONGLONG start = GetTickCount64(), listed = 0;
+    /* A nonempty folder may be listed well before Explorer has any rows it can select. */
+    ULONGLONG start = GetTickCount64(), listed = 0, populated = 0;
+    int contents = -1;
     for (;;) {
         if (!IsWindow(h)) break;
-        read(h, &found, folder, sel);
+        int view_items = -1;
+        bool ok = test_on ? test_window_read(h, &found, folder, sel) : shell_window_read(h, &found, folder, sel, &view_items);
+        if (!ok) { found = false; break; }
         ULONGLONG now = GetTickCount64();
-        if (found && !listed) listed = now;
-        if (found && (!folder[0] || sel[0] || now - listed >= 400)) break;
-        if (!found && now - start >= 3000) break;
-        Sleep(30);
+        if (found) {
+            if (!folder[0] || sel[0]) break;
+            if (!listed) {
+                listed = now;
+                /* Stand-in titles have no view count. Only the disk-backed handoff check opts into the probe. */
+                if ((!test_on || getenv("DFM_TEST_PROBE_FOLDER")) && dir_exists(folder)) contents = folder_contents(folder);
+            }
+            if (!wait_for_selection(contents, view_items, listed, now, &populated)) break;
+        } else if (now - start >= 3000 || (listed && now - listed >= 1500)) break;
+        Sleep(15);
     }
     if (SUCCEEDED(co)) CoUninitialize();
-    if (!found || !folder[0] || !IsWindow(h) || !dir_exists(folder)) { log_line(L"take-left", folder, NULL); return false; }
+    if (!found || !folder[0] || !IsWindow(h) || !full_path(folder, folder_full) || !dir_exists(folder_full)) {
+        log_line(L"take-left", folder, NULL);
+        return false;
+    }
     /* The selected item is opened selected when it is in that folder; otherwise the folder opens alone. */
     const wchar_t *name = NULL;
     if (sel[0] && full_path(sel, full)) {
         wchar_t *slash = wcsrchr(full, L'\\');
-        size_t fl = wcslen(folder);
-        while (fl > 3 && folder[fl - 1] == L'\\') folder[--fl] = 0;
-        if (slash && slash[1] && (size_t)(slash - full) == (fl == 3 ? 2 : fl) && !_wcsnicmp(full, folder, fl == 3 ? 2 : fl))
+        int fl = (int)wcslen(folder_full);
+        if (fl == 3) fl--;  /* drive root */
+        if (slash && slash[1] && slash - full == fl && CompareStringOrdinal(full, fl, folder_full, fl, TRUE) == CSTR_EQUAL)
             name = slash + 1;
     }
-    folder_request(out, folder, name);
+    folder_request(out, folder_full, name);
     /* the switch may have been turned off while this waited: then the window stays Explorer's */
     if (out->kind != REQ_FOLDER || !defaultfm_enabled()) { log_line(L"take-left", folder, NULL); return false; }
     PostMessageW(h, WM_CLOSE, 0, 0);

@@ -647,6 +647,10 @@ static void paint_columns_bar(cui_ctx *ui, cui_node *n, void *data) {
     st->bar_t = 0; /* This bar stays visible; suppress CUI's fading duplicate. */
 }
 
+static float columns_width(const cui_scroll_state *st) {
+    return st->view_w > 0 ? st->view_w : (A.content_w > 50 ? A.content_w : 400);
+}
+
 void ui_columns_begin(int *rows, int *first, int *last) {
     cui_ctx *ui = A.ui;
     cui_id id = cui_make_id(ui, "columns");
@@ -654,7 +658,17 @@ void ui_columns_begin(int *rows, int *first, int *last) {
     *rows = (int)((st->view_h > 32 ? st->view_h : A.content_h) - 32) / 32;
     if (*rows < 1) *rows = 1;
     int count = (A.vis_n + *rows - 1) / *rows;
-    if (A.reset_scroll) { st->x = st->tx = 0; A.reset_scroll = false; }
+    st->content_w = count * 240.0f;
+    if (A.reveal1) {
+        float vw = columns_width(st), x = ((A.reveal1 - 1) / *rows) * 240.0f;
+        A.reveal1 = 0;
+        if (A.reset_scroll || x < st->x || x + 240 > st->x + vw) {
+            st->tx = clampf(x + (240 - vw) * 0.5f, 0, CUI_MAX(0, st->content_w - vw));
+            if (A.reset_scroll) st->x = st->tx;
+            cui_request_redraw(ui);
+        }
+    } else if (A.reset_scroll) st->x = st->tx = 0;
+    A.reset_scroll = false;
     if (ui->scroll_target == id) { ui->scroll_dx += ui->scroll_dy * 3; ui->scroll_dy = 0; }
     cui_box box = { .width = CUI_FILL, .height = CUI_FILL };
     int node = cui__scroll_begin_ex(ui, id, &box, true);
@@ -673,7 +687,7 @@ void ui_columns_begin(int *rows, int *first, int *last) {
     *last = (int)ceilf((x + A.content_w) / 240) + 1;
     if (*first > count) *first = count;
     if (*last > count) *last = count;
-    cui_box_begin(ui, &(cui_box){ .dir = CUI_ROW, .width = CUI_PX(count * 240.0f), .height = CUI_FILL, .pad_y = 16 });
+    cui_box_begin(ui, &(cui_box){ .dir = CUI_ROW, .width = CUI_PX(st->content_w), .height = CUI_FILL, .pad_y = 16 });
     if (*first) cui__leaf(ui, 0, CUI_PX(*first * 240.0f), CUI_PX(1));
 }
 
@@ -686,9 +700,11 @@ void ui_columns_end(void) {
 
 void ui_columns_reveal(int column) {
     cui_scroll_state *st = cui_state(A.ui, cui_make_id(A.ui, "columns"), sizeof *st);
-    float x = column * 240.0f;
+    float x = column * 240.0f, vw = columns_width(st);
     if (x < st->tx) st->tx = x;
-    else if (x + 240 > st->tx + st->view_w) st->tx = x + 240 - st->view_w;
+    else if (x + 240 > st->tx + vw) st->tx = x + 240 - vw;
+    st->tx = clampf(st->tx, 0, CUI_MAX(0, st->content_w - vw));
+    cui_request_redraw(A.ui);
 }
 
 /* CUI's data grid scrolls a child state at its id xor 0x5C011: cui_scroll_to on the grid's own id writes into its column widths. */
@@ -770,6 +786,21 @@ void ui_scroll_get(const char *id, float *y, float *ty, float *view_h) {
 void ui_scroll_jump(const char *id, float y) {
     cui_scroll_state *st = view_scroll(id);
     st->y = st->ty = y < 0 ? 0 : y;
+}
+
+/* The virtual lists build extra rows on both sides. Test the actual viewport below any fixed header. */
+void ui_reveal_row(const char *id, float top, float bottom, float total, float header) {
+    float y, ty, h;
+    ui_scroll_get(id, &y, &ty, &h);
+    if (h <= 50) h = A.content_h > 50 ? A.content_h : 400;
+    if (h > header) h -= header;
+    A.reveal1 = 0;
+    if (!A.reset_scroll && top >= y && bottom <= y + h) return;
+    float dest = clampf((top + bottom - h) * 0.5f, 0, CUI_MAX(0, total - h));
+    if (A.reset_scroll) ui_scroll_jump(id, dest);
+    else if (header) ui_list_scroll_to(id, dest);
+    else cui_scroll_to(A.ui, id, dest);
+    cui_request_redraw(A.ui);
 }
 
 bool ui_wheel_scrolling(void) { return A.ui->scroll_dy != 0 || A.ui->scroll_dx != 0; }
