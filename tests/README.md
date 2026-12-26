@@ -55,8 +55,8 @@ inside the task sandbox; never install a test executable over LOCALAPPDATA/Progr
 cleaning, root-only verb filtering, GUID pairs, separator compaction, original command offsets, frame/path bounds,
 PARGB conversion, isolated AV exit code with no last-crash.txt, a hung helper, shutdown INVOKE draining and lost-ACK
 non-retry, empty-folder single-item query validation, and 64-hover bursts preserving the latest expansion, Invoke and Close.
-Its async fixture survives actual parent exit and holds each of the thread and process shell references
-independently beyond the real 30-second idle timeout (the console target therefore takes over a minute).
+Its async fixture survives actual parent exit. Two helpers run concurrently, each holding only its thread
+or process reference beyond the real 30-second idle timeout. Both must exit after releasing it.
 
 `tests/use/shellmenu_smoke.py` runs on correct/hidden.py's desktop with a gaming check before each app launch.
 DFM_EXE and DFM_USE_WORK select the executable and isolated sandbox; DFM_SHELL_SHOTS selects whole-window PNGs.
@@ -157,7 +157,7 @@ the window and these modules are linked together.
 ## Release checks
 
 Build both console tests with `cmake --build build --config MinSizeRel`.
-Run `ctest --test-dir build -C MinSizeRel -V` through the bounded runner with hidden
+Run `ctest --test-dir build -C MinSizeRel -j 4 -V` through the bounded runner with hidden
 console children. `test_ops.c` has 8 check groups; `test_thumbs.c` has 3.
 The thumbnail test creates its own `thumbs` directory below the same console work folder.
 Set that folder at configure time with `"-DDFM_TEST_WORK=E:/w/dio-file-manager/.agent-work/deliver-v1/console"`.

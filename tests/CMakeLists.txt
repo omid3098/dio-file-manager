@@ -64,6 +64,8 @@ target_compile_definitions(dfm-shellmenu-tests PRIVATE UNICODE _UNICODE WIN32_LE
 target_compile_options(dfm-shellmenu-tests PRIVATE /W4 /WX /utf-8)
 target_link_libraries(dfm-shellmenu-tests PRIVATE user32 gdi32 shell32 ole32 uuid shlwapi)
 add_test(NAME dfm-shellmenu COMMAND dfm-shellmenu-tests)
+# Start the long idle check early even without CTest timing history.
+set_tests_properties(dfm-shellmenu PROPERTIES COST 100)
 
 add_executable(dfm-shell-tests test_shell.c ../src/shell.c ../src/ops.c ../src/clip.c ../src/trash.c)
 target_include_directories(dfm-shell-tests PRIVATE ../src)
@@ -84,6 +86,7 @@ find_program(DFM_POWERSHELL powershell)
 if(DFM_POWERSHELL)
   add_test(NAME dfm-install COMMAND "${DFM_POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
     -File "${CMAKE_CURRENT_SOURCE_DIR}/test_install.ps1" -NativeProbe $<TARGET_FILE:dfm-update-tests>)
+  set_tests_properties(dfm-install PROPERTIES RESOURCE_LOCK dfm_timing_io)
 endif()
 
 add_executable(dfm-defaultfm-tests test_defaultfm.c ../src/update.c)
@@ -115,3 +118,9 @@ if(Python3_FOUND)
   add_test(NAME dfm-version COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_version.py)
   set_tests_properties(dfm-version PROPERTIES ENVIRONMENT "DFM_TEST_WORK=${DFM_TEST_WORK}")
 endif()
+
+# Share dfm-install's lock across tests with tight deadlines or heavy disk and shell activity.
+# Start with ops and thumbnails while the short, independent tests finish.
+set_tests_properties(dfm-ops dfm-thumbs dfm-foldersize dfm-keymatch dfm-shell dfm-folderview
+  PROPERTIES RESOURCE_LOCK dfm_timing_io)
+set_tests_properties(dfm-ops dfm-thumbs PROPERTIES COST 10)

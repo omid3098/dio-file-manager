@@ -56,7 +56,7 @@ def console_checks(build):
     app = App('clipboard-owner', WORK / 'fixture')
     try:
         with preserved_clipboard(app.hwnd):
-            run(['ctest', '--test-dir', build, '-C', 'MinSizeRel', '--output-on-failure'])
+            run(['ctest', '--test-dir', build, '-C', 'MinSizeRel', '-j', '4', '--output-on-failure'])
     finally:
         app.close()
 

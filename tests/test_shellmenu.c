@@ -111,28 +111,106 @@ static void parent_exit(const char *log) {
     while(!logged(log,"finished") && GetTickCount64()<until)Sleep(10);
     assert(logged(log,"finished")); puts("PASS async action survives actual parent process exit");
 }
-static void idle_lifetime(const char *kind) {
-    SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE}; HANDLE in=NULL,writer=NULL,reader=NULL,out=NULL;
-    assert(CreatePipe(&in,&writer,&sa,0) && CreatePipe(&reader,&out,&sa,0));
-    SetHandleInformation(writer,HANDLE_FLAG_INHERIT,0);SetHandleInformation(reader,HANDLE_FLAG_INHERIT,0);
-    wchar_t exe[32768],cmd[33000]; STARTUPINFOW si={0};PROCESS_INFORMATION pi={0};si.cb=sizeof si;
-    assert(GetModuleFileNameW(NULL,exe,32768));
-    swprintf(cmd,33000,L"\"%s\" --shell-menu %llu %llu 1 1",exe,(unsigned long long)(ULONG_PTR)in,(unsigned long long)(ULONG_PTR)out);
-    _putenv_s("DFM_TEST_SHELL_ASYNC_MS","33000");
-    _putenv_s("DFM_TEST_SHELL_REF",kind);
-    assert(CreateProcessW(exe,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi));CloseHandle(in);CloseHandle(out);CloseHandle(pi.hThread);
-    struct { sm_frame f; wchar_t path[12]; } q={{SM_MAGIC,sizeof(sm_frame)+12*sizeof(wchar_t),SM_QUERY,1,1,0,0,0,0,0},L"C:\\Windows\0"};
-    DWORD done;assert(WriteFile(writer,&q,q.f.bytes,&done,NULL));
-    sm_frame reply;assert(ReadFile(reader,&reply,sizeof reply,&done,NULL) && done==sizeof reply && shellmenu_frame_valid(&reply,true));
-    char *payload=malloc(reply.bytes-sizeof reply);assert(payload);DWORD remain=reply.bytes-(DWORD)sizeof reply;
-    while(remain) { assert(ReadFile(reader,payload,remain,&done,NULL) && done);remain-=done; }free(payload);
-    sm_frame invoke={SM_MAGIC,sizeof(sm_frame),SM_INVOKE,1,1,103,0,0,0,0};assert(WriteFile(writer,&invoke,sizeof invoke,&done,NULL));
-    assert(WaitForSingleObject(pi.hProcess,31000)==WAIT_TIMEOUT);
-    assert(WaitForSingleObject(pi.hProcess,6000)==WAIT_OBJECT_0);
-    DWORD code;assert(GetExitCodeProcess(pi.hProcess,&code) && code==0);
-    CloseHandle(writer);CloseHandle(reader);CloseHandle(pi.hProcess);_putenv_s("DFM_TEST_SHELL_ASYNC_MS","");
-    _putenv_s("DFM_TEST_SHELL_REF","");
-    printf("PASS %s reference survives real 30-second idle timeout; helper exits after release\n",kind);
+typedef struct idle_helper {
+    HANDLE writer, reader, process;
+    ULONGLONG invoked_at;
+} idle_helper;
+
+static void idle_spawn(idle_helper *h, const wchar_t *exe, const char *kind) {
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE in = NULL, out = NULL;
+    assert(CreatePipe(&in, &h->writer, &sa, 0) && CreatePipe(&h->reader, &out, &sa, 0));
+    assert(SetHandleInformation(h->writer, HANDLE_FLAG_INHERIT, 0));
+    assert(SetHandleInformation(h->reader, HANDLE_FLAG_INHERIT, 0));
+    wchar_t cmd[33000];
+    assert(swprintf(cmd, 33000, L"\"%s\" --shell-menu %llu %llu 1 1", exe,
+                    (unsigned long long)(ULONG_PTR)in, (unsigned long long)(ULONG_PTR)out) > 0);
+    STARTUPINFOEXW si = {0};
+    PROCESS_INFORMATION pi = {0};
+    SIZE_T attr_size = 0;
+    si.StartupInfo.cb = sizeof si;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+    si.lpAttributeList = malloc(attr_size);
+    assert(si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attr_size));
+    HANDLE handles[] = {in, out};
+    assert(UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                     handles, sizeof handles, NULL, NULL));
+    /* Each synchronous spawn snapshots its own reference kind and only its two pipe ends. */
+    assert(!_putenv_s("DFM_TEST_SHELL_REF", kind));
+    assert(CreateProcessW(exe, cmd, NULL, NULL, TRUE,
+                          CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                          NULL, NULL, &si.StartupInfo, &pi));
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
+    CloseHandle(in);
+    CloseHandle(out);
+    CloseHandle(pi.hThread);
+    h->process = pi.hProcess;
+}
+
+static void idle_reply(HANDLE reader) {
+    sm_frame reply;
+    DWORD done;
+    assert(ReadFile(reader, &reply, sizeof reply, &done, NULL) && done == sizeof reply);
+    assert(shellmenu_frame_valid(&reply, true) && reply.count);
+    DWORD remaining = reply.bytes - (DWORD)sizeof reply;
+    char scratch[4096];
+    while (remaining) {
+        DWORD chunk = remaining < sizeof scratch ? remaining : (DWORD)sizeof scratch;
+        assert(ReadFile(reader, scratch, chunk, &done, NULL) && done);
+        remaining -= done;
+    }
+}
+
+static DWORD time_left(ULONGLONG deadline) {
+    ULONGLONG now = GetTickCount64();
+    return now < deadline ? (DWORD)(deadline - now) : 0;
+}
+
+static void idle_lifetimes(void) {
+    static const char *const kinds[2] = {"thread", "process"};
+    wchar_t exe[32768];
+    assert(GetModuleFileNameW(NULL, exe, 32768));
+    /* Clear any log path left by earlier checks so concurrent helpers never contend on one file. */
+    assert(!_putenv_s("DFM_TEST_SHELL_LOG", ""));
+    assert(!_putenv_s("DFM_TEST_SHELL_MENU", "lifetime"));
+    assert(!_putenv_s("DFM_TEST_SHELL_ASYNC_MS", "33000"));
+
+    idle_helper h[2] = {0};
+    for (unsigned i = 0; i < 2; i++) idle_spawn(&h[i], exe, kinds[i]);
+    assert(!_putenv_s("DFM_TEST_SHELL_REF", ""));
+    assert(!_putenv_s("DFM_TEST_SHELL_ASYNC_MS", ""));
+    assert(!_putenv_s("DFM_TEST_SHELL_MENU", ""));
+
+    /* Finish both QUERY/REPLY handshakes first so startup skew does not shift the two 33-second timers apart. */
+    struct { sm_frame f; wchar_t path[12]; } q = {
+        {SM_MAGIC, sizeof(sm_frame) + 12 * sizeof(wchar_t), SM_QUERY, 1, 1, 0, 0, 0, 0, 0},
+        L"C:\\Windows\0"
+    };
+    DWORD done;
+    for (unsigned i = 0; i < 2; i++)
+        assert(WriteFile(h[i].writer, &q, q.f.bytes, &done, NULL) && done == q.f.bytes);
+    for (unsigned i = 0; i < 2; i++) idle_reply(h[i].reader);
+
+    /* Send both INVOKE frames back-to-back and check each helper against its own invoke timestamp. */
+    sm_frame invoke = {SM_MAGIC, sizeof(sm_frame), SM_INVOKE, 1, 1, 103, 0, 0, 0, 0};
+    for (unsigned i = 0; i < 2; i++) {
+        assert(WriteFile(h[i].writer, &invoke, sizeof invoke, &done, NULL) && done == sizeof invoke);
+        h[i].invoked_at = GetTickCount64();
+    }
+
+    /* Check both are still alive before waiting for either to exit. Keep both pipes open throughout. */
+    for (unsigned i = 0; i < 2; i++)
+        assert(WaitForSingleObject(h[i].process, time_left(h[i].invoked_at + 31000)) == WAIT_TIMEOUT);
+    for (unsigned i = 0; i < 2; i++) {
+        assert(WaitForSingleObject(h[i].process, time_left(h[i].invoked_at + 37000)) == WAIT_OBJECT_0);
+        DWORD code = 1;
+        assert(GetExitCodeProcess(h[i].process, &code) && code == 0);
+        CloseHandle(h[i].writer);
+        CloseHandle(h[i].reader);
+        CloseHandle(h[i].process);
+        printf("PASS %s reference survives real 30-second idle timeout; helper exits after release\n", kinds[i]);
+    }
 }
 static void lost_ack(const char *log) {
     _putenv_s("DFM_TEST_SHELL_LOG",log);_putenv_s("DFM_TEST_SHELL_MENU","lost-ack");invoke_async();Sleep(300);
@@ -177,7 +255,7 @@ int main(int argc, char **argv) {
     snprintf(log,sizeof log,"%slost-ack-%lu.txt",tmp,GetCurrentProcessId());lost_ack(log);
     snprintf(log,sizeof log,"%sinflight-%lu.txt",tmp,GetCurrentProcessId());inflight_shutdown(log);
     snprintf(log,sizeof log,"%sexpand-burst-%lu.txt",tmp,GetCurrentProcessId());expand_burst(log);
-    _putenv_s("DFM_TEST_SHELL_MENU","lifetime");idle_lifetime("thread");idle_lifetime("process");
+    idle_lifetimes();
     assert(GetFileAttributesA(crash)==INVALID_FILE_ATTRIBUTES);puts("PASS helper crash leaves no last-crash.txt");
     puts("PASS shell menu console checks"); return 0;
 }

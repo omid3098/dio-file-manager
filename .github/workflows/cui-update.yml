@@ -112,7 +112,7 @@ jobs:
         run: cmake --build build --config MinSizeRel -j 4
 
       - name: Test MinSizeRel
-        run: ctest --test-dir build -C MinSizeRel --output-on-failure -E dfm-ops
+        run: ctest --test-dir build -C MinSizeRel -j 4 --output-on-failure -E dfm-ops
 
       - name: Smoke packed MinSizeRel executable
         shell: pwsh
