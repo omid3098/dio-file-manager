@@ -17,6 +17,8 @@ import subprocess
 import sys
 import time
 
+from smoke_snapshot import clear_requests, read_snapshot
+
 HIDDEN = Path(r'C:\Users\Omid\.agents\source\correct')
 GAMING = Path(r'C:\Users\Omid\.agents\tools\gaming.py')
 SALAM, WANT, MIXED, FOLDER = 'سلام', 'می\u200cخواهم', 'گزارش report ۱۴۰۵', 'پوشه'
@@ -43,6 +45,7 @@ U.InvalidateRect.argtypes = [W.HWND, C.c_void_p, W.BOOL]
 class App:
     def __init__(self, exe, folder, out):
         self.out, self.base, self.mods, self.slowest = out, out / 'state', (), 0.0
+        clear_requests(self.base)
         self.proc = subprocess.Popen([str(exe), '--path', str(folder), '--view', 'list', '--test-state', str(self.base), '--theme', 'light'],
                                      env=dict(os.environ, APPDATA=str(out / 'appdata')), creationflags=subprocess.CREATE_NO_WINDOW)
         self.hwnd = None
@@ -62,7 +65,7 @@ class App:
         self.tid, self.our = U.GetWindowThreadProcessId(self.hwnd, None), K.GetCurrentThreadId()
         assert U.AttachThreadInput(self.our, self.tid, True), C.get_last_error()
         self.keys(())
-        self.until('The folder never listed', lambda: self.snap()['state'] != 0, 15)
+        self.until('The folder never listed', lambda: self.state()['state'] != 0, 15)
 
     def msg(self, m, wp=0, lp=0):
         r, t = C.c_size_t(), time.monotonic()
@@ -92,16 +95,11 @@ class App:
             time.sleep(.03)
         time.sleep(.3)
 
+    def state(self):
+        return read_snapshot(U, self.hwnd, self.base, png=False)
+
     def snap(self, label=None):
-        req = Path(str(self.base) + '.request')
-        req.touch()
-        U.InvalidateRect(self.hwnd, None, False)
-        deadline = time.monotonic() + 5
-        while req.exists() and time.monotonic() < deadline:
-            U.PostMessageW(self.hwnd, 0, 0, 0)
-            time.sleep(.03)
-        assert not req.exists(), 'No state dump'
-        s = json.loads(Path(str(self.base) + '.json').read_text(encoding='utf-8'))
+        s = read_snapshot(U, self.hwnd, self.base, png=True)
         if label:
             shutil.copyfile(str(self.base) + '.png', self.out / f'{label}.png')
         return s
@@ -148,54 +146,54 @@ def inside(exe, out):
 
     def search():
         app.key(ord('F'), (VK_CTRL,))
-        app.until('The search box did not take the keyboard', lambda: app.snap()['typing'])
+        app.until('The search box did not take the keyboard', lambda: app.state()['typing'])
         app.type(SALAM)
-        app.until(f'A search for {SALAM} did not find {SALAM}.txt', lambda: app.snap()['count'] == 1)
+        app.until(f'A search for {SALAM} did not find {SALAM}.txt', lambda: app.state()['count'] == 1)
         s = app.snap('search')
         assert s['query'] == SALAM, f'Query is {s["query"]!r}'
         app.key(VK_BACK)
-        assert app.snap()['query'] == SALAM[:-1], 'Backspace did not remove exactly one letter'
+        assert app.state()['query'] == SALAM[:-1], 'Backspace did not remove exactly one letter'
         app.type(SALAM[-1])
         app.key(VK_RIGHT)   # right to left: Right steps back one letter in reading order
         app.type('ا')
-        q = app.snap()['query']
+        q = app.state()['query']
         assert q == 'سلاام', f'Right did not step back in reading order: {q!r}'
         app.key(VK_ESC)
-        app.until('Esc did not leave search', lambda: not app.snap()['search'])
+        app.until('Esc did not leave search', lambda: not app.state()['search'])
 
     def search_mixed():
         app.key(ord('F'), (VK_CTRL,))
-        app.until('The search box did not take the keyboard', lambda: app.snap()['typing'])
+        app.until('The search box did not take the keyboard', lambda: app.state()['typing'])
         app.type(MIXED)
-        app.until('A mixed search did not find its file', lambda: app.snap()['count'] == 1)
+        app.until('A mixed search did not find its file', lambda: app.state()['count'] == 1)
         app.snap('search-mixed')
         app.key(VK_ESC)
-        app.until('Esc did not leave search', lambda: not app.snap()['search'])
+        app.until('Esc did not leave search', lambda: not app.state()['search'])
 
     def rename():
         for k in (VK_HOME, 0x28):   # Home, then Down
             app.key(k)
-            if app.snap()['selection']:
+            if app.state()['selection']:
                 break
         else:   # click the first row of the list
-            sc = app.snap().get('scale', 1)
+            sc = app.state().get('scale', 1)
             lp = (int(103 * sc) << 16) | int(400 * sc)
             app.msg(0x201, 1, lp)
             app.msg(0x202, 0, lp)
-        app.until('Nothing is selected to rename', lambda: app.snap()['selection'])
+        app.until('Nothing is selected to rename', lambda: app.state()['selection'])
         app.key(VK_F2)
-        app.until('Rename did not open', lambda: app.snap()['act'] & 1)
-        app.until('The rename box did not take the keyboard', lambda: app.snap()['typing'])
+        app.until('Rename did not open', lambda: app.state()['act'] & 1)
+        app.until('The rename box did not take the keyboard', lambda: app.state()['typing'])
         time.sleep(.3)   # the field selects the name on its second frame
         app.type(SALAM)
         app.snap('rename')
         app.key(VK_ESC)   # cancel: nothing is renamed
-        app.until('Esc did not close rename', lambda: not app.snap()['act'] & 1)
+        app.until('Esc did not close rename', lambda: not app.state()['act'] & 1)
 
     def new_folder():
         app.key(ord('N'), (VK_CTRL, VK_SHIFT))
-        app.until('New folder did not open', lambda: app.snap()['act'] & 1)
-        app.until('The name box did not take the keyboard', lambda: app.snap()['typing'])
+        app.until('New folder did not open', lambda: app.state()['act'] & 1)
+        app.until('The name box did not take the keyboard', lambda: app.state()['typing'])
         time.sleep(.3)
         app.type(WANT)
         app.snap('new-folder')
@@ -211,7 +209,7 @@ def inside(exe, out):
         app.type(str(box / FOLDER))
         app.snap('address-path')
         app.key(VK_RETURN)
-        app.until(f'Enter did not open {FOLDER}', lambda: app.snap()['path'].rstrip('\\').endswith(FOLDER))
+        app.until(f'Enter did not open {FOLDER}', lambda: app.state()['path'].rstrip('\\').endswith(FOLDER))
 
     for name, fn in (('search', search), ('search-mixed', search_mixed), ('new-folder', new_folder), ('rename', rename), ('address', address)):
         check(name, fn)

@@ -37,6 +37,11 @@ FIRST_SCAN_SECONDS = 600
 MIN_NEW_BYTES = 100 << 20
 
 
+class BudgetApp(base.App):
+    # Compare both builds with the same startup work. Older baselines only support PNG requests.
+    state = base.App.snap
+
+
 class MEM(C.Structure):
     _fields_ = [('cb', W.DWORD), ('PageFaultCount', W.DWORD), ('PeakWorkingSetSize', C.c_size_t), ('WorkingSetSize', C.c_size_t),
                 ('QuotaPeakPagedPoolUsage', C.c_size_t), ('QuotaPagedPoolUsage', C.c_size_t),
@@ -74,7 +79,7 @@ def run_one(exe, label, path, with_scan):
     os.environ['DFM_TEST_GROWTH_ROOTS'] = f'C={path}' if with_scan else ''
     os.environ['DFM_TEST_GROWTH_DELAY_MS'] = '300'
     out = dict(exe=label, path=str(path))
-    a = base.App(f'budget-{label}', WORK / 'folder', 'grid', 'light')
+    a = BudgetApp(f'budget-{label}', WORK / 'folder', 'grid', 'light')
     try:
         h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
         t0 = time.monotonic()
@@ -159,7 +164,7 @@ def run_real(exe, label, roots, folder):
     paint_file.unlink(missing_ok=True)
     os.environ['DFM_TEST_GROWTH_PAINT_LOG'] = str(paint_file)
     start_tick = K.GetTickCount64()
-    a = base.App(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
+    a = BudgetApp(label, folder, 'grid', 'dark', extra=('--size', '1280x800'))
     h = K.OpenProcess(0x1000 | 0x0400, False, a.proc.pid)
     scans, chips, finals, fresh = {}, {}, {}, {}
     idle = None

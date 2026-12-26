@@ -21,6 +21,7 @@ WORK = Path(os.environ.get('DFM_USE_WORK', ROOT / '.agent-work/use-checks' / Pat
 EXE = Path(os.environ.get('DFM_EXE', ROOT / 'build/MinSizeRel/dio-file-manager.exe'))
 sys.pycache_prefix = str(WORK/'tmp/pycache')
 from clipboard_guard import clipboard_test_lock, preserved_clipboard  # shared by every clipboard check
+from smoke_snapshot import clear_requests, read_snapshot
 import recycle_guard
 if '--standin' not in sys.argv: recycle_guard.install(WORK)  # at exit, removes only this check's own items from the real Recycle Bin; a stand-in child must not (a late one would empty a later check's Trash)
 U = C.WinDLL('user32', use_last_error=True)
@@ -82,7 +83,7 @@ class App:
         self.name, self.folder, self.view = name, path, view
         self.theme = theme
         self.base = WORK / name
-        Path(str(self.base)+'.request').unlink(missing_ok=True)
+        clear_requests(self.base)
         self.proc = subprocess.Popen([str(EXE), '--path', str(path), '--view', view,
                                       '--test-state', str(self.base), '--theme', theme, *extra],
                                      cwd=ROOT, env=dict(os.environ, APPDATA=str(WORK/'appdata')),
@@ -119,22 +120,14 @@ class App:
             return False
         return (rc.right - rc.left) <= 0 or (rc.bottom - rc.top) <= 0
 
-    def _raw_snap(self):
-        request = Path(str(self.base)+'.request')
-        request.touch()
-        U.InvalidateRect(self.hwnd, None, False)
-        deadline = time.monotonic() + 5
-        while request.exists() and time.monotonic() < deadline:
-            U.PostMessageW(self.hwnd, 0, 0, 0)
-            time.sleep(.03)
-        assert not request.exists(), 'No state dump'
-        s = json.loads(Path(str(self.base)+'.json').read_text(encoding='utf-8'))
+    def _raw_snap(self, *, png=True):
+        s = read_snapshot(U, self.hwnd, self.base, png=png)
         minimizations = s.get('minimizations', 0)
         if minimizations > self.minimizations:
             self.flaps += minimizations - self.minimizations
         self.minimizations = minimizations
-        png = Path(str(self.base)+'.png')
-        png_size = png.stat().st_size if png.exists() else 0
+        image = Path(str(self.base)+'.png')
+        png_size = image.stat().st_size if png and image.exists() else 0
         return s, png_size
 
     def wait_unminimized(self, timeout=6.0, force_settle=False):
@@ -176,7 +169,7 @@ class App:
 
     def retry_on_flap(self, fn, *, cleanup=None, attempts=3):
         """Retry an interaction only if a transient minimization was observed during it."""
-        self.snap()
+        self.state()
         for attempt in range(attempts):
             self.wait_unminimized()
             flaps0 = self.flaps
@@ -192,7 +185,7 @@ class App:
     def header_icon(self, from_right):
         """Centre (x, y) in points of a header control on the right: 0 view options, 1 search (the view options button is wider: icon and chevron).
         Read from the app's own list of header controls, so a moved icon never lets a click fall on a window button."""
-        c = self.snap()['chrome']
+        c = self.state()['chrome']
         icons = sorted((r for r in c['nodrag'] if r[1] < 46 and r[0] > 240 and 30 <= r[2] <= 72), key=lambda r: -r[0])
         assert len(icons) > from_right, f'Header icons: {icons}'
         r = icons[from_right]
@@ -251,7 +244,7 @@ class App:
         time.sleep(.3)
 
     def cell_xy(self, index):
-        s = self.snap()
+        s = self.state()
         x,y,w,h = s['row']
         col = index % s['cols']
         row = index // s['cols'] - s['first']
@@ -271,24 +264,32 @@ class App:
 
     def menu_choose(self, label):
         for _ in range(130):
-            level=self.snap()['cascades'][-1]
+            level=self.state()['cascades'][-1]
             if level['highlight']>=0 and level['rows'][level['highlight']]['label']==label:
                 self.key(13)
                 return
             self.key(40)
         raise AssertionError('Menu row missing: '+label)
 
-    def snap(self, label=None):
+    def _snapshot(self, *, png):
         self.wait_unminimized()
-        s, png_size = self._raw_snap()
-        for _ in range(4):
-            if not self.is_minimized() and s.get('vw', 0) > 0 and s.get('vh', 0) > 0 and png_size > 1000:
-                break
+        for attempt in range(5):
+            s, size = self._raw_snap(png=png)
+            valid = s.get('vw', 0) > 0 and s.get('vh', 0) > 0 and (not png or size > 1000)
+            if valid and not self.is_minimized():
+                return s
+            if attempt == 4:
+                raise AssertionError(f'Zero-size snapshot after flap recovery: vw={s.get("vw")} vh={s.get("vh")} png={size}')
             self.flaps += 1
             self.wait_unminimized(force_settle=True)
-            s, png_size = self._raw_snap()
-        assert s.get('vw', 0) > 0 and s.get('vh', 0) > 0 and png_size > 1000, (
-            f'Zero-size snapshot after flap recovery: vw={s.get("vw")} vh={s.get("vh")} png={png_size}')
+
+    def state(self):
+        """Read the current layout without capturing pixels."""
+        return self._snapshot(png=False)
+
+    def snap(self, label=None):
+        """Capture a fresh PNG even when no label is supplied."""
+        s = self._snapshot(png=True)
         if label:
             import shutil
             for ext in ('.json', '.png'):
@@ -298,9 +299,10 @@ class App:
     def wait_ready(self):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            s = self.snap()
+            s = self.state()
             if s['state'] != 0:
                 return s
+            time.sleep(.02)
         raise AssertionError('Listing never completed')
 
     def path(self, path):
@@ -383,7 +385,7 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def wheel(a):
-        before = a.snap('wheel-'+str(a.snap()['view'])+'-before')
+        before = a.snap('wheel-'+str(a.state()['view'])+'-before')
         for _ in range(12):
             a.msg(0x200, 0, a.point(700,400))
             a.msg(0x20A, (0x10000-120) << 16)
@@ -413,8 +415,8 @@ def inside():
         a.key(37,(18,)); assert a.wait_ready()['path'] == str(WORK/'fixture'), 'Back'
         a.key(39,(18,)); assert a.wait_ready()['path'].endswith('\\A'), 'Forward'
         a.key(38,(18,)); assert a.wait_ready()['path'] == str(WORK/'fixture'), 'Parent'
-        before = a.snap()['path']; a.key(8)
-        assert a.snap()['path'] == before, 'Backspace unexpectedly navigates'
+        before = a.state()['path']; a.key(8)
+        assert a.state()['path'] == before, 'Backspace unexpectedly navigates'
 
     def mouse_navigation(a):
         # The side buttons as Windows reports them: WM_XBUTTONDOWN/UP (XBUTTON1 back, XBUTTON2 forward) and
@@ -438,7 +440,7 @@ def inside():
         x, y = a.cell_xy(0)
         # A snapshot or even WM_NULL wakes an idle window and can hide a stalled listing.
         # Watch the frame log for the last visible grid cell of the destination instead.
-        parent = a.snap()['probe']
+        parent = a.state()['probe']
         with a.base.with_suffix('.frames').open() as frames:
             def timed_press(button, probe, expected):
                 frames.seek(0, 2)
@@ -483,12 +485,12 @@ def inside():
         # While a menu is open the press closes it and goes no further, as in Explorer.
         a.path(fixture/'B'); back(); at(fixture/'A', 'step')
         a.click(212, 23)
-        assert a.snap()['popups'], 'Main menu did not open'
+        assert a.state()['popups'], 'Main menu did not open'
         back(); at(fixture/'A', 'Back button with the main menu open must not change folder')
-        a.until('Back button did not close the open main menu', lambda: not a.snap()['popups'])
-        a.click(212, 23); assert a.snap()['popups'], 'Main menu did not open'
+        a.until('Back button did not close the open main menu', lambda: not a.state()['popups'])
+        a.click(212, 23); assert a.state()['popups'], 'Main menu did not open'
         browser_key(0xA6); at(fixture/'A', 'Browser Back key with the main menu open must not change folder')
-        a.until('Browser Back key did not close the open main menu', lambda: not a.snap()['popups'])
+        a.until('Browser Back key did not close the open main menu', lambda: not a.state()['popups'])
         forward(); at(fixture/'B', 'Forward button after the menu closed')
         back(); at(fixture/'A', 'step')
         # Explorer's history: every way to change folder is a step, a new step after Back drops Forward.
@@ -510,39 +512,41 @@ def inside():
         with preserved_clipboard(a.hwnd):
             a.path(src); a.cell(0); a.key(ord('C'), (17,))
             a.path(dst); a.key(ord('V'), (17,))
-            a.until('Copy not running', lambda: a.snap()['job']['active'])
+            a.until('Copy not running', lambda: a.state()['job']['active'])
             def job_button(index):
-                x, y, w, h = a.snap()['action_rects'][index]
+                x, y, w, h = a.state()['action_rects'][index]
                 assert w > 0 and h > 0, ('Button has no hit area', index)
                 a.click(x+w/2, y+h/2)
             job_button(0)
-            a.until('File Operations popup did not open', lambda: a.snap()['job']['popover'])
+            a.until('File Operations popup did not open', lambda: a.state()['job']['popover'])
             back(); at(dst, 'Back button with File Operations open must not change folder')
             time.sleep(.3)
-            s = a.snap()
+            s = a.state()
             assert not s['job']['popover'] and not s['popups'], 'Back button did not close the File Operations popup'
-            job_button(0); a.until('File Operations popup did not open again', lambda: a.snap()['job']['popover'])
-            job_button(1); a.until('Copy did not end', lambda: not a.snap()['job']['active'], 15)
+            job_button(0); a.until('File Operations popup did not open again', lambda: a.state()['job']['popover'])
+            job_button(1); a.until('Copy did not end', lambda: not a.state()['job']['active'], 15)
 
     def selection(a):
-        a.cell(0); assert a.snap()['selected'] == 1, 'Click'
-        a.cell(1,(17,)); assert a.snap()['selected'] == 2, 'Ctrl click add'
-        a.cell(1,(17,)); assert a.snap()['selected'] == 1, 'Ctrl click remove'
-        a.cell(3,(16,)); assert a.snap()['selected'] == 3, 'Shift range from anchor 1'
-        a.key(39); assert a.snap()['cursor'] == 4 and a.snap()['selected'] == 1, 'Right arrow'
-        a.key(37); assert a.snap()['cursor'] == 3, 'Left arrow'
+        a.cell(0); assert a.state()['selected'] == 1, 'Click'
+        a.cell(1,(17,)); assert a.state()['selected'] == 2, 'Ctrl click add'
+        a.cell(1,(17,)); assert a.state()['selected'] == 1, 'Ctrl click remove'
+        a.cell(3,(16,)); assert a.state()['selected'] == 3, 'Shift range from anchor 1'
+        a.key(39)
+        s = a.state()
+        assert s['cursor'] == 4 and s['selected'] == 1, 'Right arrow'
+        a.key(37); assert a.state()['cursor'] == 3, 'Left arrow'
         a.key(36)
-        cols = a.snap()['cols']
-        a.key(40); assert a.snap()['cursor'] == cols, 'Down arrow'
-        a.key(38); assert a.snap()['cursor'] == 0, 'Up arrow'
+        cols = a.state()['cols']
+        a.key(40); assert a.state()['cursor'] == cols, 'Down arrow'
+        a.key(38); assert a.state()['cursor'] == 0, 'Up arrow'
         a.key(13)
         assert a.wait_ready()['path'].endswith('\\A'), 'Enter'
 
     def shortcuts(a):
-        a.key(50,(17,)); assert a.snap()['view'] == 1, 'Ctrl 2'
-        a.key(49,(17,)); assert a.snap()['view'] == 0, 'Ctrl 1'
-        n=a.snap()['count']; a.key(72,(17,))
-        assert a.snap()['count'] == n+1, 'Ctrl H'
+        a.key(50,(17,)); assert a.state()['view'] == 1, 'Ctrl 2'
+        a.key(49,(17,)); assert a.state()['view'] == 0, 'Ctrl 1'
+        n=a.state()['count']; a.key(72,(17,))
+        assert a.state()['count'] == n+1, 'Ctrl H'
         s=a.path(WORK/'empty'); assert s['path'] == str(WORK/'empty'), 'Ctrl L path submission'
         (WORK/'empty'/'reload.txt').touch()
         a.key(116); assert a.wait_ready()['count'] == 1, 'F5'
@@ -557,17 +561,18 @@ def inside():
         dpi=U.GetDpiForWindow(a.hwnd)/96
         U.SetWindowPos(a.hwnd,None,0,0,int(560*dpi),int(720*dpi),0x16)
         time.sleep(.4)
-        assert a.snap()['narrow'], 'Sidebar not hidden'
+        assert a.state()['narrow'], 'Sidebar not hidden'
         a.click(24,23); time.sleep(.6)
         assert a.snap('overlay')['overlay'], 'Overlay did not open'
-        x, y, w, h = [r['r'] for r in a.snap()['sbrows'] if r['key'] == 'place2'][0]   # Documents, where the app drew it (the sheet is as tall as the window)
+        x, y, w, h = [r['r'] for r in a.state()['sbrows'] if r['key'] == 'place2'][0]   # Documents, where the app drew it (the sheet is as tall as the window)
         a.click(x + w / 2, y + h / 2)
         s=a.wait_ready(); assert not s['overlay'] and s['place'], 'Overlay navigation'
 
     def empty(a):
-        assert a.snap()['count']==0 and a.snap()['state']==1, 'Empty folder state'
+        s = a.state()
+        assert s['count'] == 0 and s['state'] == 1, 'Empty folder state'
     def denied(a):
-        assert a.snap()['state']==2, 'Unreadable folder state'
+        assert a.state()['state']==2, 'Unreadable folder state'
 
     def live_resize(a):
         # The sizes a held edge drag would produce, applied with SetWindowPos while the app is told a size/move is on
@@ -604,7 +609,7 @@ def inside():
         print(json.dumps({'held_resize_frames':frames}),flush=True)
 
     def popup_typed(a, text):
-        a.until('Popover did not open', lambda: a.snap()['act'] & 1)
+        a.until('Popover did not open', lambda: a.state()['act'] & 1)
         time.sleep(.5)  # the field takes focus and selects its text on its second frame
         for ch in text:
             a.msg(0x102, ord(ch))
@@ -617,42 +622,42 @@ def inside():
 
     def popup_closed(a):
         # The folder or the new name is made by the job; the popover must also go away (it once stayed open, now showing "A file with that name already exists").
-        a.until('The popover stayed open after Enter, Create or Cancel', lambda: not a.snap()['act'] & 1)
+        a.until('The popover stayed open after Enter, Create or Cancel', lambda: not a.state()['act'] & 1)
 
     def rename(a):
         a.cell(0)
-        assert a.snap()['selection'] == ['a.txt'], 'Select a.txt'
+        assert a.state()['selection'] == ['a.txt'], 'Select a.txt'
         popup(a, 113, (), 'zz')
         a.until('Rename did not happen', lambda: (SAND/'zz.txt').exists())
         popup_closed(a)
         assert not (SAND/'a.txt').exists() and (SAND/'b.txt').exists(), 'Only a.txt is renamed, extension kept'
-        a.until('New name not selected', lambda: a.snap()['selection'] == ['zz.txt'])
+        a.until('New name not selected', lambda: a.state()['selection'] == ['zz.txt'])
         a.snap('rename-done')
 
     def new_folder(a):
         popup(a, ord('N'), (17,16), 'Docs')
         a.until('Folder not made', lambda: (SAND/'Docs').is_dir())
-        a.until('New folder not selected', lambda: a.snap()['selection'] == ['Docs'])
+        a.until('New folder not selected', lambda: a.state()['selection'] == ['Docs'])
         popup_closed(a)
 
     def new_folder_menu(a):
         # The background menu's New Folder (first item), a long Persian name, Enter.
         name = 'گزارش‌های مالی سال ۱۴۰۴ برای جلسهٔ هیئت مدیره'
         a.rclick(700, 420)
-        a.until('The background menu did not open', lambda: a.snap()['ctx'], 3)
+        a.until('The background menu did not open', lambda: a.state()['ctx'], 3)
         a.key(0x28)
         a.key(13)
         popup_typed(a, name)
         a.key(13)
         a.until('Folder not made', lambda: (SAND/name).is_dir())
-        a.until('New folder not selected', lambda: a.snap()['selection'] == [name])
+        a.until('New folder not selected', lambda: a.state()['selection'] == [name])
         popup_closed(a)
 
     def new_folder_create(a):
         # The Create button, clicked.
         a.key(ord('N'), (17,16))
         popup_typed(a, 'Docs')
-        x, y, w, h = a.snap()['action_rects'][7]
+        x, y, w, h = a.state()['action_rects'][7]
         assert w > 0, 'The popover has no Create button'
         a.click(x + w/2, y + h/2)
         a.until('Folder not made', lambda: (SAND/'Docs').is_dir())
@@ -662,7 +667,7 @@ def inside():
         # The Cancel button, clicked: the popover goes away and no folder is made.
         a.key(ord('N'), (17,16))
         popup_typed(a, 'Docs')
-        x, y, w, h = a.snap()['action_rects'][8]
+        x, y, w, h = a.state()['action_rects'][8]
         assert w > 0, 'The popover has no Cancel button'
         a.click(x + w/2, y + h/2)
         popup_closed(a)
@@ -672,10 +677,10 @@ def inside():
     def rename_confirm(a):
         # The Rename button, clicked, instead of Enter.
         a.cell(0)
-        assert a.snap()['selection'] == ['a.txt'], 'Select a.txt'
+        assert a.state()['selection'] == ['a.txt'], 'Select a.txt'
         a.key(113)
         popup_typed(a, 'zz')
-        x, y, w, h = a.snap()['action_rects'][7]
+        x, y, w, h = a.state()['action_rects'][7]
         assert w > 0, 'The popover has no Rename button'
         a.click(x + w/2, y + h/2)
         a.until('Rename did not happen', lambda: (SAND/'zz.txt').exists())
@@ -688,19 +693,19 @@ def inside():
         popup_typed(a, 'a.txt')
         a.key(13)
         time.sleep(.5)
-        assert a.snap()['act'] & 1, 'The popover closed on a name that exists'
+        assert a.state()['act'] & 1, 'The popover closed on a name that exists'
         assert sorted(p.name for p in SAND.iterdir()) == ['a.txt'], 'A folder was made for a name that exists'
         for _ in range(8): a.key(8)
         a.key(13)
         time.sleep(.5)
-        assert a.snap()['act'] & 1, 'The popover closed on an empty name'
+        assert a.state()['act'] & 1, 'The popover closed on an empty name'
         assert sorted(p.name for p in SAND.iterdir()) == ['a.txt'], 'A folder was made for an empty name'
         a.key(27)
         popup_closed(a)
 
     def copy_paste(a):
         with preserved_clipboard(a.hwnd):
-            a.cell(0); assert a.snap()['selection'] == ['a.txt']
+            a.cell(0); assert a.state()['selection'] == ['a.txt']
             a.key(ord('C'), (17,))
             a.key(ord('V'), (17,))
             a.until('No copy made', lambda: (SAND/'a (copy).txt').exists())
@@ -713,7 +718,7 @@ def inside():
         roundtrip(a.hwnd)
 
     def trash_undo(a):
-        a.cell(0); assert a.snap()['selection'] == ['a.txt']
+        a.cell(0); assert a.state()['selection'] == ['a.txt']
         a.key(46)
         a.until('Delete did not remove the file', lambda: not (SAND/'a.txt').exists())
         time.sleep(.6)
@@ -733,13 +738,13 @@ def inside():
         # Keys typed into a field stay there. The app records what it would open (test mode starts no app).
         opened = Path(str(a.base)+'.opened')
         opened.unlink(missing_ok=True)
-        a.cell(0); assert a.snap()['selection'] == ['a.txt'], 'Select a.txt'
+        a.cell(0); assert a.state()['selection'] == ['a.txt'], 'Select a.txt'
         a.path(SAND)
         time.sleep(.3)
         assert not opened.exists(), 'Enter in the path field opened the selected file: ' + opened.read_text(encoding='utf-8')
-        a.cell(0); assert a.snap()['selection'] == ['a.txt'], 'Select a.txt again'
+        a.cell(0); assert a.state()['selection'] == ['a.txt'], 'Select a.txt again'
         a.key(ord('L'), (17,))
-        a.until('Path field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Path field did not take the keyboard', lambda: a.state()['typing'])
         a.key(46)
         time.sleep(.3)
         assert (SAND/'a.txt').exists(), 'Delete in the path field trashed the selected file'
@@ -767,10 +772,10 @@ def inside():
     def trash_restore(a):
         target = SAND/restore_name
         a.cell(0)
-        assert a.snap()['selection'] == [target.name]
+        assert a.state()['selection'] == [target.name]
         a.key(46)
         a.until('Delete did not trash the sandbox file', lambda: not target.exists())
-        a.until('Trash action still running', lambda: not a.snap()['act'] & 2)
+        a.until('Trash action still running', lambda: not a.state()['act'] & 2)
         a.restart()
         initial = a.snap('trash-badge-startup')
         assert initial['trash'] > 0, 'Trash count missing on startup'
@@ -782,7 +787,7 @@ def inside():
         assert s['loc'] == 3, 'Trash sidebar'
         a.key(36)
         for _ in range(s['count']):
-            if a.snap()['selection'] == [target.name]:
+            if a.state()['selection'] == [target.name]:
                 break
             a.key(39)
         else:
@@ -805,7 +810,7 @@ def inside():
         """Centre of a sidebar row, read from the app: its place depends on how many drives the PC lists (another window test may add one
         with subst while this runs). A row below the visible part of the sidebar (the 360 px sheet ends at y=248) is wheeled into view."""
         for _ in range(40):
-            s = a.snap()
+            s = a.state()
             rows = [r for r in s['sbrows'] if r['key'] == key]
             assert rows, f'No {key} row in the sidebar'
             x, y, w, h = rows[0]['r']
@@ -820,7 +825,7 @@ def inside():
         def open_sheet():
             if narrow:
                 a.click(26, 23)   # the sidebar button opens the sheet
-                a.until('The sidebar sheet did not open', lambda: a.snap()['overlay'])
+                a.until('The sidebar sheet did not open', lambda: a.state()['overlay'])
         open_sheet()
         a.click(*sidebar_row(a, 'recent'))
         s = a.wait_ready()
@@ -890,24 +895,24 @@ def inside():
         s = a.snap('long-deep')
         assert set(s['names']) == {'زیرپوشه', 'فایل-یک.txt'}, s['names']
         if a.view == 'list':   # Details: the folder size of a folder in it
-            a.until('folder size', lambda: any(r[0] == 'زیرپوشه' and r[1] == 1 for r in a.snap()['sizes']))
-        assert a.snap()['watch'], 'The folder watch did not start'
+            a.until('folder size', lambda: any(r[0] == 'زیرپوشه' and r[1] == 1 for r in a.state()['sizes']))
+        assert a.state()['watch'], 'The folder watch did not start'
         Path(LP + deep + BS + 'از-بیرون.txt').write_text('z', encoding='utf-8')   # another program adds a file
-        a.until('a file added from outside shows', lambda: 'از-بیرون.txt' in a.snap()['names'], 8)
+        a.until('a file added from outside shows', lambda: 'از-بیرون.txt' in a.state()['names'], 8)
         a.key(37, (18,)); long_at(a, levels[-2], 1)
         a.key(39, (18,)); long_at(a, deep, 3)
         a.key(116); long_at(a, deep, 3)
         a.key(38, (18,)); long_at(a, levels[-2], 1)
         a.path(root); long_at(a, str(root))
         a.path(deep); long_at(a, deep, 3)   # the typed path
-        assert not a.snap()['path'].startswith(LP), 'The path shows the extended prefix'
+        assert not a.state()['path'].startswith(LP), 'The path shows the extended prefix'
         a.key(ord('F'), (17,))   # search inside it: the match is in the folder under it
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         for char in 'داخل':
             a.msg(0x102, ord(char))
-        a.until('Search finds the file in the long folder', lambda: a.snap()['searching'] and a.snap()['names'] == ['داخل.txt'], 8)
+        a.until('Search finds the file in the long folder', lambda: (s := a.state())['searching'] and s['names'] == ['داخل.txt'], 8)
         a.key(27)
-        a.until('Esc leaves the search', lambda: not a.snap()['search'])
+        a.until('Esc leaves the search', lambda: not a.state()['search'])
     def long_limit_chain():   # the longest path the app keeps: 1036 characters, so the extended form needs the headroom
         import shutil
         root = WORK/'longlimit'
@@ -927,7 +932,7 @@ def inside():
         dpi = U.GetDpiForWindow(a.hwnd) / 96
         U.SetWindowPos(a.hwnd, None, 0, 0, int(360 * dpi), int(280 * dpi), 0x16)
         time.sleep(.5)
-        a.until('long folder listed', lambda: a.snap()['state'] == 1 and a.snap()['count'] == 2)
+        a.until('long folder listed', lambda: (s := a.state())['state'] == 1 and s['count'] == 2)
         a.snap('long-small-dark')
     def prepare_mouse_navigation():
         import shutil
