@@ -42,7 +42,7 @@ def build_candidate(build, cui, console):
                                 f'a read-only copy of that commit at {cui} (made by tools/update_cui.py); the queue never downloads it')
     run(['cmake', '-S', ROOT, '-B', build, '-G', 'Visual Studio 17 2022', '-A', 'x64',
          '-DCMAKE_BUILD_TYPE=MinSizeRel', f'-DFETCHCONTENT_SOURCE_DIR_CUI={cui}',
-         '-DFETCHCONTENT_FULLY_DISCONNECTED=ON', f'-DDFM_TEST_WORK={console}'])
+         '-DFETCHCONTENT_FULLY_DISCONNECTED=ON', '-DDFM_MSVC_MP=2', f'-DDFM_TEST_WORK={console}'])
     # Reused MSBuild nodes can recreate MSBuildTemp after the run folder is removed.
     run(['cmake', '--build', build, '--config', 'MinSizeRel', '--parallel', '2', '--', '/nodeReuse:false'])
 

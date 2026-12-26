@@ -66,6 +66,7 @@ class QueueBuildTest(unittest.TestCase):
             configure, build = [call.args[0] for call in run.call_args_list]
             self.assertIn(f'-DFETCHCONTENT_SOURCE_DIR_CUI={root}', configure)
             self.assertIn('-DFETCHCONTENT_FULLY_DISCONNECTED=ON', configure)
+            self.assertIn('-DDFM_MSVC_MP=2', configure)
             self.assertIn(f'-DDFM_TEST_WORK={root / "console"}', configure)
             self.assertEqual(build[build.index('--config') + 1], 'MinSizeRel')
             self.assertIn('/nodeReuse:false', build)
