@@ -10,7 +10,6 @@
 #include "keymatch.h"
 
 #define MAX_RESULTS 10000      /* a query such as "a" would otherwise list a whole drive */
-#define PER_FRAME 150          /* results made into entries in one frame (each needs a stat call) */
 
 static search_job *job;
 static search_state st;
@@ -23,22 +22,13 @@ static bool exact_once;        /* the reading was dismissed for this query */
 static int filter_alt;         /* Recent, Starred and Trash: the entries only the other reading found */
 #define STRIP_H 40.0f          /* the strip above the results that holds the pill */
 static double due;             /* when the typed query starts a search; 0 for none */
-static char **pend;
-static size_t pend_n, pend_i, pend_cap;
-
-static void free_pending(void) {
-    for (size_t i = pend_i; i < pend_n; i++) free(pend[i]);
-    free(pend);
-    pend = NULL; pend_n = pend_i = pend_cap = 0;
-}
 
 static void stop_job(void) {
     if (job) { search_free(job); job = NULL; }
-    free_pending();
     running = false;
 }
 
-bool fsearch_running(void) { return A.searching && (running || pend_i < pend_n); }
+bool fsearch_running(void) { return A.searching && running; }
 
 void fsearch_refresh(void) {
     if (!A.searching) return;
@@ -168,18 +158,13 @@ void fsearch_chip(void) {
     }
 }
 
-static void add_result(char *path) {
-    wchar_t w[FS_WPATH_MAX];
-    WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!fs_u8_to_w_long(path, w, FS_WPATH_MAX) || !GetFileAttributesExW(w, GetFileExInfoStandard, &d)) return;
-    const char *leaf = strrchr(path, '\\');
-    leaf = leaf && leaf[1] ? leaf + 1 : path;
+static void add_result(const search_hit *h) {
+    const char *leaf = strrchr(h->path, '\\');
+    leaf = leaf && leaf[1] ? leaf + 1 : h->path;
     uint32_t flags = 0;
-    if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if ((d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || leaf[0] == '.') flags |= FS_HIDDEN;
-    uint64_t size = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
-    uint64_t mtime = ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
-    if (!fs_list_add(A.list, leaf, flags, (flags & FS_DIR) ? 0 : size, mtime, path, NULL)) return;
+    if (h->attrs & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
+    if ((h->attrs & FILE_ATTRIBUTE_HIDDEN) || leaf[0] == '.') flags |= FS_HIDDEN;
+    if (!fs_list_add(A.list, leaf, flags, (flags & FS_DIR) ? 0 : h->size, h->mtime, h->path, NULL)) return;
     if (A.vis_n >= A.vis_cap) {
         int nc = A.vis_cap * 2 + 256;
         int *nv = realloc(A.vis, (size_t)nc * sizeof *nv);
@@ -202,34 +187,17 @@ void fsearch_frame(void) {
         else cui_request_wakeup(ui, 0.05f);
     }
     if (!A.searching) return;
+    size_t n = 0;
     if (job) {
-        size_t n = 0;
-        char **got = search_drain(job, &n, &st);
-        if (n) {
-            if (pend_n + n > pend_cap) {
-                size_t nc = pend_cap ? pend_cap : 256;
-                while (nc < pend_n + n) nc *= 2;
-                char **np = realloc(pend, nc * sizeof *np);
-                if (np) { pend = np; pend_cap = nc; }
-            }
-            for (size_t i = 0; i < n; i++) {
-                if (pend && pend_n < pend_cap) pend[pend_n++] = got[i]; else free(got[i]);
-            }
+        search_hit *got = search_drain(job, &n, &st);
+        for (size_t i = 0; i < n; i++) {
+            if (A.list->count < MAX_RESULTS) add_result(&got[i]);
+            free(got[i].path);
         }
         free(got);
-        if (st.finished) running = false;
+        if (st.finished || A.list->count >= MAX_RESULTS) stop_job();
     }
-    int made = 0;
-    while (pend_i < pend_n && made < PER_FRAME) {
-        char *p = pend[pend_i++];
-        add_result(p);
-        pend[pend_i - 1] = NULL;
-        free(p);
-        made++;
-    }
-    if (pend_i == pend_n) { pend_n = pend_i = 0; }
-    if (A.list->count >= MAX_RESULTS && job) stop_job();
-    if (running || pend_i < pend_n) cui_request_wakeup(ui, 0.03f);
+    if (running) cui_request_wakeup(ui, n >= SEARCH_QUEUE_CAP / 2 ? 0.0f : 0.03f);
 }
 
 /* The empty view of a search: a spinner while it runs, "No Results Found" when it has ended. */
