@@ -4,6 +4,7 @@ Brokered Open With and Terminal use an explicit stand-in: never activate an
 existing shell/terminal on the user's desktop. Properties uses the real sheet.
 """
 import ctypes as C
+from contextlib import contextmanager
 from ctypes import wintypes as W
 import json
 import os
@@ -25,6 +26,22 @@ U.IsWindowVisible.argtypes = [W.HWND]
 U.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 U.GetClientRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
 U.SetWindowPos.argtypes = [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]
+PROCESS_QUERY_INFORMATION = 0x0400
+PROCESS_SET_INFORMATION = 0x0200
+K.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+K.OpenProcess.restype = W.HANDLE
+K.CloseHandle.argtypes = [W.HANDLE]
+K.CloseHandle.restype = W.BOOL
+K.GetCurrentProcess.argtypes = []
+K.GetCurrentProcess.restype = W.HANDLE
+K.GetProcessAffinityMask.argtypes = [W.HANDLE, C.POINTER(C.c_size_t), C.POINTER(C.c_size_t)]
+K.GetProcessAffinityMask.restype = W.BOOL
+K.SetProcessAffinityMask.argtypes = [W.HANDLE, C.c_size_t]
+K.SetProcessAffinityMask.restype = W.BOOL
+K.GetProcessGroupAffinity.argtypes = [W.HANDLE, C.POINTER(W.USHORT), C.POINTER(W.USHORT)]
+K.GetProcessGroupAffinity.restype = W.BOOL
+K.GetLogicalProcessorInformationEx.argtypes = [W.DWORD, C.c_void_p, C.POINTER(W.DWORD)]
+K.GetLogicalProcessorInformationEx.restype = W.BOOL
 
 
 def windows():
@@ -103,10 +120,183 @@ class Probe:
         self.stop_flag = True; self.thread.join(15)
 
 
+class _GroupAffinity(C.Structure):
+    _fields_ = [('Mask', C.c_size_t), ('Group', W.WORD), ('Reserved', W.WORD * 3)]
+
+
+class _CoreRelationship(C.Structure):
+    _fields_ = [
+        ('Relationship', W.DWORD),
+        ('Size', W.DWORD),
+        ('Flags', C.c_ubyte),
+        ('EfficiencyClass', C.c_ubyte),
+        ('Reserved', C.c_ubyte * 20),
+        ('GroupCount', W.WORD),
+        ('GroupMask', _GroupAffinity * 1),
+    ]
+
+
+def _process_group(handle):
+    """Return the single processor group id of `handle`, or None if multi-group or unavailable."""
+    count = W.USHORT(1)
+    group = W.USHORT(0)
+    if not K.GetProcessGroupAffinity(handle, C.byref(count), C.byref(group)) or count.value != 1:
+        return None
+    return group.value
+
+
+def _physical_core_masks(group):
+    """Logical-CPU bitmasks for each physical core in `group`, highest efficiency class first."""
+    length = W.DWORD(0)
+    C.set_last_error(0)
+    if K.GetLogicalProcessorInformationEx(0, None, C.byref(length)):
+        return []
+    if C.get_last_error() != 122 or not length.value:  # ERROR_INSUFFICIENT_BUFFER
+        return []
+    buf = C.create_string_buffer(length.value)
+    if not K.GetLogicalProcessorInformationEx(0, buf, C.byref(length)):
+        return []
+    base = C.addressof(buf)
+    end = length.value
+    header_size = _CoreRelationship.GroupMask.offset
+    entry_size = C.sizeof(_GroupAffinity)
+    cores = []
+    offset = 0
+    while offset + header_size <= end:
+        info = _CoreRelationship.from_address(base + offset)
+        if info.Size < header_size or offset + info.Size > end:
+            break
+        if info.Relationship == 0:
+            mask = 0
+            limit = min(info.GroupCount, (info.Size - header_size) // entry_size)
+            for i in range(limit):
+                ga = _GroupAffinity.from_address(base + offset + header_size + i * entry_size)
+                if ga.Group == group:
+                    mask |= ga.Mask
+            if mask:
+                cores.append((info.EfficiencyClass, mask))
+        offset += info.Size
+    cores.sort(key=lambda item: -item[0])
+    return [mask for _, mask in cores]
+
+
+def select_affinity_mask(proc_mask, core_masks, max_cores=2):
+    """Pick up to `max_cores` logical CPUs from `proc_mask`, preferring distinct physical cores."""
+    if not proc_mask or max_cores <= 0:
+        return 0
+    chosen = 0
+    picked = 0
+    for core_mask in core_masks:
+        avail = proc_mask & core_mask & ~chosen
+        if avail:
+            chosen |= avail & -avail
+            picked += 1
+            if picked >= max_cores:
+                return chosen
+    remaining = proc_mask & ~chosen
+    while remaining and picked < max_cores:
+        bit = remaining & -remaining
+        chosen |= bit
+        remaining ^= bit
+        picked += 1
+    return chosen
+
+
+def _apply_affinity(handle, mask):
+    """Apply `mask` and confirm via readback (Job Object affinity limits can silently keep their own mask)."""
+    if not K.SetProcessAffinityMask(handle, mask):
+        return False
+    actual, _sys = C.c_size_t(0), C.c_size_t(0)
+    return bool(K.GetProcessAffinityMask(handle, C.byref(actual), C.byref(_sys))) and actual.value == mask
+
+
+def _set_process_affinity(pid, mask):
+    handle = K.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_INFORMATION, False, pid)
+    if not handle:
+        return False
+    try:
+        return _apply_affinity(handle, mask)
+    finally:
+        K.CloseHandle(handle)
+
+
+def _stop_burners(procs):
+    for p in procs:
+        if p.poll() is None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+    for p in procs:
+        p.wait()
+
+
 def burners(n):
     """n processes that each keep one core busy: a computer that is doing other work."""
-    return [subprocess.Popen([sys.executable, '-c', 'while True: pass'], creationflags=subprocess.CREATE_NO_WINDOW)
-            for _ in range(n)]
+    started = []
+    try:
+        for _ in range(n):
+            started.append(subprocess.Popen([sys.executable, '-c', 'while True: pass'],
+                                            creationflags=subprocess.CREATE_NO_WINDOW))
+    except BaseException:
+        _stop_burners(started)
+        raise
+    return started
+
+
+@contextmanager
+def pinned_load(proc, max_cores=2):
+    """Saturate up to `max_cores` distinct physical cores shared by `proc` and matching burners.
+    Falls back gracefully to unpinned host saturation if affinity cannot be queried or applied
+    (for example under a Job Object with JOB_OBJECT_LIMIT_AFFINITY or a >64-CPU multi-group process)."""
+    app_handle = K.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_INFORMATION, False, proc.pid)
+    orig_mask = 0
+    our_mask = 0
+    pinned_mask = 0
+    app_pinned = False
+    busy = []
+    try:
+        if app_handle:
+            proc_mask, sys_mask = C.c_size_t(0), C.c_size_t(0)
+            if K.GetProcessAffinityMask(app_handle, C.byref(proc_mask), C.byref(sys_mask)):
+                orig_mask = proc_mask.value
+                allowed = proc_mask.value & sys_mask.value
+                me = K.GetCurrentProcess()
+                my_proc, my_sys = C.c_size_t(0), C.c_size_t(0)
+                if K.GetProcessAffinityMask(me, C.byref(my_proc), C.byref(my_sys)):
+                    our_mask = my_proc.value
+                app_group = _process_group(app_handle)
+                our_group = _process_group(me)
+                if allowed and app_group is not None and app_group == our_group:
+                    target = select_affinity_mask(allowed, _physical_core_masks(app_group), max_cores)
+                    if target:
+                        if target == orig_mask:
+                            pinned_mask = target
+                        elif _apply_affinity(app_handle, target):
+                            pinned_mask = target
+                            app_pinned = True
+        if pinned_mask:
+            candidate = burners(pinned_mask.bit_count())
+            if pinned_mask != our_mask and not all(
+                p.poll() is None and _set_process_affinity(p.pid, pinned_mask) for p in candidate
+            ):
+                _stop_burners(candidate)
+                if app_pinned and proc.poll() is None:
+                    K.SetProcessAffinityMask(app_handle, orig_mask)
+                app_pinned = False
+                pinned_mask = 0
+            else:
+                busy = candidate
+        if not busy:
+            fallback_n = orig_mask.bit_count() if orig_mask else (os.cpu_count() or 4)
+            busy = burners(fallback_n)
+        yield pinned_mask
+    finally:
+        _stop_burners(busy)
+        if app_pinned and app_handle and proc.poll() is None:
+            K.SetProcessAffinityMask(app_handle, orig_mask)
+        if app_handle:
+            K.CloseHandle(app_handle)
 
 
 def standin():
@@ -378,14 +568,10 @@ def inside():
         launch(a, 'terminal', 'Open in Terminal', False, ('2-terminal', control(a, '2-terminal')))
 
     def slow_loaded(a):
-        """A slow process start (1.5 s, as on a busy computer) on one busy process per core: the window must still
-        answer at once, because the app never starts the terminal on its window's thread."""
-        busy = burners(os.cpu_count() or 4)
-        try:
+        """A slow process start (1.5 s, as on a busy computer) while the app's assigned cores are saturated: the window
+        must still answer at once, because the app never starts the terminal on its window's thread."""
+        with pinned_load(a.proc):
             launch(a, 'terminal', 'Open in Terminal', False, ('2b-terminal-slow-loaded', control(a, '2b-terminal-slow-loaded')))
-        finally:
-            for p in busy: p.kill()
-            for p in busy: p.wait()
 
     def terminal_fails(a):
         """Use a private empty clipboard and restore the user's copy after the failure check."""
