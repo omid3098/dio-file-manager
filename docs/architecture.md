@@ -238,6 +238,13 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config MinSizeRel -j 8
 ```
 
+MSVC uses up to four compiler processes per project for `cui` and `dio-file-manager-raw`.
+Both use `/FS` in every configuration to coordinate PDB writes. MSBuild can still build tests
+in parallel without multiplying their worker counts. Set `-DDFM_MSVC_MP=2` at configure time
+to match the merge queue, or use `-DDFM_MSVC_MP=OFF` for serial compilation within each project.
+The cache accepts integers from 2 to 65536 or `OFF`. The `DFM_MSVC_MP` environment variable
+sets the initial value for a new build directory.
+
 `cmake/size_check.cmake` fails a `Release` or `MinSizeRel` build whose executable exceeds the
 299,999-byte working size budget. Exhaust smaller designs first and get an explicit maintainer
 decision before revising `MAX_BYTES`. See [Size budget](design.md#size-budget).

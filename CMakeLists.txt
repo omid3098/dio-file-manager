@@ -108,10 +108,27 @@ target_link_libraries(dio-file-manager-raw PRIVATE cui::cui shell32 ole32 oleaut
 set(DFM_SHIP "$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>")
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-target_compile_options(dio-file-manager-raw PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob2> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)
+target_compile_options(dio-file-manager-raw PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob2> $<${DFM_SHIP}:/Zi>)
 # These inlining levels help keep the shipping executable within the size cap.
 set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $<${DFM_SHIP}:/Ob0>)
-target_compile_options(cui PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi> $<${DFM_SHIP}:/FS>)
+target_compile_options(cui PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi>)
+
+if(MSVC)
+  # MSBuild already runs the small test projects in parallel. Only split the two large projects.
+  set_property(TARGET cui dio-file-manager-raw APPEND PROPERTY COMPILE_OPTIONS /FS)
+  set(_dfm_msvc_mp_default "4")
+  if(DEFINED ENV{DFM_MSVC_MP})
+    set(_dfm_msvc_mp_default "$ENV{DFM_MSVC_MP}")
+  endif()
+  set(DFM_MSVC_MP "${_dfm_msvc_mp_default}" CACHE STRING
+    "MSVC compiler processes per large project (2 to 65536, or OFF)")
+  if(DFM_MSVC_MP MATCHES "^[1-9][0-9]*$" AND DFM_MSVC_MP GREATER_EQUAL 2 AND DFM_MSVC_MP LESS_EQUAL 65536)
+    set_property(TARGET cui dio-file-manager-raw APPEND PROPERTY COMPILE_OPTIONS "/MP${DFM_MSVC_MP}")
+  elseif(NOT DFM_MSVC_MP STREQUAL "OFF")
+    message(FATAL_ERROR "DFM_MSVC_MP must be an integer from 2 to 65536 or OFF, got '${DFM_MSVC_MP}'")
+  endif()
+endif()
+
 # Delay-load heavy shell, graphics, network, and device DLLs so CLI commands and startup skip unused loaders.
 target_link_options(dio-file-manager-raw PRIVATE
   /IGNORE:4199 /MANIFEST:NO
