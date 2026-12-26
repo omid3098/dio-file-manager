@@ -203,7 +203,7 @@ start that slowly, to rehearse this: only the checks that use a stand-in then fa
 Open in Terminal must never hold the window: a probe thread asks the window (`WM_NULL`) every 10 ms while the menu
 item runs, and the longest wait must stay within 150 ms of the window's own longest wait while it only opens and closes
 the menu on the same machine, the longest of 8 open-and-close rounds (`<check>-control.json`; `2-terminal`, and `2b-terminal-slow-loaded`, which adds
-`DFM_TEST_TERMINAL_DELAY_MS=1500`, a slow process start as on a busy computer, and one busy process per core). The
+`DFM_TEST_TERMINAL_DELAY_MS=1500`, a slow process start as on a busy computer, and busy processes pinned with the app to up to two distinct physical cores, falling back gracefully when affinity is restricted). The
 numbers are written to `<check>-answer.json`. Before the process start moved to a worker, the slow case measured
 about 1580 ms and failed with "Window stopped answering" (error 1460), the failure `2-terminal` showed on a busy machine.
 
