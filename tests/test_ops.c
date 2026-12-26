@@ -114,10 +114,53 @@ static void cancellation(void) {
     { const char *p[] = {ROOT "\\target"}; finish(ops_start(OPS_DELETE, p, 1, NULL, NULL), -1, 0); mkdir_u(ROOT "\\target"); }
     puts("PASS cancellation during 1 GiB copy preserves source and removes partial output; recursive delete");
 }
-static size_t find(const char *query, int hidden) {
-    search_job *j = search_start(ROOT, query, hidden); search_state s; size_t total = 0; ULONGLONG start = GetTickCount64(); CHECK(j);
-    do { size_t n, i; char **p = search_drain(j, &n, &s); total += n; for (i=0;i<n;++i) free(p[i]); free(p); CHECK(GetTickCount64()-start < 30000); Sleep(1); } while (!s.finished);
-    CHECK(!s.errors); search_free(j); return total;
+static size_t find(const char *folder, const char *query, int hidden) {
+    search_job *j = search_start(folder, query, hidden); search_state s;
+    size_t total = 0; ULONGLONG start = GetTickCount64(); CHECK(j);
+    do {
+        size_t n; search_hit *hits = search_drain(j, &n, &s);
+        for (size_t i = 0; i < n; ++i) {
+            /* Compare the worker's snapshot with the lookup formerly done by the UI. */
+            WIN32_FILE_ATTRIBUTE_DATA d;
+            wchar_t *w = dfm_wide_long(hits[i].path);
+            CHECK(w && GetFileAttributesExW(w, GetFileExInfoStandard, &d)); free(w);
+            CHECK(hits[i].attrs == d.dwFileAttributes);
+            if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                CHECK(hits[i].size == (((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow));
+            CHECK(hits[i].mtime == (((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime));
+            free(hits[i].path);
+        }
+        free(hits); total += n;
+        CHECK(GetTickCount64() - start < 30000); Sleep(1);
+    } while (!s.finished);
+    CHECK(!s.errors && !s.cancelled); search_free(j); return total;
+}
+static void search_queue(void) {
+    const char *folder = ROOT "\\queue";
+    const size_t want = SEARCH_QUEUE_CAP + 1;
+    search_job *j; search_state s; size_t total = 0; ULONGLONG start;
+    mkdir_u(folder);
+    for (size_t i = 0; i < want; ++i) {
+        char path[sizeof ROOT + 64];
+        sprintf_s(path, sizeof path, "%s\\hit-%zu.txt", folder, i);
+        file(path, "");
+    }
+    j = search_start(folder, "hit-", 0); CHECK(j);
+    Sleep(25); /* Give the producer a chance to fill the queue before draining. */
+    start = GetTickCount64();
+    do {
+        size_t n; search_hit *hits = search_drain(j, &n, &s);
+        CHECK(n <= SEARCH_QUEUE_CAP);
+        for (size_t i = 0; i < n; ++i) free(hits[i].path);
+        free(hits); total += n;
+        CHECK(GetTickCount64() - start < 30000); Sleep(1);
+    } while (!s.finished);
+    CHECK(!s.errors && !s.cancelled && total == want); search_free(j);
+
+    j = search_start(folder, "hit-", 0); CHECK(j);
+    Sleep(25);
+    search_free(j); /* A producer waiting for space must be able to exit without a drain. */
+    wchar_t *w = wide(folder); remove_tree(w); free(w);
 }
 static void searching(void) {
     wchar_t *w;
@@ -125,13 +168,17 @@ static void searching(void) {
     mkdir_u(ROOT "\\hidden-folder"); file(ROOT "\\hidden-folder\\English-child.txt", "x");
     w = wide(ROOT "\\hidden-English.txt"); CHECK(SetFileAttributesW(w, FILE_ATTRIBUTE_HIDDEN)); free(w);
     w = wide(ROOT "\\hidden-folder"); CHECK(SetFileAttributesW(w, FILE_ATTRIBUTE_HIDDEN)); free(w);
-    CHECK(find("english", 0) == 1); CHECK(find("ENGLISH", 1) == 3); CHECK(find("سفر", 0) == 2);
-    { search_job *j = search_start(ROOT, "txt", 1); search_state s; size_t n, i; char **p; CHECK(j); search_cancel(j);
+    file(ROOT "\\.dot.txt", "dot");
+    CHECK(find(ROOT, "english", 0) == 1); CHECK(find(ROOT, "ENGLISH", 1) == 3); CHECK(find(ROOT, "سفر", 0) == 2);
+    CHECK(find(ROOT, "hidden-folder", 1) == 1);
+    CHECK(find(ROOT, ".dot", 0) == 0); CHECK(find(ROOT, ".dot", 1) == 1);
+    search_queue();
+    { search_job *j = search_start(ROOT, "txt", 1); search_state s; size_t n, i; search_hit *p; CHECK(j); search_cancel(j);
       search_free(j); /* joining after cancel must not deadlock */
       j = search_start(ROOT, "txt", 1); CHECK(j); search_cancel(j);
-      do { p = search_drain(j, &n, &s); for(i=0;i<n;++i) free(p[i]); free(p); Sleep(1); } while(!s.finished);
+      do { p = search_drain(j, &n, &s); for(i=0;i<n;++i) free(p[i].path); free(p); Sleep(1); } while(!s.finished);
       CHECK(s.cancelled); search_free(j); }
-    puts("PASS streaming Persian/English search, Unicode case folding, hidden pruning, cancel");
+    puts("PASS streaming Persian/English search, metadata, queue cap, hidden pruning, cancel");
 }
 static void clipboard(void) {
     const char *paths[] = {ROOT "\\source\\یادداشت سفر.txt", ROOT "\\source\\renamed.bin"}; clip_files f; int cut; DWORD error;
@@ -374,6 +421,7 @@ static void long_one(const char *from, const char *to, const char *label) {
     a = under(sd, "\u0641\u0627\u06cc\u0644-\u0627\u0644\u0641.txt"); b = under(sd, "\u0641\u0627\u06cc\u0644-\u0628.txt");
     ta = under(td, "\u0641\u0627\u06cc\u0644-\u0627\u0644\u0641.txt"); tb = under(td, "\u0641\u0627\u06cc\u0644-\u0628.txt");
     long_write(a, "alpha"); long_write(b, "beta");
+    CHECK(find(sd, "\u0627\u0644\u0641", 0) == 1); /* Metadata on a long Persian path. */
     one[0] = a; finish(ops_start(OPS_COPY, one, 1, td, NULL), -1, 0);                    /* long source, long target: copy */
     long_content(ta, "alpha"); CHECK(long_exists(a)); CHECK(state->files_done == 1 && state->bytes_done == 5);
     one[0] = b; finish(ops_start(OPS_MOVE, one, 1, td, NULL), -1, 0);                    /* and move */

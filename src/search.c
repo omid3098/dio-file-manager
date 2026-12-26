@@ -8,12 +8,12 @@
 #include <string.h>
 struct search_job {
     CRITICAL_SECTION lock;
-    HANDLE thread;
+    HANDLE thread, space;
     volatile LONG cancel;
     wchar_t *folder, *query;
     keymatch km;
     int hidden;
-    char **paths; size_t count, capacity;
+    search_hit *hits; size_t count, capacity;
     search_state state;
 };
 static int stopped(search_job *j) { return InterlockedCompareExchange(&j->cancel, 0, 0) != 0; }
@@ -28,25 +28,37 @@ static wchar_t *long_wide(const char *u8) {
     if (!x) return w;
     free(w); return x;
 }
-static void emit(search_job *j, const wchar_t *path) {
+static void emit(search_job *j, const wchar_t *path, const WIN32_FIND_DATAW *d, int alt) {
     wchar_t *plain = dfm_plain(path); char *u = dfm_utf8(plain ? plain : path);
     free(plain);
     if (!u) { error(j, GetLastError()); return; }
-    EnterCriticalSection(&j->lock);
+    for (;;) {
+        EnterCriticalSection(&j->lock);
+        if (stopped(j)) { LeaveCriticalSection(&j->lock); free(u); return; }
+        if (j->count < SEARCH_QUEUE_CAP) break;
+        LeaveCriticalSection(&j->lock);
+        WaitForSingleObject(j->space, INFINITE);
+    }
     if (j->count == j->capacity) {
         size_t cap = j->capacity ? j->capacity * 2 : 64;
-        char **p = realloc(j->paths, cap * sizeof(*p));
+        search_hit *p = realloc(j->hits, cap * sizeof(*p));
         if (!p) { free(u); ++j->state.errors; j->state.last_error = ERROR_NOT_ENOUGH_MEMORY; InterlockedExchange(&j->cancel, 1); LeaveCriticalSection(&j->lock); return; }
-        j->paths = p; j->capacity = cap;
+        j->hits = p; j->capacity = cap;
     }
-    j->paths[j->count++] = u; LeaveCriticalSection(&j->lock);
+    search_hit *h = &j->hits[j->count++];
+    h->path = u;
+    h->attrs = d->dwFileAttributes;
+    h->size = ((uint64_t)d->nFileSizeHigh << 32) | d->nFileSizeLow;
+    h->mtime = ((uint64_t)d->ftLastWriteTime.dwHighDateTime << 32) | d->ftLastWriteTime.dwLowDateTime;
+    if (alt) ++j->state.alt_hits;
+    LeaveCriticalSection(&j->lock);
 }
 static void walk(search_job *j, const wchar_t *folder) {
     wchar_t *pattern; WIN32_FIND_DATAW d; HANDLE h; DWORD e;
     if (stopped(j)) return;
     pattern = dfm_join(folder, L"*");
     if (!pattern) { error(j, ERROR_NOT_ENOUGH_MEMORY); return; }
-    h = FindFirstFileW(pattern, &d); free(pattern);
+    h = FindFirstFileExW(pattern, FindExInfoBasic, &d, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH); free(pattern);
     if (h == INVALID_HANDLE_VALUE) { error(j, GetLastError()); return; }
     do {
         wchar_t *p;
@@ -55,10 +67,7 @@ static void walk(search_job *j, const wchar_t *folder) {
         p = dfm_join(folder, d.cFileName);
         if (!p) { error(j, ERROR_NOT_ENOUGH_MEMORY); break; }
         int alt;
-        if (km_match(&j->km, d.cFileName, &alt)) {
-            if (alt) { EnterCriticalSection(&j->lock); ++j->state.alt_hits; LeaveCriticalSection(&j->lock); }
-            emit(j, p);
-        }
+        if (km_match(&j->km, d.cFileName, &alt)) emit(j, p, &d, alt);
         if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) walk(j, p);
         free(p);
     } while (!stopped(j) && FindNextFileW(h, &d));
@@ -74,8 +83,9 @@ search_job *search_start(const char *folder, const char *query, int hidden) { re
 search_job *search_start_ex(const char *folder, const char *query, int hidden, int cross) {
     search_job *j = calloc(1, sizeof(*j)); DWORD attr;
     if (!j) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
-    InitializeCriticalSection(&j->lock); j->folder = long_wide(folder); j->query = dfm_wide(query); j->hidden = hidden;
-    if (!j->folder || !j->query || !*j->query) goto failure;
+    InitializeCriticalSection(&j->lock); j->space = CreateEventW(NULL, FALSE, FALSE, NULL);
+    j->folder = long_wide(folder); j->query = dfm_wide(query); j->hidden = hidden;
+    if (!j->space || !j->folder || !j->query || !*j->query) goto failure;
     km_init(&j->km, j->query, cross);
     attr = GetFileAttributesW(j->folder);
     if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) goto failure;
@@ -85,16 +95,19 @@ search_job *search_start_ex(const char *folder, const char *query, int hidden, i
 failure:
     search_free(j); SetLastError(ERROR_INVALID_PARAMETER); return NULL;
 }
-char **search_drain(search_job *j, size_t *count, search_state *state) {
-    char **result;
-    EnterCriticalSection(&j->lock); result = j->paths; *count = j->count; *state = j->state;
-    j->paths = NULL; j->count = j->capacity = 0; LeaveCriticalSection(&j->lock); return result;
+search_hit *search_drain(search_job *j, size_t *count, search_state *state) {
+    search_hit *result;
+    EnterCriticalSection(&j->lock); result = j->hits; *count = j->count; *state = j->state;
+    j->hits = NULL; j->count = j->capacity = 0; LeaveCriticalSection(&j->lock);
+    if (result) SetEvent(j->space);
+    return result;
 }
-void search_cancel(search_job *j) { InterlockedExchange(&j->cancel, 1); }
+void search_cancel(search_job *j) { InterlockedExchange(&j->cancel, 1); if (j->space) SetEvent(j->space); }
 void search_free(search_job *j) {
     size_t i; if (!j) return;
     search_cancel(j);
     if (j->thread) { WaitForSingleObject(j->thread, INFINITE); CloseHandle(j->thread); }
-    for (i = 0; i < j->count; ++i) free(j->paths[i]);
-    free(j->paths); free(j->folder); free(j->query); DeleteCriticalSection(&j->lock); free(j);
+    if (j->space) CloseHandle(j->space);
+    for (i = 0; i < j->count; ++i) free(j->hits[i].path);
+    free(j->hits); free(j->folder); free(j->query); DeleteCriticalSection(&j->lock); free(j);
 }
