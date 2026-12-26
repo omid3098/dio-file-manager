@@ -126,7 +126,7 @@ def check(a, animated, strip_dir):
     scale = U.GetDpiForWindow(a.hwnd) / 96
     wide = round(948 * scale)
     resize_client(a, wide)
-    initial = a.snap()
+    initial = a.state()
     assert initial['cols'] == 6 and initial['count'] == 200 and initial['docked'], initial
     time.sleep(.4)
 
@@ -216,7 +216,7 @@ def check(a, animated, strip_dir):
 
 def check_caret(a):
     a.key(ord('L'), (17,))
-    a.until('Address bar did not take the keyboard', lambda: a.snap()['typing'])
+    a.until('Address bar did not take the keyboard', lambda: a.state()['typing'])
     post(a, WM_SYSCOMMAND, SC_KEYMENU, ord(' '))
     wait_menu_loop(a, True)
     a.msg(WM_ENTERSIZEMOVE)
@@ -235,7 +235,7 @@ def check_caret(a):
     time.sleep(2.1)
     after_exit = len(frames(a)) - start
     print(json.dumps(dict(caret_hold_frames=held, caret_after_exit_frames=after_exit)), flush=True)
-    assert a.snap()['typing'], 'Address bar lost focus during the resize replay'
+    assert a.state()['typing'], 'Address bar lost focus during the resize replay'
     assert 2 <= held <= 12 and 2 <= after_exit <= 12, f'Caret over 2.1 s: {held} frames held, {after_exit} after exit'
 
 

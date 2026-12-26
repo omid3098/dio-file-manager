@@ -55,7 +55,7 @@ def shot(a, label):
 
 
 def names(a):
-    return a.snap()['names']
+    return a.state()['names']
 
 
 def wait_name(a, name, present=True, seconds=3):
@@ -70,7 +70,7 @@ def frames(a):
 
 def s_ms_ok(a):
     """From the first change of the burst to the new list in place: the 200 ms settle plus a listing and a frame."""
-    return 0 <= a.snap()['watch_ms'] <= 450
+    return 0 <= a.state()['watch_ms'] <= 450
 
 
 def inside():
@@ -104,11 +104,11 @@ def inside():
 
     def quiet(a, s0):
         """Nothing about the listing was redone the loud way: the same load, no placeholders, never a loading state."""
-        s = a.snap()
+        s = a.state()
         assert s['state'] == 1 and s['skel'] == s0['skel'], f'a loud reload happened: state {s["state"]} skel {s["skel"]} (was {s0["skel"]})'
 
     def appears(a, d, name):
-        s0 = a.snap()
+        s0 = a.state()
         assert s0['watch'] == 1, 'no watch on the open folder'
         e0 = s0['watch_events']
         t0 = time.monotonic()
@@ -118,17 +118,17 @@ def inside():
         wait_name(a, 'new file.txt')
         dt = time.monotonic() - t0
         # The app has 450 ms to update the list. Allow one second overall for polling and capture.
-        assert s_ms_ok(a), f'the app took {a.snap()["watch_ms"]} ms from the change to the new list'
+        assert s_ms_ok(a), f'the app took {a.state()["watch_ms"]} ms from the change to the new list'
         assert dt < 1.0, f'the new file took {dt:.2f} s (this includes the check own polling and picture)'
-        s = a.snap()
+        s = a.state()
         assert s['listed'] == s0['listed'] + 1, f'listed {s0["listed"]} -> {s["listed"]}'
         assert s['watch_events'] - e0 <= 2, f'events {s["watch_events"] - e0}'
         quiet(a, s0)
-        print(f'  appeared: {a.snap()["watch_ms"]} ms from the change to the new list in the app ({dt:.2f} s seen by the polling check)', flush=True)
+        print(f'  appeared: {a.state()["watch_ms"]} ms from the change to the new list in the app ({dt:.2f} s seen by the polling check)', flush=True)
         shot(a, name)
 
     def burst(a, d, name):
-        s0 = a.snap()
+        s0 = a.state()
         e0 = s0['watch_events']
         n0 = s0['listed']
         states = set()
@@ -136,10 +136,10 @@ def inside():
             (d / f'burst {i:04d}.txt').write_bytes(b'b')
         t_end = time.monotonic() + 2.5
         while time.monotonic() < t_end:
-            s = a.snap()
+            s = a.state()
             states.add((s['state'], s['skel'] - s0['skel']))
             time.sleep(.05)
-        s = a.snap()
+        s = a.state()
         assert s['listed'] == n0 + 1000, f'final count {s["listed"]} (want {n0 + 1000})'
         assert states == {(1, 0)}, f'the view went loud: {states}'
         ev = s['watch_events'] - e0
@@ -148,26 +148,26 @@ def inside():
         shot(a, name)
 
     def rename_delete(a, d, name):
-        s0 = a.snap()
+        s0 = a.state()
         os.rename(d / 'item 03.txt', d / 'moved 03.txt')
         (d / 'item 05.txt').unlink()
         wait_name(a, 'moved 03.txt')
         wait_name(a, 'item 03.txt', False)
         wait_name(a, 'item 05.txt', False)
-        s = a.snap()
+        s = a.state()
         assert s['listed'] == s0['listed'] - 1, s['listed']
         quiet(a, s0)
 
     def selection_stays(a, d, name):
         a.cell(2)
-        sel = a.snap()['selection']
+        sel = a.state()['selection']
         assert len(sel) == 1, sel
-        s0 = a.snap()
+        s0 = a.state()
         for i in range(8):
             (d / f'aaa {i}.txt').write_text('x')   # all sort before the selected one
         wait_name(a, 'aaa 7.txt')
         time.sleep(.4)
-        s = a.snap()
+        s = a.state()
         assert s['selection'] == sel, f'selection {sel} -> {s["selection"]}'
         assert s['cursor'] >= 0 and s['names'][s['cursor']] == sel[0], 'the keyboard cursor left the selected item'
         quiet(a, s0)
@@ -175,9 +175,9 @@ def inside():
 
     def rename_open(a, d, name):
         a.cell(1)
-        sel = a.snap()['selection'][0]
+        sel = a.state()['selection'][0]
         a.key(113)
-        a.until('Rename popover did not open', lambda: a.snap()['act'] & 1)
+        a.until('Rename popover did not open', lambda: a.state()['act'] & 1)
         time.sleep(.5)
         for ch in 'zq':
             a.msg(0x102, ord(ch))
@@ -185,7 +185,7 @@ def inside():
         (d / 'while renaming.txt').write_text('x')
         wait_name(a, 'while renaming.txt')
         time.sleep(.4)
-        s = a.snap()
+        s = a.state()
         assert s['act'] & 1, 'the rename field closed when a file appeared'
         shot(a, name)
         a.key(13)
@@ -200,14 +200,14 @@ def inside():
             a.msg(0x20A, (0x10000 - 120) << 16)
             time.sleep(.03)
         time.sleep(.5)
-        s0 = a.snap()
+        s0 = a.state()
         assert s0['first'] > 30, f'did not scroll: {s0["first"]}'
         e0 = s0['watch_events']
         (d / '0000 first.txt').write_text('x')          # above the view
         (d / 'zzzz last.txt').write_text('x')           # below it
-        a.until('re-list not seen', lambda: a.snap()['listed'] == 5202, 4)
+        a.until('re-list not seen', lambda: a.state()['listed'] == 5202, 4)
         time.sleep(.6)
-        s = a.snap()
+        s = a.state()
         assert abs(s['first'] - s0['first']) <= 1, f'scroll jumped: first row {s0["first"]} -> {s["first"]}'
         print(f'  5,200 files: first row {s0["first"]} -> {s["first"]}', flush=True)
         shot(a, name)
@@ -216,15 +216,15 @@ def inside():
         dst = WORK / 'copy-dst'
         with preserved_clipboard(a.hwnd):
             a.cell(0)
-            assert a.snap()['selection'] == ['big.bin'], a.snap()['selection']
+            assert a.state()['selection'] == ['big.bin'], a.state()['selection']
             a.key(ord('C'), (17,))
             a.path(dst)
-            s0 = a.snap()
+            s0 = a.state()
             a.key(ord('V'), (17,))
             seen = 0
             t_end = time.monotonic() + 40
             while time.monotonic() < t_end:
-                s = a.snap()
+                s = a.state()
                 assert s['names'].count('big.bin') <= 1, f'doubled items: {s["names"]}'
                 # loud = the listing was opened again from scratch (loading state, placeholders, scroll and selection reset):
                 # the app counts those, so this does not depend on how fast the machine is
@@ -234,16 +234,16 @@ def inside():
                 if (dst / 'big.bin').exists() and not s['incoming'] and s['names'] == ['big.bin'] and not s['job']['active']:
                     break
                 time.sleep(.1)
-            s = a.snap()
+            s = a.state()
             assert s['names'] == ['big.bin'] and not s['incoming'], f'after the copy: {s["names"]} {s["incoming"]}'
             print(f'  copy into the open folder: {seen} samples, no doubled item, final {s["names"]}', flush=True)
 
     def gone(a, d, name):
-        s0 = a.snap()
+        s0 = a.state()
         os.chdir(WORK)                       # the test's own working folder must not hold it
         shutil.rmtree(d)
         t0 = time.monotonic()
-        a.until('the deleted folder did not show its state', lambda: a.snap()['state'] == 2, 5)
+        a.until('the deleted folder did not show its state', lambda: a.state()['state'] == 2, 5)
         print(f'  open folder deleted: unreadable state after {time.monotonic() - t0:.2f} s', flush=True)
         assert not d.exists(), 'the watch kept the deleted folder alive'
         shot(a, name)
@@ -257,7 +257,7 @@ def inside():
             n = len(frames(a))
             if n != last_n: last_n, quiet_since = n, time.monotonic()
             time.sleep(.1)
-        ev0 = a.snap()['watch_events']   # the picture request itself draws frames: take the start after it
+        ev0 = a.state()['watch_events']   # the picture request itself draws frames: take the start after it
         time.sleep(1.0)
         n1 = len(frames(a)); c0 = cycles(a.proc.pid); t0 = time.monotonic()
         while time.monotonic() - t0 < 8:   # other folders change while this one stays open
@@ -266,9 +266,9 @@ def inside():
         dt = time.monotonic() - t0
         c = (cycles(a.proc.pid) - c0) / core_hz()   # seconds of one core
         late = len(frames(a)) - n1
-        print(f'  idle: {c * 1000:.1f} ms CPU in {dt:.1f} s = {100 * c / dt:.3f} % of one core, {late} frames, {a.snap()["watch_events"] - ev0} settled changes', flush=True)
+        print(f'  idle: {c * 1000:.1f} ms CPU in {dt:.1f} s = {100 * c / dt:.3f} % of one core, {late} frames, {a.state()["watch_events"] - ev0} settled changes', flush=True)
         assert c / dt < .0015, f'{100 * c / dt:.3f} % of a core while idle'
-        assert a.snap()['watch_events'] == ev0, 'the watch fired while nothing changed in the open folder'   # frames are only printed: the desktop itself can draw a few
+        assert a.state()['watch_events'] == ev0, 'the watch fired while nothing changed in the open folder'   # frames are only printed: the desktop itself can draw a few
 
     def root(letter):
         return letter + ':' + chr(92)
@@ -298,20 +298,20 @@ def inside():
         first (the watch is closed before the request), and a refused eject must follow the folder again."""
         def fn(a, d, name):
             letter, log, hold = ENV['letter'], ENV['log'], ENV['hold']
-            s = a.snap()
+            s = a.state()
             assert s['watch'] == 1, 'no watch on the open folder'
             row = [x for x in s['drives'] if x['root'] == root(letter)]
             assert row and row[0]['eject'][2] > 0, f'no eject button: {s["drives"]}'
             a.click(*center(row[0]['eject']))
-            a.until('the watch stayed open while the eject was asked', lambda: a.snap()['watch'] == 0, 4)
+            a.until('the watch stayed open while the eject was asked', lambda: a.state()['watch'] == 0, 4)
             print('  eject asked: the folder watch is closed', flush=True)
             hold.unlink()
             if ok:
-                a.until('the window did not leave the ejected drive', lambda: not a.snap()['path'].upper().startswith(f'{letter}:'), 6)
+                a.until('the window did not leave the ejected drive', lambda: not a.state()['path'].upper().startswith(f'{letter}:'), 6)
                 assert log.read_text().split() == [root(letter)], log.read_text()
-                assert a.snap()['watch'] == 1, 'no watch on the folder shown after the eject'
+                assert a.state()['watch'] == 1, 'no watch on the folder shown after the eject'
             else:
-                a.until('a refused eject did not bring the watch back', lambda: a.snap()['watch'] == 1, 6)
+                a.until('a refused eject did not bring the watch back', lambda: a.state()['watch'] == 1, 6)
                 (d / 'after refusal.txt').write_text('x')
                 wait_name(a, 'after refusal.txt')
                 print('  eject refused: the folder is followed again', flush=True)
@@ -336,7 +336,7 @@ def inside():
     def sizes_rule(a, d, name):
         """Omid's rule: sizes are measured on entry. A subfolder that appears is measured; the others are not measured again."""
         def size_of(n):
-            for e in a.snap()['sizes']:
+            for e in a.state()['sizes']:
                 if e[0] == n: return e
         a.until('the first sizes never arrived', lambda: size_of('old')[1] == 1, 8)
         before = size_of('old')[2]

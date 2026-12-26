@@ -27,7 +27,7 @@ def resize(a, width, height=720):
 
 
 def width_of(a):
-    s = a.snap()
+    s = a.state()
     return round(s['content_w'] + s['sidebar_px'], 1)
 
 
@@ -35,7 +35,7 @@ def settled(a, seconds=3):
     """Wait until the sidebar is at rest (docked or gone) and return the state."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        s = a.snap()
+        s = a.state()
         if s['docked'] or s['narrow']:
             return s
         time.sleep(.03)
@@ -90,36 +90,36 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def width_drag(a):
-        s = a.snap()
+        s = a.state()
         assert s['sidebar_px'] == 240 and s['sidebar_w'] == 240, f'Start width {s["sidebar_px"]}/{s["sidebar_w"]}'
         drag(a, 240, 300)
-        s = a.snap()
+        s = a.state()
         assert 295 <= s['sidebar_px'] <= 305 and s['sidebar_w'] == s['sidebar_px'], f'Dragged to 300: {s["sidebar_px"]}/{s["sidebar_w"]}'
         drag(a, s['sidebar_px'], 40)
-        assert a.snap()['sidebar_px'] == 180, 'Below 180 stops at 180'
+        assert a.state()['sidebar_px'] == 180, 'Below 180 stops at 180'
         drag(a, 180, 900)
-        s = a.snap()
+        s = a.state()
         assert s['sidebar_px'] == 400 and s['sidebar_w'] == 400, 'Above 400 stops at 400'
         assert s['content_w'] == 1080 - 400, f'The content takes the rest: {s["content_w"]}'
         assert saved_width() == 400, 'The width is saved'
 
     def width_restart(a):
-        s = a.snap()   # a new process: it read what the first one saved on exit
+        s = a.state()   # a new process: it read what the first one saved on exit
         assert s['sidebar_w'] == 400 and s['sidebar_px'] == 400, f'The saved width comes back after a restart: {s["sidebar_w"]}'
 
     def width_reset(a):
-        assert a.snap()['sidebar_px'] == 400, 'Start at the saved 400'
+        assert a.state()['sidebar_px'] == 400, 'Start at the saved 400'
         for _ in range(2):   # a double click on the line
             a.msg(0x200, 0, a.point(400, 300)); time.sleep(.03)
             a.msg(0x201, 1, a.point(400, 300)); time.sleep(.03)
             a.msg(0x202, 0, a.point(400, 300)); time.sleep(.05)
         time.sleep(.2)
-        s = a.snap()
+        s = a.state()
         assert s['sidebar_w'] == 240 and s['sidebar_px'] == 240, f'Double click resets: {s["sidebar_px"]}/{s["sidebar_w"]}'
         assert saved_width() == 240
 
     def content_minimum(a):
-        s = a.snap()
+        s = a.state()
         assert s['sidebar_w'] == 400, 'Saved 400'
         resize(a, 700)
         s = settled(a)
@@ -131,15 +131,15 @@ def inside():
 
     def content_side_drag(a):
         """The content-side half of the strip in Details view resizes, it does not start the rubber band."""
-        s = a.snap()
+        s = a.state()
         assert s['sidebar_px'] == 240 and s['zoom'] >= 0, 'Start width 240'
         a.msg(0x200, 0, a.point(241, 400)); time.sleep(.05)
         a.msg(0x201, 1, a.point(241, 400)); time.sleep(.05)
         for i in range(1, 9):
             a.msg(0x200, 1, a.point(241 + 59 * i / 8, 400)); time.sleep(.03)
-            assert not a.snap()['band'], 'The press on the strip started the band'
+            assert not a.state()['band'], 'The press on the strip started the band'
         a.msg(0x202, 0, a.point(300, 400)); time.sleep(.15)
-        s = a.snap()
+        s = a.state()
         assert 295 <= s['sidebar_px'] <= 305 and not s['band'], f'Dragged to 300 from the content side: {s["sidebar_px"]}, band {s["band"]}'
 
     def click_keeps_saved(a):
@@ -151,7 +151,7 @@ def inside():
         a.msg(0x200, 0, a.point(x, 300)); time.sleep(.05)
         a.msg(0x201, 1, a.point(x, 300)); time.sleep(.1)
         a.msg(0x202, 0, a.point(x, 300)); time.sleep(.2)
-        assert a.snap()['sidebar_w'] == 400, 'The saved width stays 400 after a click'
+        assert a.state()['sidebar_w'] == 400, 'The saved width stays 400 after a click'
         time.sleep(.6)   # the writer runs 300 ms after a change
         assert saved_width() == 400, 'A click on the divider never changes the saved width'
 
@@ -189,13 +189,13 @@ def inside():
 
     def slide_slow(a):
         """Slowed to 1.5 s: monotonic, the narrow chrome only at the end, a crossing back in the middle turns round from where it is."""
-        a.snap()
+        a.state()
         time.sleep(.3)
         resize(a, 640)
         seen = []
         end = time.monotonic() + 3
         while time.monotonic() < end:
-            s = a.snap()
+            s = a.state()
             seen.append((s['sidebar_px'], s['narrow'], s['content_w']))
             if s['narrow']:
                 break
@@ -208,25 +208,25 @@ def inside():
         resize(a, 900)
         time.sleep(.5)
         resize(a, 640)
-        s0 = a.snap()['sidebar_px']
+        s0 = a.state()['sidebar_px']
         time.sleep(.45)
-        s1 = a.snap()
+        s1 = a.state()
         assert 0 < s1['sidebar_px'] < s0 or s1['narrow'], f'Turned round from where it was: {s0} -> {s1["sidebar_px"]}'
         resize(a, 900)
         time.sleep(.2)
-        s2 = a.snap()
+        s2 = a.state()
         assert s2['sidebar_px'] >= s1['sidebar_px'] - 1 or s1['narrow'], f'Reversal jumped: {s1["sidebar_px"]} -> {s2["sidebar_px"]}'
         s3 = settled(a, 4)
         assert s3['docked'] and s3['sidebar_px'] == 240, 'Back at rest, docked'
 
     def snap_jump(a):
         """Win+Left: one big jump from 1080 to 540. The content never goes under 440 on the way."""
-        a.snap()
+        a.state()
         resize(a, 540)
         seen = []
         end = time.monotonic() + 3
         while time.monotonic() < end:
-            s = a.snap()
+            s = a.state()
             seen.append(s['content_w'])
             if s['narrow']:
                 break
@@ -234,18 +234,18 @@ def inside():
         assert seen[-1] <= 540 and min(seen) >= 440, f'Snap jump: {seen}'
 
     def instant(a):
-        a.snap()
+        a.state()
         resize(a, 600)
         time.sleep(.08)
-        s = a.snap()
+        s = a.state()
         assert s['narrow'] and s['sidebar_px'] == 0, f'Animations off: out at once, got {s["sidebar_px"]}'
         resize(a, 900)
         time.sleep(.08)
-        s = a.snap()
+        s = a.state()
         assert s['docked'] and s['sidebar_px'] == 240, f'Animations off: in at once, got {s["sidebar_px"]}'
 
     def tiny(a):
-        s = a.snap()
+        s = a.state()
         assert s['narrow'] and s['sidebar_px'] == 0, 'Narrow at start'
         a.click(24, 23); time.sleep(.5)
         assert a.snap('tiny-sheet')['overlay'], 'The sheet opens in a 360 x 280 window'
@@ -267,7 +267,7 @@ def inside():
             f.unlink(missing_ok=True)
         def run(a):
             """The slide slowed to 1.5 s, one picture in twelve: out from 1080 to 600 wide, or in from 600 to 1080."""
-            a.snap()
+            a.state()
             time.sleep(.3)
             if inward:
                 resize(a, 600); settled(a, 4); time.sleep(.3)

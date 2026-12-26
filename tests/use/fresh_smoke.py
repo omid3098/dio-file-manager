@@ -14,7 +14,7 @@ def mine(g):
     return {k[-60:]: v[1] for k, v in g.items() if 'fresh-trail' in k}
 
 def groups(a):
-    s = a.snap()
+    s = a.state()
     return s, {g[0]: g for g in s['fresh']}
 
 def wait_group(a, folder, count, seconds=12):
@@ -33,7 +33,7 @@ def main():
     os.environ['DFM_TEST_FRESH_ONLY'] = str(SB)   # watch the sandbox only: other programs on E:\w would join the groups
     a = base.App('fresh', SB, 'list', 'dark', extra=('--loc', 'fresh', '--zoom', '0'))
     try:
-        s = a.snap()
+        s = a.state()
         assert s['loc'] == 5 and s['fresh_running'] == 1, s['loc']
         t0 = time.monotonic()
         burst = SB / 'burst'; burst.mkdir()

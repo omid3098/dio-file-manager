@@ -60,31 +60,31 @@ def inside():
         print(json.dumps(results[-1], ensure_ascii=False), flush=True)
 
     def taken(a, what, nth):
-        a.until(f'The {what} did not take the keyboard the {nth} time', lambda: a.snap()['typing'], seconds=3)
+        a.until(f'The {what} did not take the keyboard the {nth} time', lambda: a.state()['typing'], seconds=3)
         time.sleep(.3)   # a name box selects its text on its second frame
 
     def left(a, what):
-        a.until(f'Esc or Enter did not close the {what}', lambda: not a.snap()['act'] & 1)
+        a.until(f'Esc or Enter did not close the {what}', lambda: not a.state()['act'] & 1)
 
     def rename(a):
         a.cell(0)
-        assert a.snap()['selection'] == ['a.txt'], 'Select a.txt'
+        assert a.state()['selection'] == ['a.txt'], 'Select a.txt'
         a.key(F2)
-        a.until('Rename did not open', lambda: a.snap()['act'] & 1)
+        a.until('Rename did not open', lambda: a.state()['act'] & 1)
         taken(a, 'rename box', 'first')
         a.key(ESC)
         left(a, 'rename box')
         a.key(F2)   # the same window, at once: the second box
-        a.until('Rename did not open the second time', lambda: a.snap()['act'] & 1)
+        a.until('Rename did not open the second time', lambda: a.state()['act'] & 1)
         taken(a, 'rename box', 'second')
         typed(a, SALAM)
         a.snap('rename-second')
         a.key(ENTER)
         a.until('The second rename box did not rename', lambda: (BOX / f'{SALAM}.txt').exists())
         left(a, 'rename box')
-        a.until('The new name is not selected', lambda: a.snap()['selection'] == [f'{SALAM}.txt'])
+        a.until('The new name is not selected', lambda: a.state()['selection'] == [f'{SALAM}.txt'])
         a.key(F2)   # after Enter: a third box
-        a.until('Rename did not open the third time', lambda: a.snap()['act'] & 1)
+        a.until('Rename did not open the third time', lambda: a.state()['act'] & 1)
         taken(a, 'rename box', 'third')
         typed(a, 'zz')
         a.key(ENTER)
@@ -92,12 +92,12 @@ def inside():
 
     def new_folder(a):
         a.key(ord('N'), (CTRL, SHIFT))
-        a.until('New folder did not open', lambda: a.snap()['act'] & 1)
+        a.until('New folder did not open', lambda: a.state()['act'] & 1)
         taken(a, 'new-folder box', 'first')
         a.key(ESC)
         left(a, 'new-folder box')
         a.key(ord('N'), (CTRL, SHIFT))
-        a.until('New folder did not open the second time', lambda: a.snap()['act'] & 1)
+        a.until('New folder did not open the second time', lambda: a.state()['act'] & 1)
         taken(a, 'new-folder box', 'second')
         typed(a, SALAM)
         a.snap('new-folder-second')
@@ -105,7 +105,7 @@ def inside():
         a.until('The second new-folder box did not make its folder', lambda: (BOX / SALAM).is_dir())
         left(a, 'new-folder box')
         a.key(ord('N'), (CTRL, SHIFT))
-        a.until('New folder did not open the third time', lambda: a.snap()['act'] & 1)
+        a.until('New folder did not open the third time', lambda: a.state()['act'] & 1)
         taken(a, 'new-folder box', 'third')
         typed(a, 'zz')
         a.key(ENTER)
@@ -115,7 +115,7 @@ def inside():
         a.key(ord('L'), (CTRL,))
         taken(a, 'address bar', 'first')
         a.key(ESC)
-        a.until('Esc did not leave the address bar', lambda: not a.snap()['typing'])
+        a.until('Esc did not leave the address bar', lambda: not a.state()['typing'])
         a.key(ord('L'), (CTRL,))
         taken(a, 'address bar', 'second')
         a.key(ord('A'), (CTRL,))
@@ -128,13 +128,13 @@ def inside():
         a.key(ord('F'), (CTRL,))
         taken(a, 'search box', 'first')
         a.key(ESC)
-        a.until('Esc did not leave search', lambda: not a.snap()['search'])
+        a.until('Esc did not leave search', lambda: not a.state()['search'])
         a.key(ord('F'), (CTRL,))
         taken(a, 'search box', 'second')
         typed(a, 'a')
-        a.until('The second search did not take the letter', lambda: a.snap()['query'] == 'a')
+        a.until('The second search did not take the letter', lambda: a.state()['query'] == 'a')
         a.key(ESC)
-        a.until('Esc did not leave search', lambda: not a.snap()['search'])
+        a.until('Esc did not leave search', lambda: not a.state()['search'])
 
     for name, fn in (('rename', rename), ('new-folder', new_folder), ('address', address), ('search', search)):
         check(name, fn)

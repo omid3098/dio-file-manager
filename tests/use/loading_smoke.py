@@ -25,7 +25,7 @@ FA = 'گزارش_نهایی_سالانه_گزارش_نهایی_سالانه_گز
 class Slow(base.App):
     """An app that does not wait for its listing, so the placeholders can be looked at while it runs."""
     def wait_ready(self):
-        return self.snap()
+        return self.state()
 
 
 def frames(a):
@@ -89,19 +89,19 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def slow(a, name):
-        a.until('no placeholders after 200 ms of a running listing', lambda: a.snap()['skel'] > 0, 6)
-        s = a.snap()
+        a.until('no placeholders after 200 ms of a running listing', lambda: a.state()['skel'] > 0, 6)
+        s = a.state()
         assert s['state'] == 0 and s['count'] == 0, f'The listing was already done: {s["state"]} {s["count"]}'
         shot(a, name)
         ink = ink_below(a)
         assert ink > 800, f'The placeholders do not reach the lower half of the pane: {ink} pixels there'
-        a.until('the listing never finished', lambda: a.snap()['state'] != 0, 12)
-        s = a.snap()
+        a.until('the listing never finished', lambda: a.state()['state'] != 0, 12)
+        s = a.state()
         assert s['listed'] == 27, f'Items after loading: {s["listed"]}'
         time.sleep(.5)
-        n = a.snap()['skel']
+        n = a.state()['skel']
         time.sleep(.6)
-        assert a.snap()['skel'] == n, 'Placeholders were still drawn after the items arrived'
+        assert a.state()['skel'] == n, 'Placeholders were still drawn after the items arrived'
         shot(a, name + '-done')
         idle(a)
 
@@ -113,32 +113,32 @@ def inside():
         assert not late, f'{len(late)} frames drawn while idle after loading'
 
     def quick(a, name):
-        s = a.snap()
-        a.until('listing never finished', lambda: a.snap()['state'] != 0, 6)
-        assert a.snap()['skel'] == 0, 'A quick listing drew placeholders'
+        s = a.state()
+        a.until('listing never finished', lambda: a.state()['state'] != 0, 6)
+        assert a.state()['skel'] == 0, 'A quick listing drew placeholders'
         shot(a, name)
 
     def still(a, name):
         """Animations off: the shapes stay on screen and do not move, and no frame is drawn faster than the 20 ms wake."""
-        a.until('no placeholders', lambda: a.snap()['skel'] > 0, 6)
+        a.until('no placeholders', lambda: a.state()['skel'] > 0, 6)
         shot(a, name)
-        a.until('the listing never finished', lambda: a.snap()['state'] != 0, 12)
+        a.until('the listing never finished', lambda: a.state()['state'] != 0, 12)
         idle(a)
 
     def denied_page(a, name):
-        a.until('no failed state', lambda: a.snap()['state'] == 2, 6)
-        s = a.snap()
+        a.until('no failed state', lambda: a.state()['state'] == 2, 6)
+        s = a.state()
         shot(a, name)
         assert s['skel'] == 0, 'Placeholders drawn for a failed listing'
 
     def try_again(a, name):
         """The button under the reason asks for the listing again (what F5 does): the listing runs, placeholders show, and it fails again."""
-        a.until('no failed state', lambda: a.snap()['state'] == 2, 8)
+        a.until('no failed state', lambda: a.state()['state'] == 2, 8)
         shot(a, name)
         a.click(760, 519)   # the button's place at 1280x800 (see the picture)
-        a.until('Try Again did not ask for the listing again', lambda: a.snap()['state'] == 0, 3)
-        a.until('no placeholders in the second listing', lambda: a.snap()['skel'] > 0, 6)
-        a.until('the second listing never failed', lambda: a.snap()['state'] == 2, 8)
+        a.until('Try Again did not ask for the listing again', lambda: a.state()['state'] == 0, 3)
+        a.until('no placeholders in the second listing', lambda: a.state()['skel'] > 0, 6)
+        a.until('the second listing never failed', lambda: a.state()['state'] == 2, 8)
 
     big = WORK / 'big'
     if not big.exists():
@@ -148,23 +148,23 @@ def inside():
     persian = WORK / (FA + '_' + FA)   # a long Persian folder name that cannot be read (its own owner is denied List Folder)
 
     def listing_big(a, name):
-        a.until('listing never finished', lambda: a.snap()['state'] != 0, 10)
-        s = a.snap()
+        a.until('listing never finished', lambda: a.state()['state'] != 0, 10)
+        s = a.state()
         assert s['listed'] == 5200, f'Items: {s["listed"]}'
         print(f'  5200 files: placeholder frames drawn {s["skel"]}', flush=True)
         shot(a, name)
         idle(a)
 
     def no_results(a, name):
-        a.until('listing never finished', lambda: a.snap()['state'] != 0, 6)
+        a.until('listing never finished', lambda: a.state()['state'] != 0, 6)
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         for ch in 'zzzzqq':
             a.msg(0x102, ord(ch))
             time.sleep(.05)
-        a.until('search shows no results', lambda: a.snap()['searching'] and a.snap()['count'] == 0 and a.snap()['search'], 8)
+        a.until('search shows no results', lambda: a.state()['searching'] and a.state()['count'] == 0 and a.state()['search'], 8)
         time.sleep(.8)
-        assert a.snap()['skel'] == 0, 'Placeholders drawn for a search with no results'
+        assert a.state()['skel'] == 0, 'Placeholders drawn for a search with no results'
         shot(a, name)
 
     d = {'DFM_TEST_LIST_DELAY_MS': '4000'}

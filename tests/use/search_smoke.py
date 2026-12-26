@@ -61,25 +61,25 @@ def inside():
 
     def searched(a, count):
         def done():
-            s = a.snap()
+            s = a.state()
             return s['searching'] and s['count'] == count
         a.until(f'Search did not show {count} results', done, seconds=8)
 
     def ctrl_f(a):
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'quarterly')
         searched(a, 2)
         s = a.snap('search-results')
         assert s['query'] == 'quarterly', f'Query is {s["query"]!r}'
         a.key(27)
-        a.until('Esc did not return to the folder', lambda: not a.snap()['search'])
+        a.until('Esc did not return to the folder', lambda: not a.state()['search'])
         s = a.wait_ready()
         assert not s['searching'] and s['count'] == 5, f'Folder not back: {s["count"]} items'
 
     def one_letter(a):
         typed(a, 'q')
-        a.until('A letter in the view did not open search', lambda: a.snap()['search'])
+        a.until('A letter in the view did not open search', lambda: a.state()['search'])
         time.sleep(1)
         s = a.snap('one-letter')
         assert s['query'] == 'q', f'Query is {s["query"]!r}, not one letter'
@@ -97,11 +97,11 @@ def inside():
         s = a.snap('menu-bg')
         assert s['ctx'] and s['selected'] == 0, 'No background menu below the grid rows'
         a.key(27)
-        a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+        a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
 
     def result_opens(a):
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'sub')
         searched(a, 1)
         x, y = a.cell_xy(0)
@@ -109,10 +109,10 @@ def inside():
         s = a.snap('result-menu')
         assert s['ctx'] and s['selected'] == 1, 'A result takes no item menu'
         a.key(27)
-        a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+        a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
         a.click(x, y)
         a.click(x, y)
-        a.until('Double click did not open the result', lambda: a.snap()['path'] == str(FIND / 'sub') and not a.snap()['searching'])
+        a.until('Double click did not open the result', lambda: (s := a.state())['path'] == str(FIND / 'sub') and not s['searching'])
 
     def menu_keys(a):
         a.cell(0)
@@ -120,18 +120,18 @@ def inside():
         a.rclick(x, y)
         assert a.snap('menu-keys-open')['ctx'], 'Item menu did not open'
         a.key(27)
-        a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+        a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
         a.rclick(x, y)
-        assert a.snap()['ctx'], 'Item menu did not open again'
+        assert a.state()['ctx'], 'Item menu did not open again'
         # Open, Open With, Cut, Copy, then Rename: the first Down lands on the first row.
         for _ in range(6):
             a.key(40)
         a.key(38)   # Up goes back one row: Rename again
         a.snap('menu-keys-down')
         a.key(13)
-        a.until('Down and Enter did not choose Rename', lambda: a.snap()['act'] & 1)
-        assert not a.snap()['ctx'], 'Menu stayed open after Enter'
-        assert a.snap()['cursor'] == 0, 'The grid cursor moved while the menu had the keys'
+        a.until('Down and Enter did not choose Rename', lambda: a.state()['act'] & 1)
+        assert not a.state()['ctx'], 'Menu stayed open after Enter'
+        assert a.state()['cursor'] == 0, 'The grid cursor moved while the menu had the keys'
         time.sleep(.5)
         a.snap('rename-popover')
 
@@ -140,11 +140,11 @@ def inside():
         s = a.snap('menu-list-item')
         assert s['ctx'] and s['selected'] == 1, 'List view: no item menu'
         a.key(27)
-        a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+        a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
         a.rclick(500, 560)   # empty space below the rows
         assert a.snap('menu-list-bg')['ctx'], 'List view: no background menu'
         a.key(27)
-        a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+        a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
         a.rclick(1070, 700)   # the bottom right corner: the menu must stay inside the window
         a.snap('menu-edge')
         a.key(27)
@@ -156,26 +156,26 @@ def inside():
         target = FIND / 'quarterly-root.txt'
         target.write_text('search trash check', encoding='utf-8')
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'quarterly')
         searched(a, 3)
         for i in range(3):
             a.cell(i)
-            if a.snap()['selection'] == [target.name]:
+            if a.state()['selection'] == [target.name]:
                 break
         else:
             raise AssertionError('Root search result missing')
         a.key(46)
         try:
             a.until('Search result was not trashed', lambda: not target.exists())
-            a.until('Trash action still running', lambda: not a.snap()['act'] & 2)
+            a.until('Trash action still running', lambda: not a.state()['act'] & 2)
             s = a.snap('search-after-trash')
             assert s['search'] and s['searching'] and s['query'] == 'quarterly', 'Trash left the search'
             assert s['count'] == 2, 'Trashed result still listed, or another result lost'
             time.sleep(.5)  # a new row at the deleted row's index is not a double click
             for i in range(2):
                 a.cell(i)
-                assert a.snap()['selection'] != [target.name], 'Deleted item still selectable'
+                assert a.state()['selection'] != [target.name], 'Deleted item still selectable'
         finally:
             if not target.exists():
                 a.key(ord('Z'), (17,))
@@ -183,7 +183,7 @@ def inside():
         searched(a, 3)
         assert target.read_text(encoding='utf-8') == 'search trash check'
         a.key(27)
-        a.until('Esc did not leave search', lambda: not a.snap()['searching'])
+        a.until('Esc did not leave search', lambda: not a.state()['searching'])
         s = a.wait_ready()
         assert s['count'] == 6, 'Folder listing stale after trash and Undo'
         assert s['skel'] == 0, 'Leaving search flashed placeholders for the refreshed folder'
@@ -192,7 +192,7 @@ def inside():
     # one with Latin digits, and sub/readme.md. The Persian-layout letters are the standard Windows Persian layout.
     def open_search(a):
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
 
     def found(a, text, names, label):
         a.key(ord('A'), (17,))
@@ -201,7 +201,7 @@ def inside():
 
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            s = a.snap()
+            s = a.state()
             if s['searching'] and s['query'] == text and s['count'] == len(want):
                 time.sleep(.6)   # nothing more may arrive after the result
                 s = a.snap(label)
@@ -235,7 +235,7 @@ def inside():
     def arabic_letters(a):
         open_search(a)
         found(a, 'کیان', ['x'], 'kb-arabic-from-persian')
-        s = a.snap()
+        s = a.state()
         assert not s['chip'], 'The pill showed for a result the typed text found'
         found(a, 'كيان', ['x'], 'kb-persian-from-arabic')
 
@@ -248,7 +248,7 @@ def inside():
         open_search(a)
         found(a, 'zzqx', [], 'kb-nothing')
         found(a, 'ژژژ', [], 'kb-nothing-persian')
-        assert not a.snap()['chip'], 'A pill with no result'
+        assert not a.state()['chip'], 'A pill with no result'
 
     def centre(r):
         assert r[2] > 0 and r[3] > 0, f'Not laid out: {r}'
@@ -259,7 +259,7 @@ def inside():
         s = found(a, 'sghl', ['x'], 'kb-x-before')
         assert s['chip'], 'No pill to click'
         a.click(*centre(s['chip_x']))
-        a.until('The x did not take the pill away', lambda: not a.snap()['chip'])
+        a.until('The x did not take the pill away', lambda: not a.state()['chip'])
         time.sleep(1.5)
         s = a.snap('kb-x-after')
         assert s['query'] == 'sghl' and s['count'] == 0, f'After the x: {s["count"]} results, wanted none (the typed text only)'
@@ -269,16 +269,16 @@ def inside():
         found(a, 'sghl', ['x'], 'kb-row-before')
 
         def close_menu():
-            if a.snap()['popups']:
+            if a.state()['popups']:
                 a.key(27)
-                a.until('The main menu did not close', lambda: not a.snap()['popups'])
+                a.until('The main menu did not close', lambda: not a.state()['popups'])
 
         def toggle(expected, message):
             def click_row(flaps0):
-                a.click(*centre(a.snap()['menu_button']))
+                a.click(*centre(a.state()['menu_button']))
 
                 def row_ready():
-                    s = a.snap()
+                    s = a.state()
                     if a.flaps != flaps0:
                         raise base.FlapInterrupted('Window minimized while opening the main menu')
                     x, y, w, h = s['kb_item']
@@ -292,7 +292,7 @@ def inside():
                 a.click(*centre(s['kb_item']))
 
                 def matched():
-                    s = a.snap()
+                    s = a.state()
                     return s['count'] == expected and bool(s['chip']) == bool(expected)
 
                 a.until(message, matched, seconds=8)
@@ -313,13 +313,13 @@ def inside():
         s = a.snap('kb-starred-open')
         assert s['loc'] == 2 and s['count'] == 1, f'Starred did not open: {s["loc"]}, {s["count"]}'
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'sghl')
-        a.until('Starred did not filter', lambda: a.snap()['query'] == 'sghl' and a.snap()['count'] == 1 and a.snap()['chip'], seconds=8)
+        a.until('Starred did not filter', lambda: (s := a.state())['query'] == 'sghl' and s['count'] == 1 and s['chip'], seconds=8)
         a.snap('kb-starred-shown')
-        s = a.snap()
+        s = a.state()
         a.click(*centre(s['chip_x']))
-        a.until('The x did not filter Starred by the typed text only', lambda: a.snap()['count'] == 0 and not a.snap()['chip'], seconds=8)
+        a.until('The x did not filter Starred by the typed text only', lambda: (s := a.state())['count'] == 0 and not s['chip'], seconds=8)
 
     kb = ('سلام.txt', 'می‌خواهم.txt', 'كيان.pdf', 'report-123.txt')
     check('9-kb-english-keys-persian-name', english_keys_persian_name, extra=kb)

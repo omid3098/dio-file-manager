@@ -105,7 +105,7 @@ def activate_other(a):
     assert other, C.get_last_error()
     helpers.append(other)
     U.SetActiveWindow(other)
-    a.until('Window did not become inactive', lambda: a.snap()['chrome']['active'] == 0)
+    a.until('Window did not become inactive', lambda: a.state()['chrome']['active'] == 0)
     return other
 
 
@@ -138,7 +138,7 @@ def inside():
 
     def bottom_bar(a):
         """The bottom bar's controls left to right: Back, Forward, view options (empty when there is no bar)."""
-        c = a.snap()['chrome']
+        c = a.state()['chrome']
         h = (c['client'][3] - c['client'][1]) / c['scale']
         return sorted((r for r in c['nodrag'] if r[1] >= h - 46 and r[1] > 46 and r[2] <= 72), key=lambda r: r[0])
 
@@ -147,7 +147,7 @@ def inside():
         U.SetWindowPos(a.hwnd, None, 40, 40, cw + 16, ch + 38, 0x14)
         for _ in range(40):
             time.sleep(.1)
-            s = a.snap()
+            s = a.state()
             c = s['chrome']
             got = ((c['client'][2] - c['client'][0]) / c['scale'], (c['client'][3] - c['client'][1]) / c['scale'])
             if abs(got[0] - cw) <= 1 and abs(got[1] - ch) <= 1:
@@ -158,7 +158,7 @@ def inside():
         raise AssertionError(f'Could not size the client to {cw}x{ch}: {got}')
 
     def ends_with(a, folder):
-        return a.snap()['path'].rstrip('\\').endswith(folder)
+        return a.state()['path'].rstrip('\\').endswith(folder)
 
     def history_clicks(a, tag):
         """Back and Forward in the bottom bar take real clicks: Back leaves folder B for A, Forward returns."""
@@ -167,7 +167,7 @@ def inside():
         assert len(bar) == 3, f'{tag}: bottom bar {bar}'
         back, fwd = bar[0], bar[1]
         assert back[2] >= 28 and fwd[2] >= 28, f'{tag}: Back or Forward has no hit area {back} {fwd}'
-        assert ends_with(a, 'B'), a.snap()['path']
+        assert ends_with(a, 'B'), a.state()['path']
         a.click(*g.mid(back))
         a.until(f'{tag}: Back did not leave folder B', lambda: ends_with(a, 'A'))
         a.click(*g.mid(fwd))
@@ -222,7 +222,7 @@ def inside():
         # is never started here: it moves the real pointer, even from a hidden desktop.
         assert send(a, WM_NCHITTEST, 0, lp(sx, sy)) == HTCAPTION, 'Empty header space is not the caption'
         r0 = W.RECT(); U.GetWindowRect(a.hwnd, C.byref(r0))
-        before = a.snap()['chrome']['window']
+        before = a.state()['chrome']['window']
         assert not moving(), 'A system move or size loop is running before the check moved anything'
         send(a, WM_ENTERSIZEMOVE)   # what the loop tells the window; the app only notes it
         try:
@@ -234,7 +234,7 @@ def inside():
             send(a, WM_EXITSIZEMOVE)
         r1 = W.RECT(); U.GetWindowRect(a.hwnd, C.byref(r1))
         assert r1.left == r0.left + 60 and r1.top == r0.top, f'The window did not move: {r0.left},{r0.top} -> {r1.left},{r1.top}'
-        after = a.snap()['chrome']['window']
+        after = a.state()['chrome']['window']
         assert after[0] == before[0] + 60 and after[1] == before[1], f'The app did not follow the move: {before} -> {after}'
         assert not moving(), 'A system move loop is running after the move'
 
@@ -319,7 +319,7 @@ def inside():
                         got = pixel(a, x * s['chrome']['scale'], y)
                         assert near(got, want, 1), f'{theme} {state}: pixel ({x},{y}) is {got}, want {want}'
                 if state == 'inactive':
-                    dimmed = a.snap()
+                    dimmed = a.state()
                     # DWM border colour: no Windows grey.
                     # DWM cannot read the border colour back (E_INVALIDARG), so the app reports what it handed to Windows
                     # and whether Windows accepted it: no Windows grey.
@@ -399,7 +399,7 @@ def inside():
                 for _ in range(40):
                     U.SetWindowPos(a.hwnd, None, 40, 40, int(cw * (s['chrome']['scale'] if s else 1)) + 16, 608, 0x14)
                     time.sleep(.1)
-                    s = a.snap()
+                    s = a.state()
                     c = s['chrome']
                     got = (c['client'][2] - c['client'][0]) / c['scale']
                     if abs(got - cw) <= 1:
@@ -511,7 +511,7 @@ def inside():
             a.key(ord('C'), (17,))
             a.path(dst)
             a.key(ord('V'), (17,))
-            a.until('The copy did not start', lambda: a.snap()['jobs'], seconds=20)
+            a.until('The copy did not start', lambda: a.state()['jobs'], seconds=20)
             fixture = Path(a.folder)
             a.path(fixture / 'A')
             a.path(fixture / 'B')
@@ -521,8 +521,8 @@ def inside():
             if os.environ.get('DFM_CHROME_PICTURES'):
                 shutil.copyfile(str(a.base) + '.png', Path(os.environ['DFM_CHROME_PICTURES']) / f'{theme}-360-with-copy-running.png')
             history_clicks(a, '360 px with a copy running')
-            assert a.snap()['jobs'], 'The copy ended before the clicks were done'
-            c = a.snap()['chrome']
+            assert a.state()['jobs'], 'The copy ended before the clicks were done'
+            c = a.state()['chrome']
             btn = c['buttons']
             hdr = sorted((r for r in c['nodrag'] if r[1] < 46 and r[2] > 0), key=lambda r: r[0])
             for r in hdr:
@@ -541,10 +541,10 @@ def inside():
             mr = min(header) if cw >= 683 else header[-1]
             a.click(*g.mid(mr))
             time.sleep(.6)
-            before = a.snap()['hidden']
+            before = a.state()['hidden']
 
             def visible():
-                s = a.snap()
+                s = a.state()
                 row, view = s['menu_row'], s['menu_view']
                 return view[3] > 0 and row[3] > 0 and row[1] >= view[1] - 0.5 and row[1] + row[3] <= view[1] + view[3] + 0.5
 
@@ -552,7 +552,7 @@ def inside():
                 a.key(key)
                 a.until(f'{cw} px: the highlighted row is off screen after {what}', visible)
             if cw == 683:
-                view = a.snap()['menu_view']
+                view = a.state()['menu_view']
                 assert view[3] == 0, 'The menu view is only reported for a highlighted row'
             step(0x26, 'Up from the top (to the last row)')
             a.snap(f'menu-last-row-highlighted-{cw}')
@@ -573,9 +573,9 @@ def inside():
             hidden_row = 3 + (cw >= 683)
             for n in range(5):  # Wrap from the bottom, including Show App Icons.
                 step(0x26, f'Up {n + 1} on a freshly opened menu')
-            assert a.snap()['menu_index'] == hidden_row
+            assert a.state()['menu_index'] == hidden_row
             a.key(13)
-            a.until(f'{cw} px: Enter did not pick Show Hidden Files', lambda: a.snap()['hidden'] != before)
+            a.until(f'{cw} px: Enter did not pick Show Hidden Files', lambda: a.state()['hidden'] != before)
 
     def client_h(s):
         c = s['chrome']
@@ -597,7 +597,7 @@ def inside():
 
         def open_menu():
             a.click(*g.mid(bar[2]))
-            a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+            a.until('View options did not open', lambda: a.state()['popups'] >= 1)
             time.sleep(.5)
         open_menu()
         s = a.snap()
@@ -607,7 +607,7 @@ def inside():
         seen = set()
 
         def collect():
-            s = a.snap()
+            s = a.state()
             seen.update(i for i, r in enumerate(s['menu_rows']) if row_visible(s, r))
         collect()
         a.msg(0x200, 0, a.point(200, 120))
@@ -625,19 +625,19 @@ def inside():
             a.msg(0x20A, 120 << 16)
             time.sleep(.12)
             collect()
-        assert seen == set(range(6)), f'Wheel scrolling reached rows {sorted(seen)} of 0-5: {a.snap()["menu_rows"]}'
+        assert seen == set(range(6)), f'Wheel scrolling reached rows {sorted(seen)} of 0-5: {a.state()["menu_rows"]}'
         a.key(0x1B)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
+        a.until('View options did not close', lambda: a.state()['popups'] == 0)
         open_menu()
         want = 5
 
         def on_screen():
-            s = a.snap()
+            s = a.state()
             return s['menu_index'] == want and row_visible(s, s['menu_row'])
 
         def step(key, what):
             a.key(key)
-            a.until(f'keyboard {what}: highlighted row {want} is not on screen: {a.snap()["menu_index"]} {a.snap()["menu_row"]} in {a.snap()["menu_scroll"]}', on_screen)
+            a.until(f'keyboard {what}: highlighted row {want} is not on screen: {a.state()["menu_index"]} {a.state()["menu_row"]} in {a.state()["menu_scroll"]}', on_screen)
         step(0x26, 'Up from the top (to the last row)')
         for n in range(5):
             want -= 1
@@ -652,7 +652,7 @@ def inside():
         set_client(a, 360, 280)
         for folder, what in ((fixture / 'A', 'empty'), (fixture, 'full')):
             a.path(folder)
-            a.until(f'{what} folder not shown', lambda: ends_with(a, folder.name) and (a.snap()['listed'] == 0) == (what == 'empty'))
+            a.until(f'{what} folder not shown', lambda: ends_with(a, folder.name) and (a.state()['listed'] == 0) == (what == 'empty'))
             time.sleep(.4)
             s = a.snap()
             h = client_h(s)
@@ -675,12 +675,12 @@ def inside():
         btn = g.c['buttons']
         assert all(r[0] + r[2] <= btn[0][0] + 0.5 for r in hdr), f'header controls reach the window buttons {hdr} {btn}'
         a.click(*g.mid(search))
-        a.until('Search did not open from the header at 360 px', lambda: a.snap()['search'] == 1)
+        a.until('Search did not open from the header at 360 px', lambda: a.state()['search'] == 1)
         a.key(0x1B)
         a.click(*g.mid(hdr[3]))
-        a.until('The main menu did not open', lambda: a.snap()['popups'] >= 1)
+        a.until('The main menu did not open', lambda: a.state()['popups'] >= 1)
         time.sleep(.4)
-        assert len(a.snap()['menu_rows']) == 8, f"The 360 px main menu should hold Show App Icons and Check for Updates: {a.snap()['menu_rows']}"
+        assert len(a.state()['menu_rows']) == 8, f"The 360 px main menu should hold Show App Icons and Check for Updates: {a.state()['menu_rows']}"
 
     def menu_switch(a, theme):
         """The main menu holds the default file manager switch inside the window, in the sidebar (1280 px) and in the narrow header menu (360 px)."""
@@ -689,9 +689,9 @@ def inside():
             g = Geo(a)
             header = [r for r in g.c['nodrag'] if r[1] < 46 and r[2] > 0]
             a.click(*g.mid(min(header) if cw >= 683 else header[-1]))
-            a.until(f'{cw} px: the main menu did not open', lambda: a.snap()['popups'] >= 1)
+            a.until(f'{cw} px: the main menu did not open', lambda: a.state()['popups'] >= 1)
             time.sleep(.5)
-            s = a.snap()
+            s = a.state()
             item = s['dfm_item']
             assert item[2] > 0 and item[3] > 0, f'{cw} px: the default file manager switch is not in the menu: {item}'
             assert item[0] >= 0 and item[0] + item[2] <= cw + 0.5 and item[1] >= 0 and item[1] + item[3] <= client_h(s) + 0.5,                 f'{cw} px: the default file manager switch {item} is outside the {cw} px window'
@@ -714,47 +714,47 @@ def inside():
         assert hdr[4][2] > 40, f'the view options button should be wider than an icon button (view icon and chevron): {hdr[4]}'
         gap = g.c['buttons'][0][0] - (hdr[4][0] + hdr[4][2])
         assert gap >= 8, f'view options sit {gap:.0f} px from the window buttons: {hdr}'
-        s0 = a.snap()
+        s0 = a.state()
         assert s0['zoom'] >= 2, f"the check starts in the grid: {s0['zoom']}"
         a.snap()
         spot = ((hdr[4][0] + 4) * g.scale, (hdr[4][1] + 18) * g.scale)   # inside the button, left of its icon
         closed = pixel(a, *spot)
         a.click(*g.mid(hdr[4]))
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        a.until('View options did not open', lambda: a.state()['popups'] >= 1)
         time.sleep(.4)
         a.msg(0x200, 0, a.point(600, 500))   # the pointer leaves the button: only the open menu lights it
         time.sleep(.3)
         a.snap()
         assert not near(pixel(a, *spot), closed, 6), f'the view options button is not lit while its menu is open: {closed}'
-        x, y, w, h = a.snap()['view_mode']
+        x, y, w, h = a.state()['view_mode']
         assert w > 40 and h > 20, f'no grid/list toggles in the view options menu: {(x, y, w, h)}'
         if os.environ.get('DFM_CHROME_PICTURES'):
             a.snap()
             shutil.copyfile(str(a.base) + '.png', Path(os.environ['DFM_CHROME_PICTURES']) / f'view-menu-grid-{theme}-1280.png')
         a.click(*g.mid((x + w / 3, y, w / 3, h)))   # the middle toggle: list
-        a.until('The list toggle did not switch to the list', lambda: a.snap()['zoom'] <= 1)
-        assert a.snap()['popups'] >= 1, 'the menu closed when the list toggle was clicked'
+        a.until('The list toggle did not switch to the list', lambda: a.state()['zoom'] <= 1)
+        assert a.state()['popups'] >= 1, 'the menu closed when the list toggle was clicked'
         time.sleep(.4)
         if os.environ.get('DFM_CHROME_PICTURES'):
             a.snap()
             shutil.copyfile(str(a.base) + '.png', Path(os.environ['DFM_CHROME_PICTURES']) / f'view-menu-list-{theme}-1280.png')
         a.click(*g.mid((x, y, w / 3, h)))   # the left toggle: grid
-        a.until('The grid toggle did not switch back to the grid', lambda: a.snap()['zoom'] >= 2)
-        assert a.snap()['popups'] >= 1, 'the menu closed when the grid toggle was clicked'
+        a.until('The grid toggle did not switch back to the grid', lambda: a.state()['zoom'] >= 2)
+        assert a.state()['popups'] >= 1, 'the menu closed when the grid toggle was clicked'
         a.key(0x1B)
-        a.until('View options did not close', lambda: a.snap()['popups'] == 0)
-        a.key(50, (17,)); a.until('Ctrl+2 did not switch to the list', lambda: a.snap()['zoom'] <= 1)
-        a.key(49, (17,)); a.until('Ctrl+1 did not switch to the grid', lambda: a.snap()['zoom'] >= 2)
+        a.until('View options did not close', lambda: a.state()['popups'] == 0)
+        a.key(50, (17,)); a.until('Ctrl+2 did not switch to the list', lambda: a.state()['zoom'] <= 1)
+        a.key(49, (17,)); a.until('Ctrl+1 did not switch to the grid', lambda: a.state()['zoom'] >= 2)
         a.click(*g.mid(hdr[4]))   # the keyboard: Down highlights a sort row, Tab and Right move to the list toggle, Enter picks only that toggle
-        a.until('View options did not open', lambda: a.snap()['popups'] >= 1)
+        a.until('View options did not open', lambda: a.state()['popups'] >= 1)
         time.sleep(.4)
         for k in (0x28, 9, 0x27, 13):
             a.key(k)
-        a.until('Enter on the list toggle did not switch to the list', lambda: a.snap()['zoom'] <= 1)
+        a.until('Enter on the list toggle did not switch to the list', lambda: a.state()['zoom'] <= 1)
         time.sleep(.3)
-        assert a.snap()['popups'] >= 1, 'Enter on the list toggle also picked the highlighted sort row and closed the menu'
+        assert a.state()['popups'] >= 1, 'Enter on the list toggle also picked the highlighted sort row and closed the menu'
         a.key(0x1B)
-        a.key(49, (17,)); a.until('Ctrl+1 did not switch to the grid', lambda: a.snap()['zoom'] >= 2)
+        a.key(49, (17,)); a.until('Ctrl+1 did not switch to the grid', lambda: a.state()['zoom'] >= 2)
         set_client(a, 600, 700)
         if os.environ.get('DFM_CHROME_PICTURES'):
             a.click(*g.mid(bottom_bar(a)[2]))

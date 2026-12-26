@@ -94,8 +94,8 @@ def growth_of(s, letter):
 
 
 def wait_chip(a, letter, seconds=15):
-    a.until(f'no chip for {letter}', lambda: growth_of(a.snap(), letter) is not None and growth_of(a.snap(), letter)['chip'][2] > 0, seconds)
-    return growth_of(a.snap(), letter)
+    a.until(f'no chip for {letter}', lambda: (drive := growth_of(a.state(), letter)) is not None and drive['chip'][2] > 0, seconds)
+    return growth_of(a.state(), letter)
 
 
 def centre(r):
@@ -105,9 +105,9 @@ def centre(r):
 def open_popover(a, letter='C'):
     c = wait_chip(a, letter)
     a.click(*centre(c['chip']))
-    a.until('popover did not open', lambda: a.snap()['growth']['pop'] >= 0, 3)
+    a.until('popover did not open', lambda: a.state()['growth']['pop'] >= 0, 3)
     time.sleep(.5)
-    return a.snap()
+    return a.state()
 
 
 def inside():
@@ -149,7 +149,7 @@ def inside():
         assert c['seg'][2] >= 4, f'{n}: no lighter part on the bar: {c["seg"]}'
         chip, seg = c['chip'], c['seg']
         assert chip[0] > seg[0] + seg[2] - 1 or chip[1] + chip[3] <= seg[1] + 11, f'{n}: chip {chip} and bar part {seg} overlap'
-        s = a.snap()
+        s = a.state()
         assert growth_of(s, 'D') is None and growth_of(s, 'E') is None and growth_of(s, 'G') is None, f'{n}: a chip on a drive without growth'
         shot(a, n + '-closed')
         s = open_popover(a)
@@ -162,12 +162,13 @@ def inside():
         assert all(r['rect'][2] > 40 for r in rows), f'{n}: row buttons {[r["rect"] for r in rows]}'
         shot(a, n + '-popover')
         a.key(27)   # Esc
-        a.until('Esc did not close the popover', lambda: a.snap()['growth']['pop'] < 0, 3)
-        open_popover(a)
-        row = next(r for r in a.snap()['growth']['rows'] if r['path'] == 'Users\\Omid\\Downloads')
+        a.until('Esc did not close the popover', lambda: a.state()['growth']['pop'] < 0, 3)
+        downloads, = (path for path in paths if Path(path).name == 'Downloads')
+        reopened = open_popover(a)
+        row = next(r for r in reopened['growth']['rows'] if r['path'] == downloads)
         a.click(*centre(row['rect']))
-        a.until('the row did not open its folder', lambda: a.snap()['path'].lower().endswith('users\\omid\\downloads') or a.snap()['loc'] != 0, 5)
-        assert a.snap()['growth']['pop'] < 0, f'{n}: popover stays open after a row'
+        a.until('the row did not open its folder', lambda: (s := a.state())['path'].lower().endswith(downloads.lower()) or s['loc'] != 0, 5)
+        assert a.state()['growth']['pop'] < 0, f'{n}: popover stays open after a row'
 
     def dayone(a, n):
         c = wait_chip(a, 'C')
@@ -179,19 +180,19 @@ def inside():
 
     def quiet(a, n):
         time.sleep(1.5)
-        s = a.snap()
+        s = a.state()
         assert not s['growth']['drives'], f'{n}: {s["growth"]["drives"]}'
         shot(a, n)
 
     def scan(a, n):
-        if a.snap()['narrow']:
+        if a.state()['narrow']:
             a.click(26, 23)
-            a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
+            a.until('the sidebar sheet did not open', lambda: a.state()['overlay'], 3)
         d = wait_chip(a, 'D', 30)
         assert d['text'] == '+270.0 MB', f'{n}: chip {d}'
         c = wait_chip(a, 'C', 30)
         assert c['partial'] and c['text'].endswith((' so far', '\u2026')), f'{n}: no clearly partial first chip: {c}'
-        if a.snap()['narrow']:
+        if a.state()['narrow']:
             assert c['text'].endswith('\u2026'), f'{n}: the partial chip did not shorten first: {c}'
         partial = c['bytes']
         shot(a, n + '-partial')
@@ -199,8 +200,8 @@ def inside():
         assert 'scan in progress' in s['growth']['since'], f'{n}: partial popover {s["growth"]}'
         shot(a, n + '-partial-popover')
         a.key(27)
-        a.until('partial chip was not replaced', lambda: not growth_of(a.snap(), 'C')['partial'], 30)
-        c = growth_of(a.snap(), 'C')
+        a.until('partial chip was not replaced', lambda: not growth_of(a.state(), 'C')['partial'], 30)
+        c = growth_of(a.state(), 'C')
         assert c['text'].endswith('MB') and not c['net'], f'{n}: chip {c}'
         assert c['bytes'] == 670 * MB and partial <= c['bytes'], f'{n}: double counted or lost bytes: {partial}, {c}'
         file = WORK / 'appdata' / 'dio-file-manager' / 'growth.txt'

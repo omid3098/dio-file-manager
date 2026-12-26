@@ -61,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def assert_fit(a):
-    s = a.snap()
+    s = a.state()
     for key in ('primary', 'later', 'skip', 'notes'):
         x, y, w, h = s['update'][key]
         if w:
@@ -69,18 +69,19 @@ def assert_fit(a):
 
 
 def button(a, key):
-    r = a.snap()['update'][key]
-    assert r[2] > 0 and r[3] > 0, (key, a.snap()['update'])
-    assert r[0] >= 0 and r[1] >= 0 and r[0] + r[2] <= a.snap()['vw'] + 1 and r[1] + r[3] <= a.snap()['vh'] + 1, (key, r)
+    s = a.state()
+    r = s['update'][key]
+    assert r[2] > 0 and r[3] > 0, (key, s['update'])
+    assert r[0] >= 0 and r[1] >= 0 and r[0] + r[2] <= s['vw'] + 1 and r[1] + r[3] <= s['vh'] + 1, (key, r)
     a.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
 
 
 def until(a, state, seconds=10):
-    a.until(f'update state {state}', lambda: a.snap()['update']['state'] == state, seconds)
+    a.until(f'update state {state}', lambda: a.state()['update']['state'] == state, seconds)
 
 
 def open_surface(a):
-    s = a.snap()
+    s = a.state()
     if s['narrow']:
         r = s['menu_button']
         a.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
@@ -89,7 +90,7 @@ def open_surface(a):
     else:
         r = s['update']['footer']
         a.click(r[0] + 30, r[1] + r[3] / 2)
-    a.until('update surface did not open', lambda: a.snap()['update']['open'])
+    a.until('update surface did not open', lambda: a.state()['update']['open'])
     time.sleep(.3)
 
 
@@ -163,7 +164,7 @@ def active_copy_guard():
         dest = base.WORK / 'destination'
         dest.mkdir()
         a.key(0x74)
-        a.until('copy source not listed', lambda: a.snap()['count'] == 2)
+        a.until('copy source not listed', lambda: a.state()['count'] == 2)
         until(a, 2)
         open_surface(a)
         button(a, 'primary')
@@ -174,10 +175,10 @@ def active_copy_guard():
             a.key(ord('C'), (17,))
             a.path(dest)
             a.key(ord('V'), (17,))
-        a.until('copy did not start', lambda: a.snap()['job']['active'])
+        a.until('copy did not start', lambda: a.state()['job']['active'])
         open_surface(a)
         button(a, 'primary')
-        assert a.snap()['update']['state'] == 4 and a.proc.poll() is None
+        assert a.state()['update']['state'] == 4 and a.proc.poll() is None
         assert base.EXE.read_bytes() == SOURCE.read_bytes(), 'active copy allowed executable swap'
     finally:
         a.close()
@@ -200,7 +201,7 @@ def readonly_guard():
         denied = True
         button(a, 'primary')
         until(a, 6)
-        assert 'read-only' in a.snap()['update']['error']
+        assert 'read-only' in a.state()['update']['error']
     finally:
         if denied:
             subprocess.run(['icacls', str(appdir), '/remove:d', '*' + sid], check=True,
@@ -231,6 +232,7 @@ def swap_window_guard():
         requested = base.WORK / 'requested folder'
         requested.mkdir()
         launch_state = base.WORK / 'launcher-open'
+        base.clear_requests(launch_state)
         child = subprocess.Popen([str(launcher), '--test-state', str(launch_state), '--path', str(requested)], creationflags=subprocess.CREATE_NO_WINDOW)
         base.U.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
         base.U.FindWindowW.restype = W.HWND
@@ -267,11 +269,12 @@ def swap_window_guard():
             base.U.EnumWindows(base.ENUM(find), 0)
             return windows
         a.until('launcher or hotkey request lost during swap', lambda: len(opened_windows()) == 2)
-        Path(str(launch_state) + '.request').touch()
+        request = Path(str(launch_state) + '.state')
+        request.touch()
         for hwnd in opened_windows():
             base.U.InvalidateRect(hwnd, None, False)
         state = Path(str(launch_state) + '.json')
-        a.until('launcher did not open requested folder', lambda: state.exists() and Path(json.loads(state.read_text(encoding='utf-8'))['path']) == requested)
+        a.until('launcher did not open requested folder', lambda: not request.exists() and Path(json.loads(state.read_text(encoding='utf-8'))['path']) == requested)
         default_command(a, 'status')
         log = Path(str(a.base) + '.resident').read_text(encoding='utf-8-sig')
         assert 'hotkey-open' in log, log
@@ -296,9 +299,9 @@ def modal_mouse_guard():
         until(a, 2)
         open_surface(a)
         a.msg(0x20C, 1 << 16, a.point(100, 100))  # WM_XBUTTONUP, XBUTTON1
-        assert a.snap()['update']['open']
+        assert a.state()['update']['open']
         a.key(27)
-        s = a.snap()
+        s = a.state()
         assert not s['update']['open']
         assert Path(s['path']) == folder, 'mouse Back queued behind the update dialog'
     finally:
@@ -343,6 +346,7 @@ def successor(a):
         def kill(self):
             found.kill()
     a.adopt_process(a.hwnd, Process())
+    # The v0.1.14 update fixture predates the JSON-only snapshot protocol.
     a.until('successor has no snapshot', lambda: a.snap()['update']['version'] == 'v0.1.14')
     if getattr(a, 'expected_loc', 0) == 4:
         assert a.snap()['loc'] == 4, 'update did not reopen Other Locations'
@@ -351,7 +355,7 @@ def successor(a):
 
 
 def menu(a):
-    r = a.snap()['menu_button']
+    r = a.state()['menu_button']
     a.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
     time.sleep(.2)
 
@@ -389,7 +393,7 @@ def stalled_transfer():
             assert FEED['stalled'].wait(5)
             if attempt == 0:
                 # Measure the request abort, excluding snapshots and the input driver's settle sleeps.
-                r = a.snap()['update']['primary']
+                r = a.state()['update']['primary']
                 p = a.point(r[0] + r[2] / 2, r[1] + r[3] / 2)
                 staged = Path(str(base.EXE) + '.download.' + str(a.proc.pid))
                 assert staged.exists(), 'No active staged download to cancel'
@@ -411,7 +415,7 @@ def stalled_transfer():
                 button(a, 'skip')
                 hits = FEED['hits']
                 open_surface(a)
-                a.until('cancel then Check did not run', lambda: FEED['hits'] > hits and a.snap()['update']['state'] == 2)
+                a.until('cancel then Check did not run', lambda: FEED['hits'] > hits and a.state()['update']['state'] == 2)
                 FEED['bad'] = True
                 # Fresh metadata with a bad digest, then Retry must recover.
                 button(a, 'skip')
@@ -445,7 +449,7 @@ def restart_places():
         a = new_app('restart-' + name)
         try:
             if name == 'other':
-                row = next(r for r in a.snap()['sbrows'] if r['key'] == 'other')['r']
+                row = next(r for r in a.state()['sbrows'] if r['key'] == 'other')['r']
                 a.click(row[0] + row[2] / 2, row[1] + row[3] / 2)
                 a.expected_loc = 4
             else:
@@ -478,7 +482,7 @@ def visual_only():
                     shot(a, prefix + 'menu-' + theme + '-' + size)
                     a.key(27)
                     a.click(22, 23)
-                    a.until('sidebar sheet did not open', lambda: a.snap()['overlay'])
+                    a.until('sidebar sheet did not open', lambda: a.state()['overlay'])
                     time.sleep(.3)
                     shot(a, prefix + 'sidebar-' + theme + '-' + size)
                     a.key(27)
@@ -517,12 +521,13 @@ def inside():
         a = new_app('current')
         try:
             time.sleep(2)
-            assert a.snap()['update']['state'] == 0 and not a.snap()['update']['attention']
-            assert a.snap()['popups'] == 0
+            s = a.state()
+            assert s['update']['state'] == 0 and not s['update']['attention']
+            assert s['popups'] == 0
             open_surface(a)
             hits = FEED['hits']
             button(a, 'primary')
-            a.until('manual check did not run', lambda: FEED['hits'] > hits and a.snap()['update']['state'] == 0)
+            a.until('manual check did not run', lambda: FEED['hits'] > hits and a.state()['update']['state'] == 0)
             a.key(27)
             if '--budgets' in sys.argv:
                 cpu(a, 'current')
@@ -541,7 +546,7 @@ def inside():
             a = new_app('offer-' + theme, theme=theme)
             try:
                 until(a, 2)
-                assert a.snap()['update']['attention']
+                assert a.state()['update']['attention']
                 shot(a, 'offer-' + theme + '-1280x800')
                 if theme == 'light' and '--budgets' in sys.argv:
                     cpu(a, 'available')
@@ -549,7 +554,7 @@ def inside():
                 open_surface(a)
                 a.key(46)
                 a.key(13)
-                assert (a.folder / 'note.txt').exists() and a.snap()['selected'] == 1
+                assert (a.folder / 'note.txt').exists() and a.state()['selected'] == 1
                 assert not Path(str(a.base) + '.opened').exists(), 'Enter opened file behind modal'
                 shot(a, 'dialog-' + theme + '-1280x800')
                 FEED['slow'] = True
@@ -574,7 +579,7 @@ def inside():
                 a.key(27)
                 # Sidebar Sheet also exposes the update pill at the minimum window size.
                 a.click(22, 23)
-                a.until('sidebar sheet did not open', lambda: a.snap()['overlay'])
+                a.until('sidebar sheet did not open', lambda: a.state()['overlay'])
                 time.sleep(.3)
                 shot(a, 'sidebar-' + theme + '-360x280')
                 a.key(27)
@@ -590,20 +595,20 @@ def inside():
                 until(a, 2)
                 FEED['slow'] = False
                 button(a, 'skip')
-                a.until('Skip did not clear the offer', lambda: not a.snap()['update']['attention'])
+                a.until('Skip did not clear the offer', lambda: not a.state()['update']['attention'])
                 hits = FEED['hits']
                 open_surface(a)
-                a.until('skip then manual Check did not fetch', lambda: FEED['hits'] > hits and a.snap()['update']['state'] == 2)
-                assert not a.snap()['update']['attention']
+                a.until('skip then manual Check did not fetch', lambda: FEED['hits'] > hits and a.state()['update']['state'] == 2)
+                assert not a.state()['update']['attention']
                 button(a, 'skip')
                 a.close()
                 # Restart the exact same copy/profile: skip and cadence survive a process restart.
                 a = base.App('skip-restarted', a.folder, theme=theme, extra=('--size', '360x280'))
                 time.sleep(1.5)
-                assert not a.snap()['update']['attention']
+                assert not a.state()['update']['attention']
                 open_surface(a)
                 until(a, 2)
-                assert not a.snap()['update']['attention']
+                assert not a.state()['update']['attention']
                 button(a, 'primary')
                 until(a, 4)
                 shot(a, 'ready-' + theme + '-360x280')
@@ -621,7 +626,7 @@ def inside():
             assert max(latency) < 50, latency
             METRICS['slow_download_max_ms'] = max(latency)
             until(a, 6)
-            assert 'verification' in a.snap()['update']['error']
+            assert 'verification' in a.state()['update']['error']
             FEED['bad'] = False
             # Retry re-fetches metadata: a digest error must not strand the stale bad digest.
             button(a, 'primary')
@@ -644,7 +649,7 @@ def inside():
                     try:
                         button(a, 'primary')
                         until(a, 4)
-                        assert 'Close other' in a.snap()['update']['error']
+                        assert 'Close other' in a.state()['update']['error']
                     finally:
                         other.close()
                 launcher = Path(os.environ['DFM_TEST_LOCAL']) / 'dio-file-manager-launcher.exe'
@@ -652,7 +657,7 @@ def inside():
                 button(a, 'primary')
                 if crash:
                     until(a, 6, 15)
-                    assert 'rolled back' in a.snap()['update']['error']
+                    assert 'rolled back' in a.state()['update']['error']
                     assert base.EXE.read_bytes() == before
                     assert a.msg(0) < .05
                     default_command(a, 'status')

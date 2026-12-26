@@ -20,7 +20,7 @@ SHOTS = Path(os.environ.get('DFM_SHELL_SHOTS', WORK/'shots'))
 RESULTS = []
 
 def snap(a):
-    return a.snap()['cascades']
+    return a.state()['cascades']
 
 def highlight(a, label, depth=0):
     for _ in range(132):
@@ -87,7 +87,7 @@ def real_shell(theme, size='1280x800'):
         if size=='1280x800':
             for name in ('ascii-folder','پوشه تست'):
                 archive=folder/(name+'.zip');assert not archive.exists(),'Use a fresh DFM_USE_WORK for archive checks'
-                a.rclick(*a.cell_xy(a.snap()['names'].index(name))); more(a)
+                a.rclick(*a.cell_xy(a.state()['names'].index(name))); more(a)
                 highlight(a,'7-Zip',1);a.key(39);ready_shell(a,2)
                 label=next(r['label'] for r in snap(a)[2]['rows'] if '.zip"' in r['label'] and not r['label'].startswith('Compress and'))
                 highlight(a,label,2);a.key(13)
@@ -98,7 +98,7 @@ def real_shell(theme, size='1280x800'):
                             return any(n.endswith('/inside.txt') or n=='inside.txt' for n in z.namelist()) and any(z.read(n)==b'archive evidence' for n in z.namelist() if n.endswith('inside.txt'))
                     except (OSError,zipfile.BadZipFile):return False
                 a.until('Archive contents missing',valid_archive,20)
-                a.until('Live watch did not show archive',lambda:archive.name in a.snap()['names'],15)
+                a.until('Live watch did not show archive',lambda:archive.name in a.state()['names'],15)
                 shots.append(capture(a,f'real-{theme}-'+('persian' if name.startswith('پ') else 'ascii')+'-zip'))
             a.rclick(900,600);more(a)
             menus['background']=[r['label'] for r in snap(a)[1]['rows']]
@@ -121,16 +121,17 @@ def real_shift_views():
         a=App('shift-'+str(len(evidence)),WORK/'sandbox',view=view,extra=extra)
         try:
             if view=='tree':
-                a.until('Tree rectangles missing',lambda:len(a.snap()['tree']['items'])>=2,15)
-                s=a.snap();item=next(r for r in s['tree']['items'] if r['n']=='b-folder')
+                a.until('Tree rectangles missing',lambda:len(a.state()['tree']['items'])>=2,15)
+                s=a.state();item=next(r for r in s['tree']['items'] if r['n']=='b-folder')
                 point=(s['tree']['ox']+item['x']+item['w']/2,s['tree']['oy']+item['y']+item['h']/2)
             elif view=='list' or extra==('--zoom','1'):
-                x,y,w,h=a.snap()['row'];point=(x+100,y+1.5*h)
+                x,y,w,h=a.state()['row'];point=(x+100,y+1.5*h)
             else:point=a.cell_xy(1)
             a.key(36);a.keys((16,));a.rclick(*point);a.keys(());ready_shell(a,0)
-            assert a.snap()['selection']==['b-folder'],a.snap()['selection']
+            sel=a.state()['selection']
+            assert sel==['b-folder'],sel
             assert any(r['label']=='7-Zip' for r in snap(a)[0]['rows'])
-            evidence.append(dict(view=view,extra=extra,tree=a.snap().get('tree'),shot=capture(a,'real-shift-'+str(len(evidence)))))
+            evidence.append(dict(view=view,extra=extra,tree=a.state().get('tree'),shot=capture(a,'real-shift-'+str(len(evidence)))))
         finally:a.close()
     return dict(views=evidence)
 
@@ -154,7 +155,7 @@ def real_dialog_sendto():
         shot=capture(a,'real-dialog-new-menu')
         close_native(a,h)
         for _ in range(3):a.key(27)
-        a.rclick(*a.cell_xy(a.snap()['names'].index('sendto-folder')));more(a)
+        a.rclick(*a.cell_xy(a.state()['names'].index('sendto-folder')));more(a)
         highlight(a,'Send to',1);a.key(39);ready_shell(a,2)
         send=[r['label'] for r in snap(a)[2]['rows']]
         compressed=next((x for x in send if 'zipped' in x.lower() or 'komprimiert' in x.lower()),None)
@@ -166,7 +167,7 @@ def real_dialog_sendto():
                 with zipfile.ZipFile(archive) as z:return any(n.endswith('inside.txt') for n in z.namelist())
             except (OSError,zipfile.BadZipFile):return False
         a.until('SendTo contents missing',contents,20)
-        a.until('SendTo live watch missing',lambda:archive.name in a.snap()['names'],15)
+        a.until('SendTo live watch missing',lambda:archive.name in a.state()['names'],15)
         a.key(27)
         return dict(dialog=title,dialog_active=True,desktop=desktop(a.tid),shot=shot,sendto='passed',sendto_rows=send,zip_shot=capture(a,'real-sendto-zip'))
     finally:
@@ -204,7 +205,7 @@ def deterministic(theme,size):
         a.key(37); assert len(snap(a))==3
         a.key(27); assert len(snap(a))==2
         a.key(37); assert len(snap(a))==1
-        a.key(27); assert not a.snap()['ctx']
+        a.key(27); assert not a.state()['ctx']
         # Sample after the full cascade closes, before the unrelated 30-second Trash badge refresh.
         a.msg(0x200,0,a.point(4,48));time.sleep(1)
         frames=Path(str(a.base)+'.frames'); before=len(frames.read_bytes().splitlines())
@@ -235,13 +236,13 @@ def deterministic(theme,size):
         a.until('More Options hover did not open',lambda:len(snap(a))==2)
         shots.append(capture(a,f'{theme}-{size}-more'))
         a.key(27); a.key(27)
-        shift_click(a,1); assert a.snap()['selection']==['b-folder'],a.snap()['selection']
+        shift_click(a,1); sel=a.state()['selection']; assert sel==['b-folder'],sel
         shots.append(capture(a,f'{theme}-{size}-shift'))
         a.key(27)
         a.rclick(330 if size=='360x280' else 900,200 if size=='360x280' else 600); more(a)
         shots.append(capture(a,f'{theme}-{size}-background'))
         for _ in range(5): a.key(27)
-        assert not a.snap()['ctx'],'Background menu remained open'
+        assert not a.state()['ctx'],'Background menu remained open'
         return dict(shots=shots,idle_frames=after-before,idle_cpu_percent=percent,
                     idle_cpu_filetime=c1-c0,idle_seconds=elapsed,idle_helper_filetime=helper_ticks)
     finally:a.close()
@@ -257,11 +258,11 @@ def asynchronous():
         assert probe.longest<.05,probe.longest
         more(a)
         for _ in range(3):
-            a.key(27);a.key(27);a.rclick(*point);old=a.snap()['shell_session'];a.key(27)
-            a.rclick(*a.cell_xy(1));assert a.snap()['shell_session']!=old
-            more(a);assert a.snap()['selection']==['b-folder']
+            a.key(27);a.key(27);a.rclick(*point);old=a.state()['shell_session'];a.key(27)
+            a.rclick(*a.cell_xy(1));assert a.state()['shell_session']!=old
+            more(a);assert a.state()['selection']==['b-folder']
         a.path(WORK/'sandbox/a-folder');time.sleep(1)
-        assert not a.snap()['ctx'] and not snap(a),'Navigation accepted stale shell result'
+        assert not a.state()['ctx'] and not snap(a),'Navigation accepted stale shell result'
         return dict(wm_null_max_ms=probe.longest*1000,probes=probe.count)
     finally:a.close()
 
@@ -275,9 +276,10 @@ def starred_shell():
         return {(p.pid,p.create_time()) for p in psutil.Process(a.proc.pid).children() if '--shell-menu' in p.cmdline()}
     try:
         a.rclick(*a.cell_xy(0));a.menu_choose('Star')
-        row=next(r for r in a.snap()['sbrows'] if r['key']=='starred')['r']
+        row=next(r for r in a.state()['sbrows'] if r['key']=='starred')['r']
         a.click(row[0]+row[2]/2,row[1]+row[3]/2);a.wait_ready()
-        assert a.snap()['path']=='' and a.snap()['names']==['starred.txt'],a.snap()
+        s=a.state()
+        assert s['path']=='' and s['names']==['starred.txt'],s
         before=helpers();assert len(before)==1,before
         a.rclick(*a.cell_xy(0));more(a)
         assert any(r['label']=='7-Zip' for r in snap(a)[1]['rows'])
@@ -394,7 +396,7 @@ def reuse_and_limits():
     try:
         for _ in range(36):
             shift_click(a);row=snap(a)[0]['rows'][0];labels.add(row['label']);ids.add(row['id'])
-            highlight(a,row['label']);a.key(39);ready_shell(a,1);slots=max(slots,a.snap()['popup_slots'])
+            highlight(a,row['label']);a.key(39);ready_shell(a,1);slots=max(slots,a.state()['popup_slots'])
             a.key(27);a.key(27)
         assert len(labels)==36 and len(ids)==36 and slots<32,(labels,ids,slots)
     finally:a.close()

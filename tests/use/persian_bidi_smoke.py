@@ -31,10 +31,10 @@ NEST_DIR = 'پوشه فارسی'
 
 def show_hidden(a):
     def step(_):
-        if a.snap()['hidden'] != 1:
+        if a.state()['hidden'] != 1:
             a.key(72, (17,))   # Ctrl+H
         a.until('Hidden items did not turn on',
-                lambda: a.snap()['hidden'] == 1 and HIDDEN_PROBE in a.snap()['names'])
+                lambda: a.state()['hidden'] == 1 and HIDDEN_PROBE in a.state()['names'])
     a.retry_on_flap(step)
 
 
@@ -207,7 +207,7 @@ def inside():
     def check_tree(a):
         show_hidden(a)
         def settled():
-            s = a.snap()
+            s = a.state()
             t = s['tree']
             if not (s['hidden'] == 1 and t['shown'] and t['open'] == 0):
                 return False

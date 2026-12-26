@@ -51,13 +51,13 @@ def cell_xy(s, index):
 
 
 def hover_tip(a, name, theme):
-    s = a.snap()
+    s = a.state()
     x, y = cell_xy(s, s['names'].index(name))
     a.msg(0x200, 0, a.point(x - 6, y))
     a.msg(0x200, 0, a.point(x, y))
-    a.until(f'{name!r}: tooltip never appeared', lambda: a.snap()['tooltip'], 5)
+    a.until(f'{name!r}: tooltip never appeared', lambda: a.state()['tooltip'], 5)
     time.sleep(.5)
-    s = a.snap()
+    s = a.state()
     assert s['tooltip'], 'Tooltip went away'
     return s['tip'], s
 
@@ -126,12 +126,12 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def labels(a, theme, vw):
-        s = a.snap()
+        s = a.state()
         check_labels(s)
         shot(a, f'a-grid-{theme}-{vw}')
 
     def tooltips(a, theme, vw):
-        s = a.snap()
+        s = a.state()
         assert any('…' in l[-1] for l in s['labels'][:8]), 'No label is cut: nothing to hover'
         for name in LONG:
             if '…' not in s['labels'][s['names'].index(name)][-1]:
@@ -141,13 +141,13 @@ def inside():
             if name == FA or (name == EN and vw < 400):
                 shot(a, f'b-tooltip-{theme}-{vw}' + ('' if name == FA else '-en'))
             a.msg(0x200, 0, a.point(vw - 60, 500))   # off the cell: the tooltip leaves
-            a.until('tooltip stayed', lambda: not a.snap()['tooltip'], 5)
+            a.until('tooltip stayed', lambda: not a.state()['tooltip'], 5)
             time.sleep(.5)
 
     def short_window(a, theme, vw):
         """The tooltip of a 96-W name is five lines; at 1280x280 it fits under the label, so it sits there, not over the header."""
         vh = 280
-        s = a.snap()
+        s = a.state()
         assert '…' in s['labels'][s['names'].index(WIDE)][-1], 'The 96-W name is not cut: nothing to hover'
         tip, s = hover_tip(a, WIDE, theme)
         check_tip(tip, WIDE, s, vw, vh)
@@ -159,7 +159,7 @@ def inside():
         """A long name with spaces, the tenth file, at 1280x350: CUI used to wrap it at spaces into more lines than the app counted,
         and the tooltip, placed for fewer lines, covered the header. The app now breaks the lines itself, so the count is exact."""
         vh = 350
-        s = a.snap()
+        s = a.state()
         assert s['names'].index(SPACED) == 9, f'The spaced name is not the tenth file: {s["names"]}'
         assert '…' in s['labels'][9][-1], 'The spaced name is not cut: nothing to hover'
         tip, s = hover_tip(a, SPACED, theme)
@@ -170,7 +170,7 @@ def inside():
     def wide_116(a, theme, vw):
         """Six lines fit neither under the label nor above it in a 280 px window: the tooltip sits under the header, whole."""
         vh = 280
-        s = a.snap()
+        s = a.state()
         assert '…' in s['labels'][s['names'].index(WIDE116)][-1], 'The 116-W name is not cut: nothing to hover'
         tip, s = hover_tip(a, WIDE116, theme)
         check_tip(tip, WIDE116, s, vw, vh)

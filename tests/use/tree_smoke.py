@@ -61,17 +61,17 @@ class Tree(base.App):
         super().__init__(name, path, view, theme, extra=extra)
 
     def t(self, s=None):
-        return (s or self.snap())['tree']
+        return (s or self.state())['tree']
 
     def settled(self, seconds=25):
         """Every folder measured and the nested listings read."""
         def done():
-            s = self.snap()
+            s = self.state()
             t = s['tree']
             return t['shown'] and t['open'] == 0 and t['n'] > 0
         self.until('Tree never settled', done, seconds)
         time.sleep(.4)   # the nested listings land one frame after the sizes
-        return self.snap()
+        return self.state()
 
     def center(self, name):
         t = self.t()
@@ -189,52 +189,52 @@ def inside():
         a.settled()
         x, y, i = a.center('video.mp4')
         a.click(x, y)
-        s = a.snap()
+        s = a.state()
         assert s['selection'] == ['video.mp4'] and s['names'][s['cursor']] == 'video.mp4', f'Selection {s["selection"]}'
         a.click(*a.center('mid')[:2])
-        assert a.snap()['selection'] == ['mid']
+        assert a.state()['selection'] == ['mid']
         a.click(*a.center(PERSIAN)[:2], (17,))
-        assert set(a.snap()['selection']) == {'mid', PERSIAN}, f'Ctrl click: {a.snap()["selection"]}'
+        assert set(a.state()['selection']) == {'mid', PERSIAN}, f'Ctrl click: {a.state()["selection"]}'
         a.click(*a.center('mid')[:2])
         a.key(13)
-        a.until('Enter did not open mid', lambda: a.snap()['path'].endswith('\\mid'))
+        a.until('Enter did not open mid', lambda: a.state()['path'].endswith('\\mid'))
 
     def open_by_double(a):
         a.settled()
         x, y, _ = a.center('mid')
         a.click(x, y); a.click(x, y)
-        a.until('Double click did not open mid', lambda: a.snap()['path'].endswith('\\mid'))
+        a.until('Double click did not open mid', lambda: a.state()['path'].endswith('\\mid'))
         s = a.settled()
         t = a.t(s)
         assert t['shown'] and {i['n'] for i in t['items']} >= {'a.bin', 'sub'}, f'Inside mid: {[i["n"] for i in t["items"]]}'
         a.key(37, (18,))
-        a.until('Back did not leave mid', lambda: a.snap()['path'].endswith('tree'))
+        a.until('Back did not leave mid', lambda: a.state()['path'].endswith('tree'))
         assert a.settled()['tree']['shown'], 'Tree gone after back'
 
     def keys_and_leave(a):
         a.settled()
         a.key(ord('3'), (17,))
-        s = a.snap()
+        s = a.state()
         assert not s['tree']['on'] and not s['tree']['shown'], 'Ctrl+3 did not leave the tree'
         a.key(ord('3'), (17,))
-        assert a.snap()['tree']['on']
+        assert a.state()['tree']['on']
         a.settled()
         a.key(ord('1'), (17,))
-        s = a.snap()
+        s = a.state()
         assert not s['tree']['on'], 'Ctrl+1 did not leave the tree'
         a.key(ord('3'), (17,))
         a.settled()
         a.key(ord('2'), (17,))
-        assert not a.snap()['tree']['on'], 'Ctrl+2 did not leave the tree'
+        assert not a.state()['tree']['on'], 'Ctrl+2 did not leave the tree'
 
     def arrows(a):
         a.settled()
         a.click(*a.center('huge')[:2])
-        first = a.snap()['selection'][0]
+        first = a.state()['selection'][0]
         moved = set()
         for vk in (39, 40, 37, 38):
             a.key(vk)
-            moved.add(a.snap()['selection'][0])
+            moved.add(a.state()['selection'][0])
         assert len(moved | {first}) >= 2, f'Arrow keys never moved the selection: {moved}'
 
     def rename_and_tooltip(a):
@@ -242,25 +242,25 @@ def inside():
         x, y, _ = a.center('video.mp4')
         a.click(x, y)
         a.msg(0x200, 0, a.point(x + 30, y + 30))
-        a.until('No tooltip for a rectangle', lambda: a.snap() and True)
+        a.until('No tooltip for a rectangle', lambda: a.state() and True)
         time.sleep(1.0)
         a.picture('tooltip-' + a.theme)
         a.key(113)                                  # F2
-        a.until('F2 opened no rename box', lambda: a.snap()['act'] & 1 and a.snap()['typing'])
+        a.until('F2 opened no rename box', lambda: a.state()['act'] & 1 and a.state()['typing'])
         a.picture('rename-' + a.theme)
         a.key(27)
-        a.until('Esc left the rename box open', lambda: not a.snap()['act'] & 1)
-        assert a.snap()['tree']['shown'], 'Tree gone after the rename box'
+        a.until('Esc left the rename box open', lambda: not a.state()['act'] & 1)
+        assert a.state()['tree']['shown'], 'Tree gone after the rename box'
 
     def leave_while_measuring(a):
-        a.until('Measuring never started', lambda: a.snap()['fsz_open'] > 0)
+        a.until('Measuring never started', lambda: a.state()['fsz_open'] > 0)
         a.key(ord('1'), (17,))
-        a.until('Measuring went on after the tree was left', lambda: a.snap()['fsz_open'] == 0 or a.snap()['tree']['on'] is False and a.snap()['fsz_open'] <= 0, 20)
-        s = a.snap()
+        a.until('Measuring went on after the tree was left', lambda: a.state()['fsz_open'] == 0 or a.state()['tree']['on'] is False and a.state()['fsz_open'] <= 0, 20)
+        s = a.state()
         assert not s['tree']['on'] and s['tree']['subs'] == 0, f'Tree state after leaving: {s["tree"]}'
 
     def empty_folder(a):
-        s = a.snap()
+        s = a.state()
         assert s['count'] == 0 or s['names'] == [], f'Not empty: {s["names"]}'
         a.picture('empty-' + a.theme)
 

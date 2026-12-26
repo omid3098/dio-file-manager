@@ -34,7 +34,7 @@ def release(a, x, y):
     a.msg(0x202, 0, a.point(x, y))
     a.keys(())
     time.sleep(.1)
-    assert not a.snap()['band'], 'Box remained after release'
+    assert not a.state()['band'], 'Box remained after release'
 
 
 def band_case(a, stop, picture=None, prefix='item-', finish=False, items=None):
@@ -62,11 +62,12 @@ def band_case(a, stop, picture=None, prefix='item-', finish=False, items=None):
     if finish:
         press(a, *start)
         move(a, *end)
-        assert a.snap()['band'] and sorted(a.snap()['selection']) == expected
+        s = a.snap() if picture else a.state()
+        assert s['band'] and sorted(s['selection']) == expected
         if picture:
             shutil.copyfile(str(a.base)+'.png', WORK/'final'/picture)
         release(a, *end)
-        assert sorted(a.snap()['selection']) == expected
+        assert sorted(a.state()['selection']) == expected
         return expected
     for mods in ((), (17,), (16,)):
         if mods:
@@ -76,32 +77,33 @@ def band_case(a, stop, picture=None, prefix='item-', finish=False, items=None):
             keep = 0 if stop == 0 else 2
             a.click(*cell_xy(a, keep))
             time.sleep(.5)
-            assert a.snap()['selection'] == [f'item-{keep:03}.txt'], ('seed', stop, a.snap()['selection'])
+            sel = a.state()['selection']
+            assert sel == [f'item-{keep:03}.txt'], ('seed', stop, sel)
         press(a, *start, mods)
         move(a, *end)
-        s = a.snap()
+        s = a.snap() if (picture and not mods) else a.state()
         names = sorted(set(expected + ([f'item-{keep:03}.txt'] if mods else [])))
         assert s['band'] and sorted(s['selection']) == names, (stop, mods, names, s['selection'])
         if picture and not mods:
             shutil.copyfile(str(a.base)+'.png', WORK/'final'/picture)
         # Shrinking back must remove items no longer inside the rectangle.
         move(a, start[0]+1, start[1]+1)
-        s = a.snap()
+        s = a.state()
         assert s['selection'] == ([f'item-{keep:03}.txt'] if mods else []), ('shrink', stop, s['selection'])
         move(a, *end)
         release(a, *end)
-        assert sorted(a.snap()['selection']) == names
+        assert sorted(a.state()['selection']) == names
     a.click(*start)
-    assert a.snap()['selected'] == 0, 'Empty click did not clear selection'
+    assert a.state()['selected'] == 0, 'Empty click did not clear selection'
     a.rclick(*start)
-    assert a.snap()['ctx'], 'Background menu missing'
+    assert a.state()['ctx'], 'Background menu missing'
     a.key(27)
     px, py = cell_xy(a, 0)
     if stop == 2:
         px = x + 16 + 28   # Small icons: the middle of the cell is blank now; press on the icon (12 px in, 32 px wide)
     press(a, px, py)
     move(a, px+8, py+8)
-    assert not a.snap()['band'], 'Item press started a box'
+    assert not a.state()['band'], 'Item press started a box'
     release(a, px+8, py+8)
 
 
@@ -112,15 +114,15 @@ def scrolling(a, stop):
     end = (1070, y+80) if stop == 1 else (x+w/2, 714)
     press(a, *start)
     move(a, *end)
-    a.until('Edge did not scroll', lambda: a.snap()['first'] > 1)
-    s = a.snap()
+    a.until('Edge did not scroll', lambda: a.state()['first'] > 1)
+    s = a.state()
     assert s['band'] and 'item-000.txt' in s['selection'], 'Anchor moved with scroll'
     threshold = s['column_rows']*4 if stop == 1 else int(674/h)*s['cols']
     assert any(int(n[5:8]) > threshold for n in s['selection']), 'No selection beyond first screen'
     release(a, *end)
-    before = a.snap()['first']
+    before = a.state()['first']
     time.sleep(.4)
-    assert a.snap()['first'] <= before+2, 'Autoscroll continued after release'
+    assert a.state()['first'] <= before+2, 'Autoscroll continued after release'
 
 
 def inside():
@@ -156,7 +158,7 @@ def inside():
         for c in 'item-00':
             a.msg(0x102, ord(c))
             time.sleep(.01)
-        a.until('Search not ready', lambda: a.snap()['searching'] and a.snap()['count'] == 8)
+        a.until('Search not ready', lambda: (s := a.state())['searching'] and s['count'] == 8)
         for stop in range(6):
             band_case(a, stop)
 
@@ -219,7 +221,7 @@ def inside():
         def pick_ctx(label):
             for _ in range(20):
                 a.key(40)
-                casc = a.snap().get('cascades') or []
+                casc = a.state().get('cascades') or []
                 if casc:
                     lvl = casc[0]
                     hi = lvl.get('highlight', -1)
@@ -227,7 +229,7 @@ def inside():
                     if 0 <= hi < len(rows) and rows[hi].get('label') == label:
                         a.key(13)
                         return
-            raise AssertionError(f'Context menu row {label!r} not reached: {a.snap().get("cascades")}')
+            raise AssertionError(f'Context menu row {label!r} not reached: {a.state().get("cascades")}')
 
         if place == 'starred':
             a.key(65, (17,))
@@ -236,40 +238,41 @@ def inside():
             a.until('Star did not save all fixtures', lambda: saved.exists() and len(saved.read_text(encoding='utf-8').splitlines()) == 8)
         elif place == 'trash':
             a.key(65, (17,))
-            assert sorted(a.snap()['selection']) == sorted(p.name for p in files)
+            assert sorted(a.state()['selection']) == sorted(p.name for p in files)
             a.key(46)
             a.until('Fixtures not moved to Trash', lambda: all(not p.exists() for p in files))
-            a.until('Trash job did not finish', lambda: not a.snap()['act'] & 2)
-        r = next(r['r'] for r in a.snap()['sbrows'] if r['key'] == place)
+            a.until('Trash job did not finish', lambda: not a.state()['act'] & 2)
+        r = next(r['r'] for r in a.state()['sbrows'] if r['key'] == place)
         a.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
-        a.until('Special place not loaded', lambda: a.snap()['loc'] == {'recent': 1, 'starred': 2, 'trash': 3}[place] and a.snap()['state'] == 1)
+        a.until('Special place not loaded', lambda: (s := a.state())['loc'] == {'recent': 1, 'starred': 2, 'trash': 3}[place] and s['state'] == 1)
         # Filter the real bin to our fixtures before any selection or action.
         a.key(70, (17,))
         for c in prefix:
             a.msg(0x102, ord(c))
             time.sleep(.01)
-        a.until('Special fixtures not listed', lambda: a.snap()['count'] == 8)
+        a.until('Special fixtures not listed', lambda: a.state()['count'] == 8)
         set_stop(a, stop)  # Ctrl+A must reach the files, not the filter field.
         a.key(65, (17,))
-        items = a.snap()['selection']
+        items = a.state()['selection']
         selected = band_case(a, stop, prefix=prefix, finish=True, items=items)
         if place == 'recent':
             a.key(46)
             assert all(p.exists() for p in files), 'Recent Delete modified a file'
-            assert not a.snap()['act'] and not a.snap()['views'], 'Recent Delete started an action'
+            s = a.state()
+            assert not s['act'] and not s['views'], 'Recent Delete started an action'
         a.rclick(*cell_xy(a, items.index(selected[0])))
-        assert sorted(a.snap()['selection']) == selected, 'Context click replaced band selection'
+        assert sorted(a.state()['selection']) == selected, 'Context click replaced band selection'
         # Recent: Star. Starred: Unstar. Trash: Restore.
         pick_ctx('Restore' if place == 'trash' else 'Unstar' if place == 'starred' else 'Star')
         if place == 'trash':
             a.until('Restore did not match band', lambda: sorted(p.name for p in files if p.exists()) == selected)
-            a.until('Restore still running', lambda: not a.snap()['views'])
+            a.until('Restore still running', lambda: not a.state()['views'])
             # Reloading a special place closes its local filter.
             a.key(70, (17,))
             for c in prefix:
                 a.msg(0x102, ord(c))
                 time.sleep(.01)
-            a.until('Trash kept restored fixtures', lambda: a.snap()['count'] == 8-len(selected))
+            a.until('Trash kept restored fixtures', lambda: a.state()['count'] == 8-len(selected))
             set_stop(a, stop)  # move keyboard focus from the filter back to files
             # Restore the remainder too; never empty the owner's bin.
             a.key(65, (17,))

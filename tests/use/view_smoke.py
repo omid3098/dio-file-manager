@@ -31,14 +31,14 @@ def wheel(a, delta, ctrl=False):
 def set_stop(a, stop):
     for attempt in range(3):
         a.wait_unminimized()
-        if attempt > 0 and a.snap()['popups'] > 0:
+        if attempt > 0 and a.state()['popups'] > 0:
             a.key(27)
-            a.until('View options did not close before retry', lambda: a.snap()['popups'] == 0, 2)
+            a.until('View options did not close before retry', lambda: a.state()['popups'] == 0, 2)
         flaps0 = a.flaps
         try:
             a.click(*a.header_icon(0))
-            a.until('View options did not open', lambda: a.snap()['popups'] >= 1, 2)
-            s = a.snap()
+            a.until('View options did not open', lambda: a.state()['popups'] >= 1, 2)
+            s = a.state()
             if a.flaps != flaps0:
                 raise AssertionError('Display flap while opening view options')
             x, y, w, h = s['slider']
@@ -59,15 +59,15 @@ def set_stop(a, stop):
                 time.sleep(.025)
             a.msg(0x202, 0, a.point(x1, y+h/2))
             time.sleep(.2)
-            s = a.snap()
+            s = a.state()
             assert s['zoom'] == stop and abs(s['zv'] - stop) < .1, f'Drag to {stop}: {s["zoom"]} at {s["zv"]}'
             a.key(27)
             time.sleep(.2)
-            s = a.snap()
+            s = a.state()
             if s['popups'] > 0 and a.flaps != flaps0:
                 a.key(27)
-                a.until('View options did not close', lambda: a.snap()['popups'] == 0, 2)
-                s = a.snap()
+                a.until('View options did not close', lambda: a.state()['popups'] == 0, 2)
+                s = a.state()
             return s
         except AssertionError:
             if a.flaps == flaps0 or attempt == 2:
@@ -75,7 +75,7 @@ def set_stop(a, stop):
 
 
 def cell_xy(a, index):
-    s = a.snap()
+    s = a.state()
     x, y, w, h = s['row']
     if s['zoom'] == 1:
         rows = s['column_rows']
@@ -160,7 +160,7 @@ def inside():
             def open_a(flaps0):
                 x, y = cell_xy(a, 0)
                 a.click(x, y)
-                assert a.snap()['selection'] == ['A'], f'Click in {name}'
+                assert a.state()['selection'] == ['A'], f'Click in {name}'
                 if a.flaps != flaps0:
                     raise base.FlapInterrupted()
                 time.sleep(.5)
@@ -168,10 +168,10 @@ def inside():
                     a.wait_unminimized()
                     raise base.FlapInterrupted()
                 a.click(x, y); a.click(x, y)
-                a.until(f'Open in {name}', lambda: a.snap()['path'] == str(WORK/'views'/'A'))
+                a.until(f'Open in {name}', lambda: a.state()['path'] == str(WORK/'views'/'A'))
             a.retry_on_flap(open_a)
             def back_to_views(_):
-                if a.snap()['path'] != str(WORK/'views'):
+                if a.state()['path'] != str(WORK/'views'):
                     a.key(37, (18,))
                 assert a.wait_ready()['path'] == str(WORK/'views')
             a.retry_on_flap(back_to_views)
@@ -182,21 +182,21 @@ def inside():
     def popup_tooltips(a):
         for name, x in (('view-options', a.header_icon(0)[0]), ('main-menu', 212)):
             a.msg(0x200, 0, a.point(x, 23))
-            a.until(name + ': hover tooltip never appeared', lambda: a.snap()['tooltip'])
+            a.until(name + ': hover tooltip never appeared', lambda: a.state()['tooltip'])
             a.click(x, 23)
-            s = a.snap()
+            s = a.state()
             assert s['popups'] and not s['tooltip'], f'{name}: tooltip survived click: {s}'
             time.sleep(.8)
-            assert not a.snap()['tooltip'], name + ': tooltip returned over popup'
+            assert not a.state()['tooltip'], name + ': tooltip returned over popup'
             a.msg(0x200, 0, a.point(700, 400))
             a.msg(0x200, 0, a.point(x, 23))
             time.sleep(.8)
-            s = a.snap()
+            s = a.state()
             assert s['popups'] and not s['tooltip'], name + ': rehover showed tooltip'
             picture(a, 'dark-' + name + '-hover')
             a.key(27)
-            a.until(name + ': Esc left popup open', lambda: not a.snap()['popups'])
-            a.until(name + ': tooltip did not return after closing', lambda: a.snap()['tooltip'])
+            a.until(name + ': Esc left popup open', lambda: not a.state()['popups'])
+            a.until(name + ': tooltip did not return after closing', lambda: a.state()['tooltip'])
             a.msg(0x200, 0, a.point(700, 400))
             time.sleep(.4)
 
@@ -226,72 +226,72 @@ def inside():
         set_stop(a, 0)
         for stop in range(1,6):
             a.key(187, (17,16))
-            a.until(f'Ctrl Plus to {stop}', lambda: abs(a.snap()['zv'] - stop) < .001)
+            a.until(f'Ctrl Plus to {stop}', lambda: abs(a.state()['zv'] - stop) < .001)
         for stop in range(4,-1,-1):
             a.key(189, (17,))
-            a.until(f'Ctrl Minus to {stop}', lambda: abs(a.snap()['zv'] - stop) < .001)
-        a.key(189, (17,)); a.until('Ctrl Minus at Details', lambda: abs(a.snap()['zv']) < .001)
+            a.until(f'Ctrl Minus to {stop}', lambda: abs(a.state()['zv'] - stop) < .001)
+        a.key(189, (17,)); a.until('Ctrl Minus at Details', lambda: abs(a.state()['zv']) < .001)
         for stop in range(1,6):
             wheel(a, 120, True); time.sleep(.18)
-            a.until(f'Ctrl wheel up to {stop}', lambda: abs(a.snap()['zv'] - stop) < .001)
-        wheel(a, 120, True); time.sleep(.18); a.until('stop 5', lambda: abs(a.snap()['zv'] - 5) < .001)
+            a.until(f'Ctrl wheel up to {stop}', lambda: abs(a.state()['zv'] - stop) < .001)
+        wheel(a, 120, True); time.sleep(.18); a.until('stop 5', lambda: abs(a.state()['zv'] - 5) < .001)
         for stop in range(4,-1,-1):
             wheel(a, -120, True); time.sleep(.18)
-            a.until(f'Ctrl wheel down to {stop}', lambda: abs(a.snap()['zv'] - stop) < .001)
-        a.key(48,(17,)); a.until('Ctrl 0', lambda: abs(a.snap()['zv'] - 3) < .001)
-        a.key(107,(17,)); a.until('Keypad plus', lambda: abs(a.snap()['zv'] - 4) < .001)
-        a.key(109,(17,)); a.until('Keypad minus', lambda: abs(a.snap()['zv'] - 3) < .001)
+            a.until(f'Ctrl wheel down to {stop}', lambda: abs(a.state()['zv'] - stop) < .001)
+        a.key(48,(17,)); a.until('Ctrl 0', lambda: abs(a.state()['zv'] - 3) < .001)
+        a.key(107,(17,)); a.until('Keypad plus', lambda: abs(a.state()['zv'] - 4) < .001)
+        a.key(109,(17,)); a.until('Keypad minus', lambda: abs(a.state()['zv'] - 3) < .001)
         set_stop(a, 4)
         def test_mode_toggles(flaps0):
-            a.click(*a.header_icon(0)); a.until('View options open', lambda: a.snap()['popups'] >= 1); time.sleep(.3)
-            s = a.snap()
+            a.click(*a.header_icon(0)); a.until('View options open', lambda: a.state()['popups'] >= 1); time.sleep(.3)
+            s = a.state()
             if a.flaps != flaps0:
                 raise base.FlapInterrupted()
             x, y, w, h = s['view_mode']
             assert w > 40 and h > 20, f'No grid/list toggles in the view options menu: {(x, y, w, h)}'
-            a.click(x + w * .5, y + h / 2); a.until('Menu list toggle: Details', lambda: abs(a.snap()['zv'] - 0) < .001)
-            assert a.snap()['popups'] >= 1, 'The view options menu closed when the list toggle was clicked'
-            a.click(x + w / 6, y + h / 2); a.until('Menu grid toggle: last icon', lambda: abs(a.snap()['zv'] - 4) < .12)  # returns to the value the thumb was left on
-            assert a.snap()['popups'] >= 1, 'The view options menu closed when the grid toggle was clicked'
+            a.click(x + w * .5, y + h / 2); a.until('Menu list toggle: Details', lambda: abs(a.state()['zv'] - 0) < .001)
+            assert a.state()['popups'] >= 1, 'The view options menu closed when the list toggle was clicked'
+            a.click(x + w / 6, y + h / 2); a.until('Menu grid toggle: last icon', lambda: abs(a.state()['zv'] - 4) < .12)  # returns to the value the thumb was left on
+            assert a.state()['popups'] >= 1, 'The view options menu closed when the grid toggle was clicked'
         def clean_mode_toggles():
-            if a.snap()['popups'] > 0:
+            if a.state()['popups'] > 0:
                 a.key(27)
-                a.until('View options close', lambda: a.snap()['popups'] == 0, 2)
-            if abs(a.snap()['zv'] - 4) >= .12:
+                a.until('View options close', lambda: a.state()['popups'] == 0, 2)
+            if abs(a.state()['zv'] - 4) >= .12:
                 set_stop(a, 4)
         a.retry_on_flap(test_mode_toggles, cleanup=clean_mode_toggles)
         a.key(27); time.sleep(.2)
-        if a.snap()['popups'] > 0:
+        if a.state()['popups'] > 0:
             a.key(27); time.sleep(.2)
         a.key(50,(17,)); a.key(49,(17,))
-        assert a.snap()['zoom'] == 4, 'Keyboard last icon'
+        assert a.state()['zoom'] == 4, 'Keyboard last icon'
 
     def persistence(a):
         for stop in range(6):
             set_stop(a, stop)
             a.view = 'saved'
             a.restart()
-            z = a.snap(); assert z['zoom'] == stop and abs(z['zv'] - stop) < .12, f'Restart lost {NAMES[stop]}: {z["zv"]}'
+            z = a.state(); assert z['zoom'] == stop and abs(z['zv'] - stop) < .12, f'Restart lost {NAMES[stop]}: {z["zv"]}'
         a.key(50,(17,)); a.restart(); a.key(49,(17,))
-        assert a.snap()['zoom'] == 5, 'Last icon lost on restart'
+        assert a.state()['zoom'] == 5, 'Last icon lost on restart'
 
     def columns(a):
         set_stop(a, 1)
-        rows = a.snap()['column_rows']
+        rows = a.state()['column_rows']
         x,y=cell_xy(a, rows)
-        a.click(x,y); assert a.snap()['cursor'] == rows, 'Second column starts after all rows'
-        a.key(36); a.key(40); assert a.snap()['cursor'] == 1, 'List down'
-        a.key(39); assert a.snap()['cursor'] == rows+1, 'List right'
+        a.click(x,y); assert a.state()['cursor'] == rows, 'Second column starts after all rows'
+        a.key(36); a.key(40); assert a.state()['cursor'] == 1, 'List down'
+        a.key(39); assert a.state()['cursor'] == rows+1, 'List right'
         for _ in range(120):
             wheel(a,-120)
             time.sleep(.01)
         time.sleep(.4)
-        s = a.snap()
+        s = a.state()
         assert s['last'] == (s['count']+rows-1)//rows, 'Wheel did not reach last column'
         x,y=cell_xy(a,s['count']-1)
         assert 240 <= x < 1080 and 46 < y < 720, f'Last item offscreen: {x,y}'
         a.click(x,y)
-        assert a.snap()['selection'] == ['file-00199.txt'], 'Last item not clickable'
+        assert a.state()['selection'] == ['file-00199.txt'], 'Last item not clickable'
         # The bottom bar remains available before hover and supports direct dragging.
         a.msg(0x200, 0, a.point(1000, 714))
         a.msg(0x201, 1, a.point(1000, 714))
@@ -299,22 +299,22 @@ def inside():
         a.msg(0x200, 1, a.point(250, 714))
         time.sleep(.08)
         a.msg(0x202, 0, a.point(250, 714))
-        a.until('Horizontal scrollbar did not reveal first column', lambda: a.snap()['first'] == 0)
+        a.until('Horizontal scrollbar did not reveal first column', lambda: a.state()['first'] == 0)
         a.key(36); time.sleep(.3)
         x,y=cell_xy(a,0); a.click(x,y)
-        assert a.snap()['cursor'] == 0, 'Home did not reveal first column'
+        assert a.state()['cursor'] == 0, 'Home did not reveal first column'
 
     def performance(a, stop):
         set_stop(a, stop)
         assert a.wait_ready()['count'] == 20000
-        before = a.snap()
+        before = a.state()
         delays = []
         for _ in range(80):
             delays.append(wheel(a,-120))
             delays.append(a.msg(0))
             time.sleep(.012)
         time.sleep(.3)
-        after = a.snap()
+        after = a.state()
         assert after['first'] > before['first'], f'No scroll in {NAMES[stop]}'
         ms = max(delays)*1000
         print(json.dumps(dict(stop=NAMES[stop], max_message_ms=round(ms,3), samples=len(delays))),flush=True)
@@ -329,9 +329,9 @@ def inside():
                     assert a.wait_ready()['loc'] == loc
                 a.retry_on_flap(open_place)
                 if loc == 5:
-                    assert a.snap()['view'] == 1, 'Just Made should stay in Details'
+                    assert a.state()['view'] == 1, 'Just Made should stay in Details'
                 else:
-                    assert a.snap()['zoom'] == 3, 'Special place should keep its own/default stop'
+                    assert a.state()['zoom'] == 3, 'Special place should keep its own/default stop'
             flaps_back = a.flaps
             for _ in range(4):
                 a.key(37,(18,))
@@ -341,10 +341,10 @@ def inside():
                         break
                     a.key(37,(18,))
             assert a.wait_ready()['path'] == str(WORK/'views'), 'History did not return to the fixture'
-            assert a.snap()['zoom'] == stop, 'Returning to fixture lost its saved stop'
+            assert a.state()['zoom'] == stop, 'Returning to fixture lost its saved stop'
             def run_special_search(flaps0):
                 a.key(70,(17,))
-                assert a.snap()['typing'], 'Reopened search did not take the keyboard'
+                assert a.state()['typing'], 'Reopened search did not take the keyboard'
                 if a.flaps != flaps0:
                     raise base.FlapInterrupted()
                 for char in 'file-0000':
@@ -354,15 +354,16 @@ def inside():
                     a.msg(0x102,ord(char)); time.sleep(.01)
                 if a.flaps != flaps0:
                     raise base.FlapInterrupted()
-                a.until('Search not ready', lambda: a.snap()['searching'] and a.snap()['count'] == 10)
+                a.until('Search not ready', lambda: (s := a.state())['searching'] and s['count'] == 10)
             def clean_special_search():
-                if a.snap()['search'] or a.snap()['searching'] or a.snap()['typing']:
+                s = a.state()
+                if s['search'] or s['searching'] or s['typing']:
                     a.key(27)
-                    a.until('Search did not close', lambda: not a.snap()['search'] and not a.snap()['searching'])
+                    a.until('Search did not close', lambda: not (s := a.state())['search'] and not s['searching'])
             a.retry_on_flap(run_special_search, cleanup=clean_special_search)
-            assert a.snap()['zoom'] == stop
+            assert a.state()['zoom'] == stop
             picture(a, 'search-'+NAMES[stop])
-            a.retry_on_flap(lambda _: (a.key(27), a.until('Search did not close', lambda: not a.snap()['searching'])))
+            a.retry_on_flap(lambda _: (a.key(27), a.until('Search did not close', lambda: not a.state()['searching'])))
 
     check('1-stops-open', WORK/'views', stops)
     check('2-keys-wheel', WORK/'views', keys)

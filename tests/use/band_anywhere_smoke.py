@@ -38,18 +38,18 @@ def release_edge(a):
     s = drag(a, (x + 300, down), (x + 300, above), steps=1)
     assert s['band'], 'No box while held across the edge'
     release(a, x + 300, above)
-    s = a.snap()
+    s = a.state()
     assert s['selection'] == NAMES([first, first + 1]), ('drag', s['selection'])
 
     failures = []
     for batch in ('burst', 'split'):
         for dx, label, seed in ((60, 'name', 4), (300, 'blank', 6)):
             a.click(x + 60, y + (seed + .5) * h)
-            assert a.snap()['selection'] == NAMES([first + seed]), ('seed', batch, label)
+            assert a.state()['selection'] == NAMES([first + seed]), ('seed', batch, label)
             at, after = a.point(x + dx, down), a.point(x + dx, above)
             if batch == 'split':
                 press(a, x + dx, down)
-                a.snap()  # Ensure the press reached a frame before release.
+                a.state()  # Ensure the press reached a frame before release.
             else:
                 a.msg(0x200, 0, at)
                 assert U.PostMessageW(a.hwnd, 0x201, 1, at)
@@ -57,24 +57,24 @@ def release_edge(a):
             assert U.PostMessageW(a.hwnd, 0x202, 0, at)
             assert U.PostMessageW(a.hwnd, 0x200, 0, after)
             time.sleep(.1)
-            s = a.snap()
+            s = a.state()
             if s['band'] or s['selection'] != NAMES([first + 1]):
                 failures.append((batch, label, s['selection'], s['band']))
     assert not failures, ('move after release', failures)
 
     # Scroll over the sidebar immediately after leaving the clicked row.
     press(a, x + 60, down)
-    a.snap()
+    a.state()
     assert U.PostMessageW(a.hwnd, 0x202, 0, a.point(x + 60, down))
     assert U.PostMessageW(a.hwnd, 0x200, 0, a.point(80, down))
     assert U.PostMessageW(a.hwnd, 0x20A, (0x10000 - 480) << 16, 0)
     time.sleep(.5)
-    s = a.snap()
+    s = a.state()
     assert s['first'] == first and s['row'][1] == y, ('sidebar wheel scrolled files', s['row'])
 
     # A subsequent button replaces the hover position, not the wheel delta.
     press(a, x + 60, down)
-    a.snap()
+    a.state()
     at = a.point(x + 300, down)
     assert U.PostMessageW(a.hwnd, 0x202, 0, a.point(x + 60, down))
     assert U.PostMessageW(a.hwnd, 0x200, 0, at)
@@ -82,7 +82,7 @@ def release_edge(a):
     assert U.PostMessageW(a.hwnd, 0x207, 16, at)
     assert U.PostMessageW(a.hwnd, 0x208, 0, at)
     time.sleep(.5)
-    s = a.snap()
+    s = a.state()
     assert s['first'] > first or s['row'][1] < y, ('lost wheel input', s['row'])
 
 
@@ -109,10 +109,10 @@ def details(a, theme):
         release(a, x + dx, ry(8))
     # A click with no drag on the blank part selects the row; Ctrl+click toggles; no box.
     a.click(x + 300, ry(6))
-    s = a.snap()
+    s = a.state()
     assert not s['band'] and s['selection'] == NAMES([6]), ('click', s['selection'])
     a.click(x + 300, ry(7), (17,))
-    assert a.snap()['selection'] == NAMES([6, 7]), 'Ctrl+click on a blank part'
+    assert a.state()['selection'] == NAMES([6, 7]), 'Ctrl+click on a blank part'
     # Ctrl+drag adds to the saved selection.
     a.click(x + 300, ry(1))
     s = drag(a, (x + 420, ry(5)), (x + 420, ry(8)), (17,))
@@ -123,17 +123,17 @@ def details(a, theme):
     px, py = x + 60, ry(3)
     press(a, px, py)
     move(a, px + 10, py + 30)
-    s = a.snap()
+    s = a.state()
     assert not s['band'], 'A press on a name started a box'
     release(a, px + 10, py + 30)
     # Auto-scroll past the bottom edge.
     sx, sy = x + 420, ry(3)
     press(a, sx, sy)
     move(a, sx, sy + 100)
-    end = (sx, a.snap()['chrome']['client'][3] - a.snap()['chrome']['client'][1] + 30)
+    end = (sx, a.state()['chrome']['client'][3] - a.state()['chrome']['client'][1] + 30)
     U.PostMessageW(a.hwnd, 0x200, 1, a.point(*end))
-    a.until('Edge did not scroll', lambda: a.snap()['first'] > 3, 8)
-    s = a.snap()
+    a.until('Edge did not scroll', lambda: a.state()['first'] > 3, 8)
+    s = a.state()
     assert s['band'] and 'item-0003.txt' in s['selection'] and len(s['selection']) > 12, ('autoscroll', s['first'], len(s['selection']))
     release(a, *end)
     time.sleep(.3)
@@ -170,11 +170,11 @@ def grid(a, stop, view_name):
     ix, iy = cell_xy(a, 0)
     press(a, ix, iy)
     move(a, ix + 12, iy + 12)
-    assert not a.snap()['band'], f'{view_name}: a press on an icon started a box'
+    assert not a.state()['band'], f'{view_name}: a press on an icon started a box'
     release(a, ix + 12, iy + 12)
     # A click with no drag on blank padding selects that item.
     a.click(*start)
-    s = a.snap()
+    s = a.state()
     assert not s['band'] and len(s['selection']) == 1, (view_name, 'click', s['selection'])
 
 
@@ -183,7 +183,7 @@ def small_window(a, stop):
     dpi = U.GetDpiForWindow(a.hwnd) / 96
     U.SetWindowPos(a.hwnd, None, 0, 0, int(360 * dpi), int(280 * dpi), 0x16)
     time.sleep(.5)
-    s = a.snap()
+    s = a.state()
     x, y, w, h = s['row']
     if stop == 0:
         ry = lambda i: y + (i - s['first']) * 36 + 18
@@ -216,12 +216,12 @@ def persian(a):
     a.click(x + 300, ry(1))
     press(a, x + 100, ry(2))
     move(a, x + 110, ry(2) - 30)
-    assert not a.snap()['band'], 'A press on the Persian name started a box'
+    assert not a.state()['band'], 'A press on the Persian name started a box'
     release(a, x + 110, ry(2) - 30)
     # Index 3: a name longer than the column has no blank part; the whole cell is its text.
     press(a, x + 340, ry(3))
     move(a, x + 350, ry(3) - 40)
-    assert not a.snap()['band'], 'A press on a long Persian name started a box'
+    assert not a.state()['band'], 'A press on a long Persian name started a box'
     release(a, x + 350, ry(3) - 40)
     # Its row's Size cell is still blank.
     s = drag(a, (x + 420, ry(3)), (x + 420, ry(0)))
@@ -238,10 +238,10 @@ def open_blank(a, stop):
     else:
         pt = (x + 16 + 4, y + 6)   # a Medium tile's padding
     a.click(*pt)
-    assert a.snap()['selection'] == ['sub'], ('click on blank part', a.snap()['selection'])
+    assert a.state()['selection'] == ['sub'], ('click on blank part', a.state()['selection'])
     a.click(*pt)
     a.click(*pt)
-    a.until('Double click on a blank part did not open the folder', lambda: a.snap()['path'].endswith('sub'))
+    a.until('Double click on a blank part did not open the folder', lambda: a.state()['path'].endswith('sub'))
 
 
 def padding(a, stop, view_name):

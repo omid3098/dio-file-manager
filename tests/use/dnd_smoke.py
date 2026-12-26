@@ -48,19 +48,19 @@ def px(a, x, y):
 def enter(a, x, y, paths, keys=0, allowed=COPY | MOVE):
     X, Y = px(a, x, y)
     send(a, 'enter', X, Y, keys, allowed, *[str(p) for p in paths])
-    return a.snap()['dnd']
+    return a.state()['dnd']
 
 
 def over(a, x, y, keys=0, allowed=COPY | MOVE):
     X, Y = px(a, x, y)
     send(a, 'over', X, Y, keys, allowed)
-    return a.snap()['dnd']
+    return a.state()['dnd']
 
 
 def drop(a, x, y, keys=0, allowed=COPY | MOVE):
     X, Y = px(a, x, y)
     send(a, 'drop', X, Y, keys, allowed)
-    return a.snap()['dnd']
+    return a.state()['dnd']
 
 
 def leave(a):
@@ -68,11 +68,11 @@ def leave(a):
 
 
 def jobs_done(a, seconds=60):
-    a.until('Jobs did not finish', lambda: not a.snap()['jobs'] and not a.snap()['act'] & 8, seconds)
+    a.until('Jobs did not finish', lambda: not a.state()['jobs'] and not a.state()['act'] & 8, seconds)
 
 
 def item_xy(a, name):
-    s = a.snap()
+    s = a.state()
     i = s['names'].index(name)
     if s['view'] == 1 and s['zoom'] == 0:   # Details
         x, y, w, h = s['row']
@@ -81,15 +81,15 @@ def item_xy(a, name):
 
 
 def bg_xy(a):
-    d = a.snap()['dnd']['content']
+    d = a.state()['dnd']['content']
     return d[0] + d[2] - 40, d[1] + d[3] - 30   # the empty corner below the items
 
 
 def row_xy(a, target):
-    for x, y, w, h, t in a.snap()['dnd']['rows']:
+    for x, y, w, h, t in a.state()['dnd']['rows']:
         if t.lower() == str(target).lower():
             return x + w / 2, y + h / 2
-    raise AssertionError(f'No sidebar row for {target}: {a.snap()["dnd"]["rows"]}')
+    raise AssertionError(f'No sidebar row for {target}: {a.state()["dnd"]["rows"]}')
 
 
 def fresh():
@@ -191,9 +191,9 @@ def inside():
     def out_file(a):
         x, y = item_xy(a, 'a.txt')
         press_and_move(a, x, y, 3, 2)
-        assert a.snap()['dnd']['drags'] == 0, 'A press that barely moved must not start a drag'
+        assert a.state()['dnd']['drags'] == 0, 'A press that barely moved must not start a drag'
         press_and_move(a, x, y, 40, 10)
-        s = a.snap()
+        s = a.state()
         assert s['dnd']['drags'] == 1, s['dnd']
         assert s['selection'] == ['a.txt'], f'A press on an unselected item selects it first: {s["selection"]}'
         want = str(SAND / 'src' / 'a.txt')
@@ -204,10 +204,10 @@ def inside():
     def out_folder_persian(a):
         x, y = item_xy(a, 'folder')
         press_and_move(a, x, y, 40, 10)
-        assert a.snap()['dnd']['drag_data'] == [str(SAND / 'src' / 'folder')], a.snap()['dnd']
+        assert a.state()['dnd']['drag_data'] == [str(SAND / 'src' / 'folder')], a.state()['dnd']
         x, y = item_xy(a, PERSIAN)
         press_and_move(a, x, y, 40, 10)
-        d = a.snap()['dnd']
+        d = a.state()['dnd']
         assert d['drags'] == 2 and d['drag_data'] == [str(SAND / 'src' / PERSIAN)], d
         a.snap('out-persian-name')
 
@@ -217,31 +217,31 @@ def inside():
             a.click(x, y, (17,))
         x, y = item_xy(a, 'b.txt')
         press_and_move(a, x, y, 40, 10)
-        d = a.snap()['dnd']
+        d = a.state()['dnd']
         assert sorted(Path(p).name for p in d['drag_data']) == ['a.txt', 'b.txt'], d
         x, y = item_xy(a, 'folder')   # an unselected item: only it is dragged
         press_and_move(a, x, y, 40, 10)
-        assert a.snap()['selection'] == ['folder'] and a.snap()['dnd']['drag_data'] == [str(SAND / 'src' / 'folder')]
+        assert a.state()['selection'] == ['folder'] and a.state()['dnd']['drag_data'] == [str(SAND / 'src' / 'folder')]
 
     def out_300(a):
         a.key(ord('A'), (17,))
-        assert a.snap()['selected'] == 300
+        assert a.state()['selected'] == 300
         x, y = item_xy(a, 'file-000.txt')
         t0 = time.monotonic()
         press_and_move(a, x, y, 40, 10)
-        d = a.snap()['dnd']
+        d = a.state()['dnd']
         assert len(d['drag_data']) == 300 and sorted(d['drag_data']) == sorted(str(SAND / 'many' / f'file-{i:03}.txt') for i in range(300)), len(d['drag_data'])
         print(json.dumps({'drag_of_300_seconds': round(time.monotonic() - t0, 2)}), flush=True)
 
     def out_details(a):
         x, y = item_xy(a, 'b.txt')
         press_and_move(a, x, y, 40, 4)
-        d = a.snap()['dnd']
+        d = a.state()['dnd']
         assert d['drags'] == 1 and d['drag_data'] == [str(SAND / 'src' / 'b.txt')], d
-        s = a.snap()
+        s = a.state()
         x, y, w, h = s['row']
         press_and_move(a, x + w - 20, y + 18, 40, 4)   # the blank end of a row is for clicks and the selection box, not a drag
-        assert a.snap()['dnd']['drags'] == 1, 'A press far from the icon and name must not drag'
+        assert a.state()['dnd']['drags'] == 1, 'A press far from the icon and name must not drag'
 
     # ---- in ----
     def in_background(a):
@@ -253,7 +253,7 @@ def inside():
         assert d['last_effect'] == MOVE and d['last_n'] == 1 and d['last_dest'] == str(SAND / 'dst'), d
         jobs_done(a)
         assert (SAND / 'dst' / 'one.txt').read_text() == 'one.txt' and not (SAND / 'ext' / 'one.txt').exists()
-        a.until('The moved file was not listed', lambda: 'one.txt' in a.snap()['names'])
+        a.until('The moved file was not listed', lambda: 'one.txt' in a.state()['names'])
         # Ctrl copies
         d = enter(a, x, y, [SAND / 'ext' / 'two.txt'], CTRL)
         assert d['effect'] == COPY, d
@@ -270,7 +270,7 @@ def inside():
     def in_folder_item(a):
         x, y = item_xy(a, 'sub')
         d = enter(a, x, y, [SAND / 'ext' / 'one.txt', SAND / 'ext' / 'two.txt'])
-        assert (d['kind'], d['effect'], d['dest'], d['item']) == (2, MOVE, str(SAND / 'dst' / 'sub'), a.snap()['names'].index('sub')), d
+        assert (d['kind'], d['effect'], d['dest'], d['item']) == (2, MOVE, str(SAND / 'dst' / 'sub'), a.state()['names'].index('sub')), d
         a.snap('drop-over-folder')
         drop(a, x, y)
         jobs_done(a)
@@ -287,7 +287,7 @@ def inside():
         assert d['effect'] == 0 and d['kind'] == 0, d
         drop(a, x, y)
         time.sleep(.5)
-        assert a.snap()['dnd']['drops'] == 0 and not a.snap()['jobs'] and (SAND / 'dst' / 'sub' / 'deep').exists()
+        assert a.state()['dnd']['drops'] == 0 and not a.state()['jobs'] and (SAND / 'dst' / 'sub' / 'deep').exists()
         d = enter(a, x, y, [SAND / 'dst' / 'keep.txt'])   # a move into the folder it already sits in (the background)
         bx, by = bg_xy(a)
         d = over(a, bx, by)
@@ -306,16 +306,16 @@ def inside():
         d = over(a, bx, by, CTRL)
         assert d['effect'] == 0, d
         drop(a, bx, by)
-        assert a.snap()['dnd']['drops'] == 0
+        assert a.state()['dnd']['drops'] == 0
 
     def in_conflict(a):
         (SAND / 'ext' / 'keep.txt').write_text('other', encoding='utf-8')
         bx, by = bg_xy(a)
         enter(a, bx, by, [SAND / 'ext' / 'keep.txt'], CTRL)
         drop(a, bx, by, CTRL)
-        a.until('The conflict dialog did not open', lambda: a.snap()['act'] & 8)
+        a.until('The conflict dialog did not open', lambda: a.state()['act'] & 8)
         a.snap('drop-conflict')
-        a.click(*center(a.snap()['conflict_keep']))
+        a.click(*center(a.state()['conflict_keep']))
         jobs_done(a)
         assert (SAND / 'dst' / 'keep.txt').read_text() == 'keep' and len(list((SAND / 'dst').glob('keep*.txt'))) == 2
 
@@ -346,7 +346,7 @@ def inside():
         drop(a, x, y)
         jobs_done(a)
         assert not (SAND / 'ext' / 'one.txt').exists()
-        a.until('The bin count did not change', lambda: a.snap()['trash'] > 0)
+        a.until('The bin count did not change', lambda: a.state()['trash'] > 0)
 
     def in_added_folder_row(a):
         # a folder added with Add to Sidebar (Ctrl+D) takes a drop as the built-in places do; a missing one takes none
@@ -354,7 +354,7 @@ def inside():
         a.path(target)
         a.key(ord('D'), (17,))
         a.path(SAND / 'ext')
-        a.until('the added folder has no sidebar row', lambda: any(t.lower() == str(target).lower() for *_, t in a.snap()['dnd']['rows']), 4)
+        a.until('the added folder has no sidebar row', lambda: any(t.lower() == str(target).lower() for *_, t in a.state()['dnd']['rows']), 4)
         x, y = row_xy(a, target)
         d = enter(a, x, y, [SAND / 'ext' / 'one.txt'])
         assert (d['kind'], d['dest'].lower()) == (3, str(target).lower()), d
@@ -363,8 +363,8 @@ def inside():
         jobs_done(a)
         assert (target / 'one.txt').exists() and not (SAND / 'ext' / 'one.txt').exists()
         shutil.rmtree(target)
-        a.until('the row of a deleted folder still takes a drop', lambda: (a.msg(0), not any(t.lower() == str(target).lower() for *_, t in a.snap()['dnd']['rows']))[1], 6)
-        x, y = [r for r in a.snap()['sbrows'] if r['key'].lower() == str(target).lower()][0]['r'][:2]
+        a.until('the row of a deleted folder still takes a drop', lambda: (a.msg(0), not any(t.lower() == str(target).lower() for *_, t in a.state()['dnd']['rows']))[1], 6)
+        x, y = [r for r in a.state()['sbrows'] if r['key'].lower() == str(target).lower()][0]['r'][:2]
         d = enter(a, x + 40, y + 18, [SAND / 'ext' / 'two.txt'])
         assert d['kind'] == 0 and d['effect'] == 0, d
         leave(a)
@@ -381,28 +381,28 @@ def inside():
         for p in (big, other):
             enter(a, bx, by, [p], CTRL)
             drop(a, bx, by, CTRL)
-        a.until('Two jobs did not run at once', lambda: len(a.snap()['jobs']) == 2)
+        a.until('Two jobs did not run at once', lambda: len(a.state()['jobs']) == 2)
         s = a.snap('drop-while-copying')
         jobs_done(a, 120)
         assert (SAND / 'dst' / 'big.bin').stat().st_size == 24 << 20 and (SAND / 'dst' / 'big2.bin').stat().st_size == 24 << 20
 
     def in_scroll(a):
-        s = a.snap()
+        s = a.state()
         d = s['dnd']
         x = d['content'][0] + d['content'][2] / 2
         bottom = d['content'][1] + d['content'][3] - 8
         enter(a, x, bottom, [SAND / 'ext' / 'one.txt'])
-        before = a.snap()['dnd']['scroll_y']
+        before = a.state()['dnd']['scroll_y']
         for _ in range(12):
             over(a, x, bottom)
             time.sleep(.05)
-        after = a.snap()['dnd']['scroll_y']
+        after = a.state()['dnd']['scroll_y']
         assert after > before + 20, (before, after)
         top = d['content'][1] + (40 if s['zoom'] == 0 else 0) + 8
         for _ in range(40):
             over(a, x, top)
             time.sleep(.05)
-        assert a.snap()['dnd']['scroll_y'] < after, 'The top edge did not scroll back'
+        assert a.state()['dnd']['scroll_y'] < after, 'The top edge did not scroll back'
         leave(a)
 
     def in_small_window(a):
@@ -411,13 +411,13 @@ def inside():
         assert d['kind'] == 2, d
         a.snap('drop-small-window')
         leave(a)
-        assert not a.snap()['dnd']['session']
+        assert not a.state()['dnd']['session']
 
     def in_leave(a):
         x, y = item_xy(a, 'sub')
         enter(a, x, y, [SAND / 'ext' / 'one.txt'])
         leave(a)
-        d = a.snap()['dnd']
+        d = a.state()['dnd']
         assert d['session'] == 0 and d['effect'] == 0 and d['drops'] == 0
         assert (SAND / 'ext' / 'one.txt').exists()
 
@@ -445,7 +445,7 @@ def inside():
         over(a, bx, by, CTRL, MOVE)
         drop(a, bx, by, CTRL, MOVE)
         time.sleep(.5)
-        assert a.snap()['dnd']['drops'] == 0 and one.exists() and not (SAND / 'dst' / 'one.txt').exists()
+        assert a.state()['dnd']['drops'] == 0 and one.exists() and not (SAND / 'dst' / 'one.txt').exists()
 
     def in_long_path(a):
         # a source path of 590 characters (over 1040 bytes in UTF-8) reaches the job and the file arrives, by copy and by move
@@ -488,7 +488,7 @@ def inside():
         try:
             far = long_file(long_dir(SAND / 'ext' / 'from'), 'far.txt', 'far')
             a.path(parent)
-            a.until('the long folder did not open', lambda: a.snap()['path'] == str(parent), 6)
+            a.until('the long folder did not open', lambda: a.state()['path'] == str(parent), 6)
             x, y = item_xy(a, child.name)
             d = enter(a, x, y, [SAND / 'ext' / 'one.txt', far], CTRL)
             assert (d['kind'], d['dest']) == (2, str(child)), d
@@ -524,7 +524,7 @@ def inside():
             assert long_read(Path(drive) / 'across-two.txt') == 'across two' and long_read(two) is None, 'The moved long-path file did not arrive on the other drive'
             parent, child = long_parent(Path(drive) / 'in')
             a.path(parent)
-            a.until('the long folder on the other drive did not open', lambda: a.snap()['path'].lower() == str(parent).lower(), 6)
+            a.until('the long folder on the other drive did not open', lambda: a.state()['path'].lower() == str(parent).lower(), 6)
             x, y = item_xy(a, child.name)
             d = enter(a, x, y, [SAND / 'ext' / 'one.txt', SAND / 'ext' / 'three.txt'])
             assert (d['kind'], d['effect']) == (2, COPY), d   # another drive copies
@@ -548,7 +548,7 @@ def inside():
             a.key(ord('D'), (17,))
             time.sleep(.08)
         a.path(SAND / 'ext')
-        a.until('70 added rows did not show', lambda: sum(1 for *_, t in a.snap()['dnd']['rows'] if t.lower().startswith(str(many).lower())) == 70, 10)
+        a.until('70 added rows did not show', lambda: sum(1 for *_, t in a.state()['dnd']['rows'] if t.lower().startswith(str(many).lower())) == 70, 10)
         for i in (0, 56, 63, 64, 69):
             target = many / f'f{i:02}'
             x, y = row_xy(a, target)
@@ -564,9 +564,9 @@ def inside():
 
     def in_source_follows(a):
         # a file leaves the open folder from another process (what Explorer does after an outgoing move): the list drops it
-        assert 'keep.txt' in a.snap()['names']
+        assert 'keep.txt' in a.state()['names']
         shutil.move(str(SAND / 'dst' / 'keep.txt'), str(SAND / 'ext' / 'keep.txt'))
-        a.until('The moved-out file stayed listed', lambda: 'keep.txt' not in a.snap()['names'], 15)
+        a.until('The moved-out file stayed listed', lambda: 'keep.txt' not in a.state()['names'], 15)
 
     subprocess.run(['subst', f'{letter}:', str(SAND / 'drive')], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
