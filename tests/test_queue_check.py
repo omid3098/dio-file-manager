@@ -4,7 +4,7 @@ import os
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import queue_check
 
@@ -96,6 +96,15 @@ class QueueBuildTest(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     queue_check.build_candidate(root / 'build', root, root / 'console')
                 run.assert_not_called()
+
+    def test_console_checks_bound_parallelism_and_include_ops(self):
+        with tempfile.TemporaryDirectory() as directory, patch('sys.path', []), \
+                patch.dict('sys.modules', input_smoke=MagicMock(WORK=Path(directory)), clipboard_guard=MagicMock()), \
+                patch.object(queue_check, 'run') as run:
+            build = Path(directory) / 'build'
+            queue_check.console_checks(build)
+            run.assert_called_once_with(['ctest', '--test-dir', build, '-C', 'MinSizeRel',
+                                         '-j', '4', '--output-on-failure'])
 
 
 if __name__ == '__main__':

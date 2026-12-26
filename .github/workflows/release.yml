@@ -70,7 +70,7 @@ jobs:
       # does not list it (on C: or D:). It runs in the full check on the author's machine before changes land.
       - name: Test
         if: env.TAG != ''
-        run: ctest --test-dir build -C MinSizeRel --output-on-failure -E dfm-ops
+        run: ctest --test-dir build -C MinSizeRel -j 4 --output-on-failure -E dfm-ops
 
       - name: Smoke packed executable
         if: env.TAG != ''
