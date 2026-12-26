@@ -66,18 +66,18 @@ def menu(a, label, item=True):
         a.rclick(*a.cell_xy(0))
     else:
         a.rclick(700, 420)
-    assert a.snap()['ctx'], 'Context menu did not open'
+    assert a.state()['ctx'], 'Context menu did not open'
     a.menu_choose(label)
 
 
 def click_rect(a, index):
-    x, y, w, h = a.snap()['action_rects'][index]
+    x, y, w, h = a.state()['action_rects'][index]
     assert w > 0 and h > 0, ('Button has no hit area', index, x, y, w, h)
     a.click(x+w/2, y+h/2)
 
 
 def finished(a):
-    a.until('Operation did not finish', lambda: not (a.snap()['act'] & 2), 15)
+    a.until('Operation did not finish', lambda: not (a.state()['act'] & 2), 15)
 
 
 class Probe:
@@ -332,9 +332,9 @@ def inside():
             finally:
                 close_native(a, h)
         if toast:
-            a.until('Expected an Open error notice', lambda: a.snap()['toast_rect'][3] > 0)
+            a.until('Expected an Open error notice', lambda: a.state()['toast_rect'][3] > 0)
         else:
-            assert a.snap()['toast_rect'][3] == 0, 'Open showed an unexpected toast'
+            assert a.state()['toast_rect'][3] == 0, 'Open showed an unexpected toast'
         actual = opened.read_text(encoding='utf-8').splitlines() if opened.exists() else []
         assert actual == recorded + [verb+'\t'+str(SAND/name) for verb, name in expected], actual
         if not choice:
@@ -351,16 +351,16 @@ def inside():
 
     def missing_open(a):
         a.cell(0)
-        assert a.snap()['selection'] == ['پروندهٔ پاک‌شده.dfm-noassoc']
+        assert a.state()['selection'] == ['پروندهٔ پاک‌شده.dfm-noassoc']
         (SAND/'پروندهٔ پاک‌شده.dfm-noassoc').unlink()
         a.key(13)
 
     def multi_open(a):
-        names = a.snap()['names']
+        names = a.state()['names']
         a.cell(0)
         for i in range(1, len(names)):
             a.cell(i, (17,))
-        assert sorted(a.snap()['selection']) == sorted(names)
+        assert sorted(a.state()['selection']) == sorted(names)
         menu(a, 'Open')
 
     def control(a, label):
@@ -369,7 +369,7 @@ def inside():
         with Probe(a.hwnd) as probe:
             for _ in range(8):
                 a.rclick(700, 420)
-                assert a.snap()['ctx'], 'Context menu did not open'
+                assert a.state()['ctx'], 'Context menu did not open'
                 a.key(27)
         (WORK/(label+'-control.json')).write_text(json.dumps(dict(longest_ms=round(probe.longest*1000, 1))), encoding='utf-8')
         return probe.longest + .15
@@ -415,7 +415,7 @@ def inside():
         before = pink('2c-terminal-fails-before')
         a.rclick(180, 150)
         with Probe(a.hwnd) as probe:
-            assert a.snap()['ctx'], 'Context menu did not open'
+            assert a.state()['ctx'], 'Context menu did not open'
             a.menu_choose('Open in Terminal')
         assert probe.longest < .25, f'The window did not answer for {probe.longest*1000:.0f} ms'
         time.sleep(3.5)   # idle: the worker fails after 2 s, and nothing else wakes the window
@@ -476,21 +476,21 @@ def inside():
         t0 = time.monotonic()
         def pointer():
             """Rests the pointer on the toast: CUI then never ages it, so a busy computer cannot take it away mid-check, and it opens CUI's stack."""
-            tx, ty, tw, th = a.snap()['toast_rect']
+            tx, ty, tw, th = a.state()['toast_rect']
             a.msg(0x200, 0, a.point(tx + tw / 2, ty + th / 2))
         def steady():
             """The label's rise and the toast's entrance have ended: both rectangles stay put (a busy computer draws them late)."""
             last, end = None, time.monotonic() + 10
             while time.monotonic() < end:
-                s = a.snap(); now = s['toast_rect'] + s['pill_rect']
+                s = a.state(); now = s['toast_rect'] + s['pill_rect']
                 if last and max(abs(x - y) for x, y in zip(now, last)) < .2: return
                 last = now; time.sleep(.3)
         if not before:
-            a.until('The Undo toast never showed', lambda: a.snap()['toast_rect'][3] > 0, 10)
+            a.until('The Undo toast never showed', lambda: a.state()['toast_rect'][3] > 0, 10)
             pointer()   # a toast under the pointer stays: the check may take longer than its 8 seconds
         def state(label, pill):
             def settled():
-                s = a.snap()
+                s = a.state()
                 return s['pill'].startswith(pill) and (before or s['pill_rect'][2] > 0)
             a.until(f'The label never showed {pill!r}', settled, 5)
             if before: time.sleep(.6)
@@ -507,7 +507,7 @@ def inside():
             apart = py + ph <= ty or px + pw <= tx or tx + tw <= px or ty + th <= py
             assert apart, f'{label}: the notice {s["toast_rect"]} covers the label {s["pill_rect"]}'
             assert not (px < tx + tw and tx < px + pw) or py + ph <= ty, f'{label}: label and notice share a column without a gap'
-        names = a.snap()['names']
+        names = a.state()['names']
         assert names[-1] == TOAST_FILES[1], names
         a.key(35)   # End: the long Persian name
         state('one', f'“{TOAST_FILES[1][:8]}')   # the label shortens a long name at a whole character
@@ -524,7 +524,7 @@ def inside():
             for button, action in ((4,'replace'), (3,'both'), (2,'skip')):
                 (dest/name).write_text('original', encoding='utf-8')
                 a.path(dest); a.key(ord('V'), (17,))
-                a.until('No name conflict dialog', lambda: a.snap()['act'] & 8)
+                a.until('No name conflict dialog', lambda: a.state()['act'] & 8)
                 a.snap('conflict-'+action)
                 click_rect(a, button); finished(a)
                 assert (source/name).read_text(encoding='utf-8') == 'incoming'
@@ -548,7 +548,7 @@ def inside():
             assert clipboard_state(a.hwnd)[1], 'The cut did not put the file on the clipboard'
             (dest/name).write_text('original', encoding='utf-8')
             a.path(dest); a.key(ord('V'), (17,))
-            a.until('No name conflict dialog', lambda: a.snap()['act'] & 8)  # the move waits here
+            a.until('No name conflict dialog', lambda: a.state()['act'] & 8)  # the move waits here
             errors, ready = [], threading.Event()
             def other_program():
                 try: hold_then_write(os.environ['DFM_TEST_CLIP_HANDSHAKE'], ready, 'copied elsewhere')
@@ -620,7 +620,7 @@ def inside():
             assert clipboard_state(a.hwnd)[1], 'The copy did not reach the clipboard while another program held it'
             a.path(dest)
             key_while_held(ord('V'))
-            a.until('No name conflict dialog while another program held the clipboard', lambda: a.snap()['act'] & 8, 10)
+            a.until('No name conflict dialog while another program held the clipboard', lambda: a.state()['act'] & 8, 10)
             click_rect(a, 4); finished(a)
             assert (dest/name).read_text(encoding='utf-8') == 'incoming'
 
@@ -656,12 +656,12 @@ def inside():
 
         def prompt():
             a.key(46, (16,))
-            a.until('Shift+Delete did not ask', lambda: a.snap()['act'] & 4)
+            a.until('Shift+Delete did not ask', lambda: a.state()['act'] & 4)
 
         def cancelled():
-            a.until('Cancel left the dialog open', lambda: not a.snap()['act'] & 4)
+            a.until('Cancel left the dialog open', lambda: not a.state()['act'] & 4)
             assert target.exists(), 'Cancel deleted the file'
-            assert a.snap()['selection'] == [target.name], 'Cancel lost selection'
+            assert a.state()['selection'] == [target.name], 'Cancel lost selection'
 
         a.cell(0)
         prompt()
@@ -701,7 +701,7 @@ def inside():
             burst = CopyData(0x44464B, C.sizeof(key), C.addressof(key))
             a.keys(mods)
             a.msg(0x4A, 0, C.addressof(burst))
-            assert a.snap()['act'] & 4 and target.exists(), f'Enter with focus move {move}, {mods} activated a button'
+            assert a.state()['act'] & 4 and target.exists(), f'Enter with focus move {move}, {mods} activated a button'
             a.keys(())
             a.key(27)
             cancelled()
@@ -712,28 +712,28 @@ def inside():
         a.msg(0x7)
         for key in (13, 32):
             a.msg(0x100, key, 0x40000001)
-            assert a.snap()['act'] & 4 and target.exists(), 'A repeat without a fresh press confirmed Delete'
+            assert a.state()['act'] & 4 and target.exists(), 'A repeat without a fresh press confirmed Delete'
             a.msg(0x101, key, 0xC0000001)
         for key in (13, 32):
             for modifier in (18, 17, 91):
                 a.key(key, (modifier,))
-                assert a.snap()['act'] & 4 and target.exists(), (key, modifier, 'Modified key confirmed Delete')
+                assert a.state()['act'] & 4 and target.exists(), (key, modifier, 'Modified key confirmed Delete')
         a.keys((18,))
         a.msg(0x104, 32, 0x20000001)  # Windows sends Alt+Space as WM_SYSKEYDOWN.
         a.msg(0x105, 32, 0xE0000001)
         a.keys(())
-        assert a.snap()['act'] & 4 and target.exists(), 'Alt+Space confirmed Delete'
+        assert a.state()['act'] & 4 and target.exists(), 'Alt+Space confirmed Delete'
         a.key(27)
         cancelled()
 
         a.keys((16,))
         a.msg(0x100, 46, 1)
-        a.until('Held Shift+Delete did not ask', lambda: a.snap()['act'] & 4)
+        a.until('Held Shift+Delete did not ask', lambda: a.state()['act'] & 4)
         a.keys(())
         a.key(27)
         cancelled()
         a.msg(0x100, 46, 0x40000001)
-        assert not a.snap()['act'] & 2, 'Held Delete started a Trash job after Cancel'
+        assert not a.state()['act'] & 2, 'Held Delete started a Trash job after Cancel'
         cancelled()
         a.msg(0x101, 46, 0xC0000001)
         a.key(46)
@@ -741,14 +741,14 @@ def inside():
         finished(a)
         a.key(ord('Z'), (17,))
         a.until('Undo did not restore the fixture', target.exists)
-        a.until('Restored fixture was not listed', lambda: target.name in a.snap()['names'])
-        a.cell(a.snap()['names'].index(target.name))
+        a.until('Restored fixture was not listed', lambda: target.name in a.state()['names'])
+        a.cell(a.state()['names'].index(target.name))
 
         # The window dispatches Shift+Delete, Shift release, a Delete repeat, and Enter before drawing.
         burst = CopyData(0x44464B, 0, None)
         a.msg(0x4A, 0, C.addressof(burst))
-        a.until('Coalesced Shift+Delete and repeat did not leave the prompt open', lambda: a.snap()['act'] & 4)
-        assert not a.snap()['act'] & 2 and target.exists(), 'Coalesced Delete moved the file to Trash'
+        a.until('Coalesced Shift+Delete and repeat did not leave the prompt open', lambda: a.state()['act'] & 4)
+        assert not a.state()['act'] & 2 and target.exists(), 'Coalesced Delete moved the file to Trash'
         assert unexpected.read_bytes() == opened, 'Opening-frame Enter opened the file'
         a.key(13)
         a.until('Fresh Enter did not delete the file', lambda: not target.exists())
@@ -758,16 +758,16 @@ def inside():
         assert not target.exists(), 'Permanent delete was only Trash'
 
         target = SAND/'confirm mouse.txt'
-        a.until('Deleted file stayed in the listing', lambda: a.snap()['count'] == 3)
+        a.until('Deleted file stayed in the listing', lambda: a.state()['count'] == 3)
         a.cell(0)
-        assert a.snap()['selection'] == [target.name]
+        assert a.state()['selection'] == [target.name]
         prompt()
         click_rect(a, 6); finished(a)
         assert not target.exists(), 'Mouse confirm kept the file'
         target = SAND/'confirm space.txt'
-        a.until('Mouse-deleted file stayed in the listing', lambda: a.snap()['count'] == 2)
+        a.until('Mouse-deleted file stayed in the listing', lambda: a.state()['count'] == 2)
         a.cell(0)
-        assert a.snap()['selection'] == [target.name]
+        assert a.state()['selection'] == [target.name]
         prompt()
         a.key(32)
         a.until('Space did not activate focused Delete', lambda: not target.exists())
@@ -776,15 +776,15 @@ def inside():
 
     def hash_title(a):
         for leaf in ('budget##2026.txt', 'budget###2026.txt'):
-            a.cell(a.snap()['names'].index(leaf))
+            a.cell(a.state()['names'].index(leaf))
             title = f'Delete “{leaf}” Permanently?'
             a.key(46, (16,))
-            a.until('Shift+Delete did not show the full title', lambda: a.snap()['delete_title'] == title)
+            a.until('Shift+Delete did not show the full title', lambda: a.state()['delete_title'] == title)
             a.key(9)  # Focus Cancel before the resize.
             reflow_prompt(a)
-            assert a.snap()['delete_title'] == title
+            assert a.state()['delete_title'] == title
             a.key(13)
-            assert not a.snap()['act'] & 4 and (SAND/leaf).exists(), 'Resizing did not preserve Cancel focus'
+            assert not a.state()['act'] & 4 and (SAND/leaf).exists(), 'Resizing did not preserve Cancel focus'
 
     def reflow_prompt(a):
         window, client = W.RECT(), W.RECT()
@@ -794,37 +794,37 @@ def inside():
         scale = U.GetDpiForWindow(a.hwnd) / 96
         narrow = width - client.right + round(360 * scale)
         assert U.SetWindowPos(a.hwnd, None, 0, 0, narrow, height, 0x16)
-        a.until('Prompt did not reflow to narrow width', lambda: a.snap()['vw'] <= 361)
-        assert a.snap()['delete_title']
+        a.until('Prompt did not reflow to narrow width', lambda: a.state()['vw'] <= 361)
+        assert a.state()['delete_title']
         assert U.SetWindowPos(a.hwnd, None, 0, 0, width, height, 0x16)
-        a.until('Prompt did not return to desktop width', lambda: a.snap()['vw'] > 900)
+        a.until('Prompt did not return to desktop width', lambda: a.state()['vw'] > 900)
 
     def trash_permanent(a, keyboard_menu=False):
         from uuid import uuid4
 
         target = SAND/f'dfm-trash-{uuid4().hex}.txt'
         target.write_text('fixture', encoding='utf-8')
-        a.until('Test fixture did not appear', lambda: target.name in a.snap()['names'])
-        a.cell(a.snap()['names'].index(target.name))
-        assert a.snap()['selection'] == [target.name]
+        a.until('Test fixture did not appear', lambda: target.name in a.state()['names'])
+        a.cell(a.state()['names'].index(target.name))
+        assert a.state()['selection'] == [target.name]
         a.key(46)
         a.until('Fixture did not move to Trash', lambda: not target.exists())
         finished(a)
-        x, y, w, h = next(row['r'] for row in a.snap()['sbrows'] if row['key'] == 'trash')
+        x, y, w, h = next(row['r'] for row in a.state()['sbrows'] if row['key'] == 'trash')
         a.click(x+w/2, y+h/2)
-        a.until('Trash did not list the fixture', lambda: a.snap()['loc'] == 3 and a.snap()['state'] == 1)
+        a.until('Trash did not list the fixture', lambda: (s := a.state())['loc'] == 3 and s['state'] == 1)
         a.key(ord('F'), (17,))
         for ch in target.name:
             a.msg(0x102, ord(ch))
-        a.until('Trash filter did not isolate the fixture', lambda: a.snap()['names'] == [target.name])
+        a.until('Trash filter did not isolate the fixture', lambda: a.state()['names'] == [target.name])
         a.cell(0)
-        assert a.snap()['selection'] == [target.name], 'Trash confirm must target the fixture only'
+        assert a.state()['selection'] == [target.name], 'Trash confirm must target the fixture only'
 
         if keyboard_menu:
             for key in (32, 13):
                 a.rclick(*a.cell_xy(0))
                 for _ in range(3):
-                    level = a.snap()['cascades'][-1]
+                    level = a.state()['cascades'][-1]
                     i = level['highlight']
                     if i >= 0 and level['rows'][i]['label'] == 'Delete Permanently':
                         break
@@ -832,41 +832,41 @@ def inside():
                 else:
                     raise AssertionError('Could not highlight Delete Permanently')
                 a.key(key)
-                a.until('Keyboard menu activation did not open the prompt', lambda: a.snap()['views'] & 1)
+                a.until('Keyboard menu activation did not open the prompt', lambda: a.state()['views'] & 1)
                 if key == 32:
                     a.key(9); a.key(13)
-                    a.until('Tab from focused Delete did not move to Cancel', lambda: not a.snap()['views'] & 1)
-                    assert a.snap()['names'] == [target.name]
+                    a.until('Tab from focused Delete did not move to Cancel', lambda: not a.state()['views'] & 1)
+                    assert a.state()['names'] == [target.name]
             a.key(13)
-            a.until('Enter did not confirm the keyboard menu prompt', lambda: not a.snap()['views'] & 4 and target.name not in a.snap()['names'])
+            a.until('Enter did not confirm the keyboard menu prompt', lambda: not (s := a.state())['views'] & 4 and target.name not in s['names'])
             return
 
         a.rclick(*a.cell_xy(0))
-        rows = a.snap()['cascades'][-1]['rows']
+        rows = a.state()['cascades'][-1]['rows']
         x, y, w, h = next(row['r'] for row in rows if row['label'] == 'Delete Permanently')
         a.click(x+w/2, y+h/2)
-        a.until('Mouse-opened Trash delete prompt missing', lambda: a.snap()['views'] & 1)
+        a.until('Mouse-opened Trash delete prompt missing', lambda: a.state()['views'] & 1)
         time.sleep(.25)
         a.snap('trash-mouse-delete')
         a.key(13)
-        assert a.snap()['views'] & 1, 'Mouse-opened Trash prompt acted on Enter without focus'
+        assert a.state()['views'] & 1, 'Mouse-opened Trash prompt acted on Enter without focus'
         a.key(9); a.key(13)
-        a.until('Tab+Enter did not cancel the mouse-opened Trash prompt', lambda: not a.snap()['views'] & 1)
-        assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
+        a.until('Tab+Enter did not cancel the mouse-opened Trash prompt', lambda: not a.state()['views'] & 1)
+        assert a.state()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
 
         for action in ('Escape', 'Tab then Enter', 'Enter'):
             a.key(46, () if action == 'Enter' else (16,))
-            a.until('Trash Delete did not ask', lambda: a.snap()['views'] & 1)
-            assert a.snap()['names'] == [target.name], 'Trash item was removed before confirmation'
+            a.until('Trash Delete did not ask', lambda: a.state()['views'] & 1)
+            assert a.state()['names'] == [target.name], 'Trash item was removed before confirmation'
             if action == 'Tab then Enter':
                 a.key(9)
             if action != 'Escape':
                 reflow_prompt(a)
             a.key(27 if action == 'Escape' else 13)
-            a.until(f'Trash delete prompt stayed open after {action}', lambda: not a.snap()['views'] & 1)
+            a.until(f'Trash delete prompt stayed open after {action}', lambda: not a.state()['views'] & 1)
             if action != 'Enter':
-                assert a.snap()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
-        a.until('Enter did not permanently delete the Trash fixture', lambda: not a.snap()['views'] & 4 and target.name not in a.snap()['names'])
+                assert a.state()['selection'] == [target.name], 'Cancelling removed the Trash fixture'
+        a.until('Enter did not permanently delete the Trash fixture', lambda: not (s := a.state())['views'] & 4 and target.name not in s['names'])
 
     def progress(a):
         source, dest = SAND/'source', SAND/'destination'
@@ -884,12 +884,12 @@ def inside():
             with preserved_clipboard(a.hwnd):
                 a.path(source); a.cell(0); a.key(ord('C'), (17,))
                 a.path(dest); a.key(ord('V'), (17,))
-                a.until('Copy not running', lambda: a.snap()['job']['active'])
-                a.until('Copy made no byte progress', lambda: 0 < a.snap()['job']['done'] < a.snap()['job']['total'])
+                a.until('Copy not running', lambda: a.state()['job']['active'])
+                a.until('Copy made no byte progress', lambda: 0 < (job := a.state()['job'])['done'] < job['total'])
                 before = a.snap('copy-ring-before')['job']['done']
                 click_rect(a, 0)
-                a.until('Job popover missing', lambda: a.snap()['job']['popover'])
-                a.until('Copy stalled', lambda: a.snap()['job']['done'] > before + target.stat().st_size*.1)
+                a.until('Job popover missing', lambda: a.state()['job']['popover'])
+                a.until('Copy stalled', lambda: a.state()['job']['done'] > before + target.stat().st_size*.1)
                 after = a.snap('copy-popover')
                 from PIL import Image
                 x,y,w,h = after['action_rects'][0]

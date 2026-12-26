@@ -278,19 +278,19 @@ def fitted_icon(reference, stop, bare=None, native_limit=256):
 
 
 def main_menu(app, narrow=False):
-    app.click(*midpoint(app.snap()['menu_button']))
-    app.until('Main Menu did not open', lambda: app.snap()['popups'] == 1)
+    app.click(*midpoint(app.state()['menu_button']))
+    app.until('Main Menu did not open', lambda: app.state()['popups'] == 1)
     time.sleep(.25)
     if narrow:
         def highlight_visible(index):
-            s = app.snap()
+            s = app.state()
             x, y, w, h = s['menu_row']
             sx, sy, sw, sh = s['menu_view']
             return (s['menu_index'] == index and w > 0 and h > 0 and sx <= x <= sx + sw - w + 1
                     and sy <= y <= sy + sh - h + 1)
 
         # Up wraps to the last row. Scroll back to Show App Icons in the preferences group.
-        last = len(app.snap()['menu_rows']) - 1
+        last = len(app.state()['menu_rows']) - 1
         app.key(38)
         app.until('Last Main Menu row did not scroll into view', lambda: highlight_visible(last))
         for _ in range(last - 4):
@@ -305,7 +305,7 @@ def midpoint(rect):
 
 
 def toggle(app, enabled, overlap=False):
-    state = app.snap()
+    state = app.state()
     kb = state['kb_item']
     rows = [r for r in state['menu_rows'] if r[3] > 0 and r[1] < kb[1]]
     app.click(*midpoint(max(rows, key=lambda row: row[1])))
@@ -315,10 +315,10 @@ def toggle(app, enabled, overlap=False):
         'App icon preference was not committed when the click returned')
     if overlap:
         with window('overlapping-launch', 0) as launched:
-            assert launched.snap()['file_icons'] == enabled
+            assert launched.state()['file_icons'] == enabled
             print(json.dumps(dict(view=launched.name, launch_after_click_ms=round(1000 * (launched.started - clicked)),
                                   file_icons=enabled)), flush=True)
-    state = app.snap()
+    state = app.state()
     assert state['file_icons'] == enabled and state['popups'] == 0, state['file_icons']
 
 
@@ -326,11 +326,11 @@ def toggle(app, enabled, overlap=False):
 def window(label, stop, theme='dark', size='1080x720'):
     app = base.App(label, FIXTURE, 'saved', theme, extra=('--zoom', str(stop), '--size', size))
     try:
-        state = app.snap()
+        state = app.state()
         assert state['zoom'] == stop, state['zoom']
         if not state['hidden']:
             app.key(ord('H'), (17,))
-        app.until('Hidden fixture not visible', lambda: HIDDEN in app.snap()['names'])
+        app.until('Hidden fixture not visible', lambda: HIDDEN in app.state()['names'])
         yield app
     finally:
         app.close()
@@ -358,7 +358,7 @@ def check_idle(app, seconds=8, samples=1, size=None):
     def sample(flaps):
         if size:
             set_client_size(app, size)
-        wakes = app.snap()['icon_wakes']
+        wakes = app.state()['icon_wakes']
         start = len(frames(app))
         # A fixed one-second wait can consume the quiet gap after a display restore.
         for _ in range(4):
@@ -372,7 +372,7 @@ def check_idle(app, seconds=8, samples=1, size=None):
         time.sleep(seconds)
         cpu = 100 * (cpu_seconds(app.proc.pid) - used) / (time.monotonic() - began)
         end = len(frames(app))
-        after = app.snap()
+        after = app.state()
         interrupted = app.flaps != flaps
         print(json.dumps(dict(view=app.name, sample_seconds=seconds, frames=[start, end],
                               icon_wakes=[wakes, after['icon_wakes']], display_interrupted=interrupted,
@@ -442,13 +442,13 @@ def check_two_windows(app, reference):
         off, image = screenshot(app)
         assert near(center_rgb(off, image, PHOTO), PHOTO_RGB), 'OFF removed List thumbnail'
         assert not near(center_rgb(off, image, LOW), RED_RGB), 'OFF left the List ICO icon'
-        peer.until('Second window did not turn App Icons off', lambda: not peer.snap()['file_icons'])
+        peer.until('Second window did not turn App Icons off', lambda: not peer.state()['file_icons'])
         off, image = screenshot(peer)
         assert icon_match(off, image, ZIP, reference[ZIP][16], 16) < .5
 
         main_menu(peer)
         toggle(peer, True)
-        app.until('First window did not turn App Icons on', lambda: app.snap()['file_icons'])
+        app.until('First window did not turn App Icons on', lambda: app.state()['file_icons'])
         settled(app, reference)
     print('Passed two-window toggle sync in both directions and List thumbnails with icons off', flush=True)
 
@@ -497,18 +497,18 @@ def inside():
                 assert image.getpixel((round(cx + 41), round(cy))) != image.getpixel((round(cx + 76), round(cy))), 'Missing Halo page'
             if stop == 3 and theme == 'dark':
                 check_idle(app)
-                wakes = app.snap()['icon_wakes']
+                wakes = app.state()['icon_wakes']
                 app.key(0x74)  # F5
-                app.until('F5 did not request fresh app icons', lambda: app.snap()['icon_wakes'] > wakes)
+                app.until('F5 did not request fresh app icons', lambda: app.state()['icon_wakes'] > wakes)
                 settled(app, ref)
-                wakes = app.snap()['icon_wakes']
+                wakes = app.state()['icon_wakes']
                 app.msg(0x8000 + 25)  # Ask the app to emit the real Shell event on the private desktop.
-                app.until('Windows association change did not request fresh icons', lambda: app.snap()['icon_wakes'] > wakes)
+                app.until('Windows association change did not request fresh icons', lambda: app.state()['icon_wakes'] > wakes)
                 settled(app, ref)
                 folder = center_rgb(state, image, 'Projects')
                 unknown = center_rgb(state, image, UNKNOWN)
                 app.click(*icon_center(state, ZIP))
-                assert app.snap()['selection'] == [ZIP]
+                assert app.state()['selection'] == [ZIP]
                 main_menu(app)
                 capture(app, label + '-on-menu')
                 toggle(app, False)
@@ -524,7 +524,7 @@ def inside():
             else:
                 if stop == 0 and theme == 'dark':
                     app.click(*icon_center(state, ZIP))
-                    assert app.snap()['selection'] == [ZIP]
+                    assert app.state()['selection'] == [ZIP]
                 capture(app, label + '-on')
                 if stop == 1:
                     check_two_windows(app, ref)

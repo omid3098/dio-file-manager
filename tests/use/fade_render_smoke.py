@@ -132,11 +132,11 @@ def resize_logical(app: base.App, w: int, h: int):
 def wait_cols(app: base.App, cols: int, timeout: float = 4.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        s = app.snap()
+        s = app.state()
         if s['cols'] == cols:
             return s
         time.sleep(0.05)
-    raise AssertionError(f'Did not settle at cols={cols}, last cols={app.snap()["cols"]}')
+    raise AssertionError(f'Did not settle at cols={cols}, last cols={app.state()["cols"]}')
 
 
 def parse_frames(path: Path):
@@ -288,7 +288,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
         actual_renderer = detect_renderer(app.proc.pid, renderer)
         # Enable hidden files (Ctrl+H) so HiddenArchive appears (15 items total).
         app.key(ord('H'), (17,))
-        app.until('Hidden folder not shown', lambda: app.snap()['count'] == 15)
+        app.until('Hidden folder not shown', lambda: app.state()['count'] == 15)
         resize_logical(app, 1080, 760)
         s_settled = wait_cols(app, 5)
         names = s_settled['names']
@@ -299,7 +299,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
         # Select Downloads after Ctrl+H rebuild, then move mouse off the cell so hover does not interfere.
         app.cell(idx_dl)
         app.msg(0x200, 0, app.point(10, 10))
-        app.until('Downloads not selected', lambda: app.snap()['selection'] == ['Downloads'])
+        app.until('Downloads not selected', lambda: app.state()['selection'] == ['Downloads'])
         # Wait for photo thumbnail to decode & upload.
         time.sleep(0.55)
         s_settled = app.snap(f'settled-zlarge-{theme}-{renderer}')
@@ -353,7 +353,7 @@ def run_case(theme: str, renderer: str, folder: Path, *, save_captures: bool):
         resize_logical(app, 740, 760)
         wait_cols(app, 3)
         time.sleep(1.55)
-        s3 = app.snap()
+        s3 = app.state()
         assert s3['cols'] == 3, s3
 
         # Arm strip capture, then expand 740 -> 1080 (3 cols -> 5 cols).
@@ -583,13 +583,13 @@ def capture_zsmall_settled(theme: str, renderer: str, folder: Path):
         app = base.App(f'zsmall-{theme}-{renderer}', folder, 'grid', theme,
                        extra=('--zoom', '2', '--select', 'Downloads'))
         app.key(ord('H'), (17,))
-        app.until('Hidden folder not shown (Z_SMALL)', lambda: app.snap()['count'] == 15)
+        app.until('Hidden folder not shown (Z_SMALL)', lambda: app.state()['count'] == 15)
         resize_logical(app, 1080, 760)
         time.sleep(0.35)
-        s0 = app.snap()
+        s0 = app.state()
         app.cell(s0['names'].index('Downloads'))
         app.msg(0x200, 0, app.point(10, 10))
-        app.until('Downloads not selected (Z_SMALL)', lambda: app.snap()['selection'] == ['Downloads'])
+        app.until('Downloads not selected (Z_SMALL)', lambda: app.state()['selection'] == ['Downloads'])
         time.sleep(0.35)
         s = app.snap(f'settled-zsmall-{theme}-{renderer}')
         assert abs(s['icon_px'] - 32.0) < 1.0, f'Expected 32px icon at Z_SMALL, got {s["icon_px"]}'

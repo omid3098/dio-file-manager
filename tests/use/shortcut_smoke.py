@@ -82,7 +82,7 @@ def typed(a, text):
 
 
 def names(a):
-    return a.snap()['names']
+    return a.state()['names']
 
 
 def assert_revealed(s, leaf):
@@ -104,7 +104,7 @@ def assert_revealed(s, leaf):
 
 def open_menu(a, name, label=None):
     """Right click the named item. Its cell is brought into view first with the keyboard."""
-    s = a.snap()
+    s = a.state()
     listing = names(a)
     idx = listing.index(name)
     cols = s['cols']
@@ -116,7 +116,7 @@ def open_menu(a, name, label=None):
         for _ in range(idx % cols):
             a.key(39)
         time.sleep(.3)
-    s = a.snap()
+    s = a.state()
     x, y, w, h = s['row']
     col, row = idx % s['cols'], idx // s['cols'] - s['first']
     if a.view == "list":
@@ -131,7 +131,7 @@ def open_menu(a, name, label=None):
 
 def close_menu(a):
     a.key(27)
-    a.until('Esc did not close the menu', lambda: not a.snap()['ctx'])
+    a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
 
 
 def inside():
@@ -161,18 +161,18 @@ def inside():
 
     def lands(a, link, folder, leaf, picture=None):
         """Choose Open File Location on `link`: the window shows `folder` with `leaf` selected and in view; Back returns."""
-        start = a.snap()['path']
+        start = a.state()['path']
         s = open_menu(a, link, picture and picture + '-menu')
         assert s['lnk']['item'] == 1, 'No Open File Location for ' + link
         a.menu_choose('Open File Location')
-        a.until('Did not open the target folder', lambda: a.snap()['path'].lower() == str(folder).lower() and a.snap()['state'] != 0, 15)
-        a.until('Target not selected', lambda: a.snap()['selection'] == [leaf], 10)
+        a.until('Did not open the target folder', lambda: a.state()['path'].lower() == str(folder).lower() and a.state()['state'] != 0, 15)
+        a.until('Target not selected', lambda: a.state()['selection'] == [leaf], 10)
         s = a.snap(picture)
         assert s['lnk']['last'] == 'opened', s['lnk']
         idx = names(a).index(leaf)
         assert s['first'] * s['cols'] <= idx < (s['last'] + 1) * s['cols'], ('Target not scrolled into view', idx, s['first'], s['last'])
         a.key(37, (18,))   # Alt+Left: one history step
-        a.until('Back did not return to the shortcut folder', lambda: a.snap()['path'].lower() == start.lower(), 10)
+        a.until('Back did not return to the shortcut folder', lambda: a.state()['path'].lower() == start.lower(), 10)
 
     def file_target(a):
         lands(a, 'to-file.lnk', FAR, 'f099.txt', 'lnk-file')
@@ -186,11 +186,11 @@ def inside():
     def sibling_target(a):
         a.snap('lnk-sibling-before')
         open_menu(a, 'to-sibling.lnk'); a.menu_choose('Open File Location')
-        a.until('Sibling target not selected', lambda: a.snap()['selection'] == ['plain.txt'], 10)
+        a.until('Sibling target not selected', lambda: a.state()['selection'] == ['plain.txt'], 10)
 
     def drive_root(a):
         open_menu(a, 'to-root.lnk'); a.menu_choose('Open File Location')
-        a.until('Drive root did not open', lambda: a.snap()['path'].upper().rstrip('\\') == 'C:' and a.snap()['state'] != 0, 15)
+        a.until('Drive root did not open', lambda: a.state()['path'].upper().rstrip('\\') == 'C:' and a.state()['state'] != 0, 15)
 
     def start_menu(a):
         for link, folder, leaf in (('start-chrome.lnk', r'C:\Program Files\Google\Chrome\Application', 'chrome.exe'),
@@ -204,14 +204,14 @@ def inside():
         s = open_menu(a, 'Google Chrome.lnk', 'lnk-real-start-menu')
         assert s['lnk']['item'] == 1
         a.menu_choose('Open File Location')
-        a.until('Chrome folder did not open', lambda: a.snap()['path'].lower().endswith(r'chrome\application') and a.snap()['state'] != 0, 15)
-        a.until('chrome.exe not selected', lambda: a.snap()['selection'] == ['chrome.exe'], 10)
+        a.until('Chrome folder did not open', lambda: a.state()['path'].lower().endswith(r'chrome\application') and a.state()['state'] != 0, 15)
+        a.until('chrome.exe not selected', lambda: a.state()['selection'] == ['chrome.exe'], 10)
 
     def gone_target(a):
         open_menu(a, 'to-gone.lnk')
-        assert a.snap()['lnk']['item'] == 1
+        assert a.state()['lnk']['item'] == 1
         a.menu_choose('Open File Location')
-        a.until('No answer for a deleted target', lambda: a.snap()['lnk']['last'] == 'missing', 10)
+        a.until('No answer for a deleted target', lambda: a.state()['lnk']['last'] == 'missing', 10)
         time.sleep(.3)
         s = a.snap('lnk-gone-toast')
         assert s['path'].lower() == str(LINKS).lower(), ('The window moved', s['path'])
@@ -229,8 +229,8 @@ def inside():
     def two_selected(a):
         a.cell(names(a).index('to-file.lnk'))
         a.cell(names(a).index('to-folder.lnk'), (17,))
-        assert a.snap()['selected'] == 2
-        s = a.snap()
+        assert a.state()['selected'] == 2
+        s = a.state()
         listing = names(a); idx = listing.index('to-folder.lnk')
         x, y, w, h = s['row']
         a.rclick(x + 16 + (idx % s['cols'] + .5)*(w - 32)/s['cols'], y + (idx // s['cols'] - s['first'])*h + 40)
@@ -245,9 +245,9 @@ def inside():
         assert s['lnk']['item'] == 1, 'The offline shortcut has a file path'
         a.menu_choose('Open File Location')
         worst, t0 = 0, time.monotonic()
-        while a.snap()['lnk']['last'] == '' and time.monotonic() - t0 < OFFLINE_WAIT:
+        while a.state()['lnk']['last'] == '' and time.monotonic() - t0 < OFFLINE_WAIT:
             t1 = time.monotonic()
-            a.snap(); worst = max(worst, time.monotonic() - t1)
+            a.state(); worst = max(worst, time.monotonic() - t1)
             time.sleep(.2)
         took = time.monotonic() - t0
         s = a.snap('lnk-offline-toast')
@@ -258,22 +258,22 @@ def inside():
 
     def search_results(a):
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'to-file')
-        a.until('Search did not show the shortcut', lambda: a.snap()['searching'] and a.snap()['count'] == 1, 8)
+        a.until('Search did not show the shortcut', lambda: a.state()['searching'] and a.state()['count'] == 1, 8)
         s = open_menu(a, 'to-file.lnk', 'lnk-search')
         assert s['lnk']['item'] == 1
         a.menu_choose('Open File Location')
-        a.until('Search result did not open the target', lambda: a.snap()['path'].lower() == str(FAR).lower() and not a.snap()['searching'] and a.snap()['selection'] == ['f099.txt'], 15)
+        a.until('Search result did not open the target', lambda: a.state()['path'].lower() == str(FAR).lower() and not a.state()['searching'] and a.state()['selection'] == ['f099.txt'], 15)
 
     def search_location(a):
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'f200.txt')
-        a.until('Search result missing', lambda: a.snap()['names'] == ['f200.txt'], 10)
+        a.until('Search result missing', lambda: a.state()['names'] == ['f200.txt'], 10)
         open_menu(a, 'f200.txt')
         a.menu_choose('Open Item Location')
-        a.until('Did not leave search', lambda: not a.snap()['searching'] and a.snap()['state'] != 0)
+        a.until('Did not leave search', lambda: not a.state()['searching'] and a.state()['state'] != 0)
         assert_revealed(a.snap('search-location'), 'f200.txt')
 
     def small_window(a):
@@ -283,7 +283,7 @@ def inside():
         s = open_menu(a, 'to-file.lnk', 'lnk-small')
         assert s['lnk']['item'] == 1
         a.menu_choose('Open File Location')
-        a.until('Small window did not open the target', lambda: a.snap()['selection'] == ['f099.txt'], 15)
+        a.until('Small window did not open the target', lambda: a.state()['selection'] == ['f099.txt'], 15)
         s = a.snap('lnk-small-after')
         idx = names(a).index('f099.txt')
         assert s['first'] * s['cols'] <= idx < (s['last'] + 1) * s['cols'], ('Target not in view', idx, s['first'], s['last'])
@@ -292,7 +292,7 @@ def inside():
         s = open_menu(a, 'to-file.lnk')
         assert s['lnk']['item'] == 1
         a.menu_choose('Open File Location')
-        a.until('List view did not open the target', lambda: a.snap()['selection'] == ['f099.txt'], 15)
+        a.until('List view did not open the target', lambda: a.state()['selection'] == ['f099.txt'], 15)
 
     def far_target(link, leaf, scroll_first):
         """A far target (index 100 or 200 of 250) from a long, scrolled shortcut folder: it ends up selected and in view in the new listing."""
@@ -303,18 +303,18 @@ def inside():
                 for _ in range(14):
                     a.key(40)
                 time.sleep(.6)
-                assert a.snap()['first'] > 0, a.snap()['first']
-            type_w = a.snap()['type_w']
-            if a.view == 'grid' and a.snap()['zoom'] == 1:   # the column view: the first cell is the shortcut
-                x, y, w, h = a.snap()['row']
+                assert a.state()['first'] > 0, a.state()['first']
+            type_w = a.state()['type_w']
+            if a.view == 'grid' and a.state()['zoom'] == 1:   # the column view: the first cell is the shortcut
+                x, y, w, h = a.state()['row']
                 a.rclick(x + 80, y + h/2)
-                s = a.snap()
+                s = a.state()
                 assert s['selection'] == [link], s['selection']
             else:
                 s = open_menu(a, link)
             assert s['lnk']['item'] == 1
             a.menu_choose('Open File Location')
-            a.until('Far target not selected', lambda: a.snap()['path'].lower() == str(DEEP).lower() and a.snap()['selection'] == [leaf], 15)
+            a.until('Far target not selected', lambda: a.state()['path'].lower() == str(DEEP).lower() and a.state()['selection'] == [leaf], 15)
             time.sleep(.5)
             s = a.snap('lnk-far-' + leaf)
             assert_revealed(s, leaf)

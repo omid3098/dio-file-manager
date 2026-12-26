@@ -12,7 +12,7 @@ import input_smoke as base
 WORK = base.WORK
 
 def menu_pick(a, downs=0):
-    assert a.snap()['ctx']
+    assert a.state()['ctx']
     for _ in range(downs): a.key(40)
     a.key(13)
 
@@ -21,7 +21,7 @@ def centre(r):
     return r[0]+r[2]/2, r[1]+r[3]/2
 
 def sidebar(a, name):
-    row = next(r for r in a.snap()['sbrows'] if r['key'] == name)
+    row = next(r for r in a.state()['sbrows'] if r['key'] == name)
     a.click(*centre(row['r']))
     return a.wait_ready()
 
@@ -33,26 +33,26 @@ def sibling_menus(folder):
     os.environ['DFM_TEST_RECENT'] = str(recent)
     a = base.App('recent-location', folder, extra=('--loc','recent'))
     try:
-        assert a.snap()['names'] == ['inside.txt']
+        assert a.state()['names'] == ['inside.txt']
         a.rclick(*a.cell_xy(0)); menu_pick(a,3)
-        a.until('Recent location did not open', lambda: Path(a.snap()['path']) == target.parent and a.snap()['selection'] == [target.name])
+        a.until('Recent location did not open', lambda: Path(a.state()['path']) == target.parent and a.state()['selection'] == [target.name])
     finally: a.close()
     a = base.App('search-location', folder)
     try:
         a.key(ord('F'),(17,))
         for ch in 'inside': a.msg(0x102,ord(ch))
-        a.until('Search result missing', lambda: a.snap()['searching'] and a.snap()['names'] == [target.name], 12)
+        a.until('Search result missing', lambda: a.state()['searching'] and a.state()['names'] == [target.name], 12)
         a.rclick(*a.cell_xy(0)); menu_pick(a,3)
-        a.until('Search location did not open', lambda: Path(a.snap()['path']) == target.parent and a.snap()['selection'] == [target.name] and not a.snap()['searching'])
+        a.until('Search location did not open', lambda: Path(a.state()['path']) == target.parent and a.state()['selection'] == [target.name] and not a.state()['searching'])
     finally: a.close()
     a = base.App('star-unstar', folder)
     try:
         a.rclick(*a.cell_xy(1))
         a.menu_choose('Star'); sidebar(a,'starred')
-        assert a.snap()['names'] == ['note-0.txt']
+        assert a.state()['names'] == ['note-0.txt']
         a.rclick(*a.cell_xy(0))
         a.menu_choose('Unstar')
-        a.until('Unstar did not remove the item', lambda: a.snap()['count'] == 0)
+        a.until('Unstar did not remove the item', lambda: a.state()['count'] == 0)
     finally: a.close()
     fresh = WORK/'fresh-files'; fresh.mkdir(exist_ok=True)
     os.environ['DFM_TEST_FRESH_ONLY'] = str(fresh)
@@ -60,53 +60,53 @@ def sibling_menus(folder):
     try:
         child = fresh/'new-folder'; child.mkdir(exist_ok=True)
         (child/'new.txt').write_text('fresh fixture')
-        a.until('Fresh group missing', lambda: any(Path(g[0]) == child for g in a.snap()['fresh']), 15)
-        index = next(i for i,g in enumerate(a.snap()['fresh']) if Path(g[0]) == child)
-        x,y,w,h = a.snap()['row']
+        a.until('Fresh group missing', lambda: any(Path(g[0]) == child for g in a.state()['fresh']), 15)
+        index = next(i for i,g in enumerate(a.state()['fresh']) if Path(g[0]) == child)
+        x,y,w,h = a.state()['row']
         a.rclick(x+100,y+(index+.5)*h); menu_pick(a,1)
-        a.until('Fresh Open Folder did not navigate', lambda: a.snap()['loc'] == 0 and Path(a.snap()['path']) == child)
+        a.until('Fresh Open Folder did not navigate', lambda: a.state()['loc'] == 0 and Path(a.state()['path']) == child)
     finally: a.close()
     a = base.App('trash-and-sidebar', folder)
     victim = folder/'unique-crash-menu-trash.txt'; victim.write_text('restore me')
     try:
-        a.key(0x74); a.until('Trash fixture missing', lambda: victim.name in a.snap()['names'])
-        a.cell(a.snap()['names'].index(victim.name)); a.key(46)
-        a.until('Trash job did not finish', lambda: not victim.exists() and not a.snap()['act'] & 2)
+        a.key(0x74); a.until('Trash fixture missing', lambda: victim.name in a.state()['names'])
+        a.cell(a.state()['names'].index(victim.name)); a.key(46)
+        a.until('Trash job did not finish', lambda: not victim.exists() and not a.state()['act'] & 2)
         sidebar(a,'trash')
         a.key(36)
-        for _ in range(a.snap()['count']):
-            if a.snap()['selection'] == [victim.name]: break
+        for _ in range(a.state()['count']):
+            if a.state()['selection'] == [victim.name]: break
             a.key(39)
         else: raise AssertionError('Own Trash fixture missing')
-        a.rclick(*a.cell_xy(a.snap()['cursor'])); a.key(27)
-        a.rclick(a.snap()['vw']-40,a.snap()['vh']-160)
-        assert a.snap()['ctx']
+        a.rclick(*a.cell_xy(a.state()['cursor'])); a.key(27)
+        a.rclick(a.state()['vw']-40,a.state()['vh']-160)
+        assert a.state()['ctx']
         # Click the second row; only open confirmation, never empty the real Recycle Bin.
-        a.click(a.snap()['vw']-100,a.snap()['vh']-106)
-        assert a.snap()['views'] & 2
+        a.click(a.state()['vw']-100,a.state()['vh']-106)
+        assert a.state()['views'] & 2
         a.key(27)
         a.key(36)
-        for _ in range(a.snap()['count']):
-            if a.snap()['selection'] == [victim.name]: break
+        for _ in range(a.state()['count']):
+            if a.state()['selection'] == [victim.name]: break
             a.key(39)
         else: raise AssertionError('Own Trash fixture missing after background menu')
-        x,y = a.cell_xy(a.snap()['cursor'])
+        x,y = a.cell_xy(a.state()['cursor'])
         a.rclick(x,y); a.click(x+40,y+18)
         a.until('Trash item menu did not restore', victim.exists, 10)
         a.close(); a = base.App('sidebar-remove',folder)
         a.key(ord('D'),(17,))
-        row=next(r for r in a.snap()['sbrows'] if r['key'] == str(folder))
-        a.rclick(*centre(row['r'])); a.click(*centre(a.snap()['sbmenu']['remove']))
-        assert not any(r['key'] == str(folder) for r in a.snap()['sbrows'])
+        row=next(r for r in a.state()['sbrows'] if r['key'] == str(folder))
+        a.rclick(*centre(row['r'])); a.click(*centre(a.state()['sbmenu']['remove']))
+        assert not any(r['key'] == str(folder) for r in a.state()['sbrows'])
     finally: a.close()
     parent=WORK/'path-menu'; parent.mkdir(exist_ok=True)
     for name in ('a','b'): (parent/name).mkdir(exist_ok=True)
     a = base.App('path-submenu', parent/'b')
     try:
-        a.click(*centre(a.snap()['path_submenu']))
+        a.click(*centre(a.state()['path_submenu']))
         a.key(40); a.key(13)
-        a.until('Path submenu did not navigate', lambda: Path(a.snap()['path']) == parent/'a')
-        a.click(*centre(a.snap()['path_submenu'])); a.key(27)
+        a.until('Path submenu did not navigate', lambda: Path(a.state()['path']) == parent/'a')
+        a.click(*centre(a.state()['path_submenu'])); a.key(27)
     finally: a.close()
     print('PASS Recent/Search location, Unstar, Fresh Open Folder, Trash item/background, sidebar Remove, path submenu', flush=True)
 
@@ -121,10 +121,10 @@ def menu_regressions():
         for keyboard in (False, True):
             a = base.App(f'open-{view}-{bool(extra)}-{keyboard}', folder, view=view, extra=extra)
             try:
-                s = a.snap()
+                s = a.state()
                 if view == 'tree':
-                    a.until('Tree not ready', lambda: bool(a.snap()['tree']['items']))
-                    t = a.snap()['tree']
+                    a.until('Tree not ready', lambda: bool(a.state()['tree']['items']))
+                    t = a.state()['tree']
                     r = next(i for i in t['items'] if i['n'] == child.name)
                     x,y = t['ox']+r['x']+r['w']/2,t['oy']+r['y']+14
                 elif view == 'list': x,y = s['row'][0]+100, s['row'][1]+18
@@ -133,10 +133,10 @@ def menu_regressions():
                 if keyboard: menu_pick(a, 1)
                 else:
                     a.click(x+40,y+18)
-                a.until('Open did not navigate', lambda: Path(a.snap()['path']) == child)
-                assert a.snap()['selected'] == 0
-                a.rclick(a.snap()['vw']-40, a.snap()['vh']-50)
-                assert a.snap()['ctx']
+                a.until('Open did not navigate', lambda: Path(a.state()['path']) == child)
+                assert a.state()['selected'] == 0
+                a.rclick(a.state()['vw']-40, a.state()['vh']-50)
+                assert a.state()['ctx']
                 a.key(27)
             finally: a.close()
     a = base.App('queued-selection', folder)
@@ -148,7 +148,7 @@ def menu_regressions():
                 base.U.PostMessageW(a.hwnd, 0x100, k, 1)
                 base.U.PostMessageW(a.hwnd, 0x101, k, 0xC0000001)
             time.sleep(.5); a.keys(())
-            assert a.snap()['selected'] == 13
+            assert a.state()['selected'] == 13
             assert base.U.OpenClipboard(a.hwnd)
             try:
                 base.U.GetClipboardData.restype = C.c_void_p
@@ -163,40 +163,40 @@ def menu_regressions():
 
 
 def rect_click(a, key):
-    r = a.snap()['crash'][key]
+    r = a.state()['crash'][key]
     assert r[2] > 0 and r[3] > 0, (key, r)
     a.click(r[0]+r[2]/2,r[1]+r[3]/2)
 
 def main_menu(a):
-    r = a.snap()['menu_button']
+    r = a.state()['menu_button']
     a.click(r[0]+r[2]/2,r[1]+r[3]/2)
 
 def open_report(a):
     main_menu(a)
     a.key(38); a.key(38); a.key(13)
-    a.until('Crash dialog missing', lambda: a.snap()['crash']['open'])
+    a.until('Crash dialog missing', lambda: a.state()['crash']['open'])
 
 def toast_report(a):
-    s = a.snap()
+    s = a.state()
     assert s['crash']['toast']
     x,y,w,h = s['toast_rect']
     a.click(x+w-84,y+h/2)
-    a.until('Report toast action did not open dialog', lambda: a.snap()['crash']['open'])
+    a.until('Report toast action did not open dialog', lambda: a.state()['crash']['open'])
 
 def recovery_claim(path, saved, folder):
     path.write_bytes(saved)
     a = base.App('claim-first',folder)
     claimed = path.with_name(f'last-crash-view.{a.proc.pid}.txt')
     try:
-        a.until('First window did not claim report', lambda: a.snap()['crash']['toast'])
+        a.until('First window did not claim report', lambda: a.state()['crash']['toast'])
         assert not path.exists() and claimed.read_bytes() == saved
         b = base.App('claim-second',folder)
         try:
-            assert not b.snap()['crash']['available'] and not b.snap()['crash']['toast']
-            main_menu(b); assert len(b.snap()['menu_rows']) == 7
+            assert not b.state()['crash']['available'] and not b.state()['crash']['toast']
+            main_menu(b); assert len(b.state()['menu_rows']) == 7
             assert not path.with_name(f'last-crash-view.{b.proc.pid}.txt').exists()
         finally: b.close()
-        assert claimed.read_bytes() == saved and a.snap()['crash']['available']
+        assert claimed.read_bytes() == saved and a.state()['crash']['available']
         toast_report(a); rect_click(a,'dismiss')
         assert not claimed.exists()
     finally: a.close()
@@ -224,17 +224,17 @@ def update_deferral(path, saved, folder):
     state = path.with_name('update.txt')
     try:
         a = base.App('update-deferral',folder)
-        a.until('Crash notice missing',lambda: a.snap()['crash']['toast'])
-        a.until('Update did not arrive behind crash notice',lambda: a.snap()['update']['state'] == 2,12)
+        a.until('Crash notice missing',lambda: a.state()['crash']['toast'])
+        a.until('Update did not arrive behind crash notice',lambda: a.state()['update']['state'] == 2,12)
         def deferred():
-            s = a.snap()
+            s = a.state()
             assert s['update_notice'] and s['update_offered'] == '' and not s['update_toast'], s
             assert not state.exists() or f'notified {tag}' not in state.read_text()
-        assert a.snap()['crash']['toast']
+        assert a.state()['crash']['toast']
         deferred(); toast_report(a); deferred()
         a.key(27)
-        a.until('Deferred update toast was consumed',lambda: a.snap()['update_toast'])
-        assert a.snap()['update_offered'] == tag
+        a.until('Deferred update toast was consumed',lambda: a.state()['update_toast'])
+        assert a.state()['update_offered'] == tag
         a.until('Update notice was not persisted after delivery',lambda: state.exists() and f'notified {tag}' in state.read_text())
     finally:
         if a: a.close()
@@ -250,7 +250,7 @@ def recovery():
     (canary/'secret.txt').write_text('private content')
     path = profile/'dio-file-manager/last-crash.txt'
     probe = base.App('version-probe',canary)
-    version = probe.snap()['build_version']; probe.close()
+    version = probe.state()['build_version']; probe.close()
     reports = []
     for kind in ('ui','worker'):
         proc = subprocess.Popen([str(base.EXE),'--path',str(canary),'--test-state',str(WORK/('crash-'+kind))],cwd=base.ROOT,env=dict(os.environ,APPDATA=str(profile),DFM_TEST_CRASH=kind),creationflags=subprocess.CREATE_NO_WINDOW)
@@ -274,36 +274,36 @@ def recovery():
             path.write_bytes(saved)
             a = base.App(f'recover-{theme}-{size}',canary,theme=theme,extra=('--size',size))
             try:
-                a.until('Arrival toast missing',lambda: a.snap()['crash']['toast'])
+                a.until('Arrival toast missing',lambda: a.state()['crash']['toast'])
                 def picture(name):
                     time.sleep(.35); a.snap(); shutil.copyfile(str(a.base)+'.png',shots/f'{name}-{theme}-{size}.png')
-                zv0 = a.snap()['zv']
+                zv0 = a.state()['zv']
                 picture('arrival'); main_menu(a); a.key(38); a.key(38)
                 opened = Path(str(a.base)+'.opened')
-                assert a.snap()['selected'] == 0 and not opened.exists()
+                assert a.state()['selected'] == 0 and not opened.exists()
                 a.msg(0x102,ord('x')); a.key(46)
                 a.keys((17,)); a.msg(0x20A,(120<<16)|8); a.keys(())
-                assert a.snap()['query'] == '' and a.snap()['selected'] == 0 and (canary/'secret.txt').exists()
+                assert a.state()['query'] == '' and a.state()['selected'] == 0 and (canary/'secret.txt').exists()
                 picture('menu'); a.key(13)
-                a.until('Crash dialog missing',lambda: a.snap()['crash']['open']); time.sleep(.45); picture('dialog')
-                assert a.snap()['selected'] == 0 and not opened.exists()
-                state = a.snap()
+                a.until('Crash dialog missing',lambda: a.state()['crash']['open']); time.sleep(.45); picture('dialog')
+                assert a.state()['selected'] == 0 and not opened.exists()
+                state = a.state()
                 for key in ('copy','open_file','dismiss'):
                     x,y,w,h = state['crash'][key]
                     assert w > 0 and h > 0 and x >= 0 and y >= 0 and x+w <= state['vw']+1 and y+h <= state['vh']+1, (size,key,state['crash'])
                 a.key(27); time.sleep(.15)
-                assert abs(a.snap()['zv'] - zv0) < 0.01, ('Ctrl+wheel leaked past open menu', zv0, a.snap()['zv'])
+                assert abs(a.state()['zv'] - zv0) < 0.01, ('Ctrl+wheel leaked past open menu', zv0, a.state()['zv'])
                 a.cell(0)
-                assert a.snap()['selected'] == 1 and a.snap()['selection'] == ['secret.txt']
+                assert a.state()['selected'] == 1 and a.state()['selection'] == ['secret.txt']
                 open_report(a); a.key(46); a.msg(0x102,ord('x'))
-                assert (canary/'secret.txt').exists() and a.snap()['query'] == ''
+                assert (canary/'secret.txt').exists() and a.state()['query'] == ''
                 rect_click(a,'open_file'); assert 'last-crash-view.' in Path(str(a.base)+'.opened').read_text(encoding='utf-8')
                 with base.preserved_clipboard(a.hwnd):
                     assert base.U.OpenClipboard(None)
                     try:
-                        rect_click(a,'copy'); assert a.snap()['crash']['open'] and a.snap()['crash']['available']
+                        rect_click(a,'copy'); assert a.state()['crash']['open'] and a.state()['crash']['available']
                     finally: base.U.CloseClipboard()
-                    rect_click(a,'copy'); assert not a.snap()['crash']['available']
+                    rect_click(a,'copy'); assert not a.state()['crash']['available']
                     base.U.GetClipboardData.restype = C.c_void_p
                     assert base.U.OpenClipboard(a.hwnd)
                     try:
@@ -315,12 +315,12 @@ def recovery():
             finally: a.close()
     path.write_bytes(saved); a = base.App('dismiss-report',canary)
     try:
-        open_report(a); rect_click(a,'dismiss'); assert not a.snap()['crash']['available']
+        open_report(a); rect_click(a,'dismiss'); assert not a.state()['crash']['available']
     finally: a.close()
     a = base.App('silent-second-launch',canary)
     try:
-        assert not a.snap()['crash']['available'] and not a.snap()['crash']['toast']
-        main_menu(a); assert len(a.snap()['menu_rows']) == 7
+        assert not a.state()['crash']['available'] and not a.state()['crash']['toast']
+        main_menu(a); assert len(a.state()['menu_rows']) == 7
     finally: a.close()
     blocked = WORK/'unwritable-profile'; blocked.mkdir(exist_ok=True)
     (blocked/'dio-file-manager').write_text('directory deliberately blocked')

@@ -115,8 +115,8 @@ def check_bars(a, name):
 
 def tip_of(a, x, y):
     hover(a, x, y, .1)
-    a.until('tooltip never appeared', lambda: a.snap().get('tooltip'), 5)
-    return a.snap()['tip']['text']
+    a.until('tooltip never appeared', lambda: a.state().get('tooltip'), 5)
+    return a.state()['tip']['text']
 
 
 def inside():
@@ -155,13 +155,13 @@ def inside():
         hover(a, 120, bars[0][0] - 12, .3)
         check_bars(a, n)   # the hovered row keeps its bar
         hover(a, 120, bars[4][0] + 34, 1.2)   # the drive without a size: no bar and no tooltip
-        assert not a.snap().get('tooltip'), 'a tooltip on the drive without a size'
+        assert not a.state().get('tooltip'), 'a tooltip on the drive without a size'
 
     def other(a, n):
         bars = find_bars(image(a))
         a.click(100, bars[4][0] + 68)   # Other Locations, the row after the drive without a size
         a.wait_ready()
-        assert a.snap()['loc'] == 4, f'{n}: Other Locations did not open'
+        assert a.state()['loc'] == 4, f'{n}: Other Locations did not open'
         check_bars(a, n)   # the sidebar keeps its bars beside the page's own meters
 
     def narrow(a, n):

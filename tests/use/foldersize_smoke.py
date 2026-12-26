@@ -47,21 +47,21 @@ class Fsz(base.App):
         super().__init__(name, FIX, 'list', 'dark', extra=('--zoom', '0'))
 
     def sizes(self, s=None):
-        return {n: (k, t) for n, k, t in (s or self.snap())['sizes']}
+        return {n: (k, t) for n, k, t in (s or self.state())['sizes']}
 
     def row_xy(self, name, s=None):
-        s = s or self.snap()
+        s = s or self.state()
         x, y, w, h = s['row']
         return x + 80, y + (s['names'].index(name) - s['first']) * h + h / 2
 
     def size_header(self):
         """The Size column title, right-aligned in its column; the header sits one row above the first row."""
-        x, y, w, h = self.snap()['row']
+        x, y, w, h = self.state()['row']
         return x + 380 + 70, y - h / 2
 
     def folders_in_order(self, s=None):
         sz = self.sizes(s)
-        return [n for n in (s or self.snap())['names'] if n in sz]
+        return [n for n in (s or self.state())['names'] if n in sz]
 
     def picture(self, label):
         self.snap()
@@ -91,34 +91,34 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def measuring_then_values(a):
-        s = a.snap()
+        s = a.state()
         assert 'sizes' in s, 'The state has no folder sizes'
         first = a.sizes(s)
         assert set(first) == set(SIZES), f'Folders listed: {first}'
         assert s['fsz_open'] > 0, 'Nothing is being measured'
         assert all(k == 2 and t == '' for k, t in first.values()), f'Not all "measuring" at first: {first}'
         a.picture('measuring')
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 20)
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 20)
         done = a.sizes()
         assert {n: t for n, (k, t) in done.items()} == TEXT and all(k == 1 for k, t in done.values()), f'Sizes: {done}'
         a.picture('sizes')
 
     def nested_and_files(a):
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 20)
-        s = a.snap()
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 20)
+        s = a.state()
         assert 'x.txt' not in a.sizes(s) and s['names'][-1] == 'x.txt', f'File among the folders: {s["names"]}'
         assert a.sizes(s)['b'] == (1, '1.5 MB'), 'A nested folder is not counted in its parent'
 
     def size_sort(a):
         a.until('Listing never showed the folders', lambda: len(a.sizes()) == 4)
         a.click(*a.size_header())
-        a.until('Size sort never applied', lambda: a.snap()['names'][0] in SIZES)
+        a.until('Size sort never applied', lambda: a.state()['names'][0] in SIZES)
         a.click(*a.row_xy('a'))                       # select the biggest while its size is still unknown
-        assert a.snap()['selection'] == ['a']
+        assert a.state()['selection'] == ['a']
         early = a.folders_in_order()
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 20)
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 20)
         a.until('The one re-sort never happened', lambda: a.folders_in_order() != early)
-        s = a.snap()
+        s = a.state()
         order = a.folders_in_order(s)
         assert s['names'][-1] == 'x.txt' and s['names'][:4] == order, f'Files first: {s["names"]}'
         assert order in (['d', 'c', 'b', 'a'], ['a', 'b', 'c', 'd']), f'Folders sorted by name or unsorted: {order}'
@@ -128,25 +128,25 @@ def inside():
         assert a.folders_in_order() == order, 'Folders moved again after the one re-sort'
         a.click(*a.size_header())                      # the other direction
         a.until('Reverse sort', lambda: a.folders_in_order() == order[::-1])
-        assert a.snap()['names'][-1] == 'x.txt'
+        assert a.state()['names'][-1] == 'x.txt'
 
     def pill(a):
         a.until('Listing never showed the folders', lambda: len(a.sizes()) == 4)
         a.click(*a.row_xy('a'))
-        s = a.snap()
+        s = a.state()
         assert s['fsz_open'] > 0 and s['sel_pending'], 'Selected folder not measuring'
         assert s['pill'] == '\u201ca\u201d selected (\u2026)', f'Pill while measuring: {s["pill"]!r}'
         a.click(*a.row_xy('b'), (17,))
-        s = a.snap()
+        s = a.state()
         # the sum of what is in so far, then the dots: b has a nested folder and finishes after a
         assert s['pill'].startswith('2 items selected (') and s['pill'].endswith('\u2026)'), f'Pill for two while measuring: {s["pill"]!r}'
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 20)
-        a.until('Pill never showed the total', lambda: a.snap()['pill'] == '2 items selected (4.5 MB)')
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 20)
+        a.until('Pill never showed the total', lambda: a.state()['pill'] == '2 items selected (4.5 MB)')
         a.click(*a.row_xy('a'))
-        a.until('Pill for one', lambda: a.snap()['pill'] == '“a” selected (3.0 MB)')
+        a.until('Pill for one', lambda: a.state()['pill'] == '“a” selected (3.0 MB)')
 
     def changes(a):
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 20)
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 20)
         assert a.sizes()['c'] == (1, '10.0 kB')
         with (FIX / 'c' / 'small.bin').open('ab') as f:
             f.write(b'\0' * 2_000_000)
@@ -164,28 +164,28 @@ def inside():
             time.sleep(.01)
 
     def searched(a, count):
-        a.until(f'Search did not show {count} results', lambda: a.snap()['searching'] and a.snap()['count'] == count, 8)
+        a.until(f'Search did not show {count} results', lambda: a.state()['searching'] and a.state()['count'] == count, 8)
 
     def pill_old_value_is_not_final(a):
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 25)
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 25)
         assert a.sizes()['b'] == (1, '1.5 MB')
         a.click(*a.row_xy('a')); a.key(13)                 # Enter opens the selected folder (two quick clicks missed on a busy machine)
         assert a.wait_ready()['path'].endswith('\\a'), 'Enter did not open a'
         a.key(37, (18,))                               # back: b and its folder are measured again, the old 1.5 MB stays in the cell
         assert a.wait_ready()['path'].endswith('fsz'), 'Back'
         a.click(*a.row_xy('b'))
-        s = a.snap()
+        s = a.state()
         assert s['selection'] == ['b'] and s['fsz_open'] > 0, f'Not measuring again: {s["selection"]}, open {s["fsz_open"]}'
         assert a.sizes(s)['b'] == (1, '1.5 MB'), 'The old size is not readable while it is measured again'
         assert s['sel_pending'] and s['pill'] == '\u201cb\u201d selected (\u2026)', f'Pill shows the old size as final: {s["pill"]!r}'
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 25)
-        a.until('Pill never showed the new total', lambda: a.snap()['pill'] == '\u201cb\u201d selected (1.5 MB)')
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 25)
+        a.until('Pill never showed the new total', lambda: a.state()['pill'] == '\u201cb\u201d selected (1.5 MB)')
 
     def search_then_close(a, refresh):
-        a.until('Sizes never arrived', lambda: a.snap()['fsz_open'] == 0, 25)
+        a.until('Sizes never arrived', lambda: a.state()['fsz_open'] == 0, 25)
         assert a.sizes()['c'] == (1, '10.0 kB')
         a.key(ord('F'), (17,))
-        a.until('Search field did not take the keyboard', lambda: a.snap()['typing'])
+        a.until('Search field did not take the keyboard', lambda: a.state()['typing'])
         typed(a, 'bin')
         searched(a, 4)
         with (FIX / 'c' / 'small.bin').open('ab') as f:
@@ -195,7 +195,7 @@ def inside():
             time.sleep(.5)
             searched(a, 4)
         a.key(27)
-        a.until('Esc did not return to the folder', lambda: not a.snap()['search'])
+        a.until('Esc did not return to the folder', lambda: not a.state()['search'])
         assert not a.wait_ready()['searching'], 'Still searching'
         a.until('The folder came back without measuring the changed folder again', lambda: a.sizes()['c'] == (1, '2.0 MB'), 12)
 

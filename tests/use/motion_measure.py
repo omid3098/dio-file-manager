@@ -47,7 +47,7 @@ def inside():
         mark = ms.mark(app)
         delays = []
         y = box[1] + box[3] / 2
-        x0, x1 = ms.thumb_x(box, app.snap()['zv']), ms.thumb_x(box, 4.6)
+        x0, x1 = ms.thumb_x(box, app.state()['zv']), ms.thumb_x(box, 4.6)
         delays.append(app.msg(0x200, 0, app.point(x0, y)) * 1000); time.sleep(.04)
         delays.append(app.msg(0x201, 1, app.point(x0, y)) * 1000); time.sleep(.05)
         for n in range(1, 61):
@@ -61,7 +61,7 @@ def inside():
                                   frame_gap_ms=stats([(b['t'] - a_['t']) * 1000 for a_, b in zip(rows, rows[1:]) if b['t'] - a_['t'] < .2]))
         app.key(27)
         # Resize glide: 1080 -> 900 -> 1080 -> 700, probing while each glide runs.
-        s = app.snap()
+        s = app.state()
         for width in (900, 1080, 700, 1080):
             mark = ms.mark(app)
             ms.resize(app, width)
@@ -136,7 +136,7 @@ def cross25_strip(a, folder):
     time.sleep(.5)
     box = ms.slider(a)
     y = box[1] + box[3] / 2
-    x0 = ms.thumb_x(box, a.snap()['zv'])
+    x0 = ms.thumb_x(box, a.state()['zv'])
     a.msg(0x200, 0, a.point(x0, y)); time.sleep(.04)
     a.msg(0x201, 1, a.point(x0, y)); time.sleep(.05)
     for v in (2.3, 2.4, 2.46):
@@ -151,7 +151,7 @@ def cross25_strip(a, folder):
 def drag_strip(a, folder):
     box = ms.slider(a)
     arm(folder)
-    ms.drag(a, box, a.snap()['zv'], 4.6, 40, .05)
+    ms.drag(a, box, a.state()['zv'], 4.6, 40, .05)
     time.sleep(.5)
 
 

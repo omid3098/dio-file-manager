@@ -238,7 +238,7 @@ def times(a):
 
 def slider(a):
     a.click(*a.header_icon(0))
-    s = a.snap()
+    s = a.state()
     x, y, w, h = s['slider']
     assert w > 100, f'No slider track {s["slider"]}'
     return x, y, w, h
@@ -264,7 +264,7 @@ def drag(a, box, v0, v1, steps, pause=.02):
 def set_value(a, v):
     """Move the thumb to v (from wherever it is) and close the popover."""
     box = slider(a)
-    cur = a.snap()['zv']
+    cur = a.state()['zv']
     drag(a, box, cur, v, 8, .03)
     time.sleep(.35)
     a.key(27)
@@ -312,14 +312,14 @@ def inside():
         print(json.dumps(results[-1]), flush=True)
 
     def slider_drag(a):
-        a.snap()
+        a.state()
         box = slider(a)
-        start = a.snap()['zv']
+        start = a.state()['zv']
         assert abs(start - 3) < .01, start
         m = mark(a)
         drag(a, box, 3, 4.37, 40)
         time.sleep(.5)
-        s = a.snap()
+        s = a.state()
         assert 4.30 < s['zv'] < 4.45, f'Thumb released at 4.37, value {s["zv"]}'
         assert abs(s['zv'] - round(s['zv'])) > .15, f'Value snapped to a stop: {s["zv"]}'
         rows = frames(a)[m:]
@@ -333,7 +333,7 @@ def inside():
         print(json.dumps(dict(drag_frames=len(rows), max_build_ms=round(worst, 3), max_frame_gap_ms=round(max(gaps) * 1000, 2))), flush=True)
         assert worst <= 16, f'A frame took {worst:.1f} ms'
         time.sleep(.4)
-        assert abs(a.snap()['zv'] - s['zv']) < .001, 'Value moved after release'
+        assert abs(a.state()['zv'] - s['zv']) < .001, 'Value moved after release'
         # The drag changed the value in about 40 steps; it is written once it settles, with no write failure.
         time.sleep(.6)
         saved = (WORK / 'appdata' / 'dio-file-manager' / 'view.txt').read_text().split()
@@ -341,26 +341,26 @@ def inside():
         a.key(27)
         a.view = 'saved'
         a.restart()
-        z = a.snap()['zv']
+        z = a.state()['zv']
         assert abs(z - s['zv']) < .02, f'Restart lost the value: {z} vs {s["zv"]}'
 
     def midpoints(a):
         box = slider(a)
         drag(a, box, 3, 1.25, 12); time.sleep(.3)
-        s = a.snap(); assert s['zoom'] == 1 and s['view'] == 0 and s['column_rows'] >= 10 and abs(s['icon_px'] - 16) < .1, f'List at 1.25: {s["zoom"]}'
+        s = a.state(); assert s['zoom'] == 1 and s['view'] == 0 and s['column_rows'] >= 10 and abs(s['icon_px'] - 16) < .1, f'List at 1.25: {s["zoom"]}'
         drag(a, box, 1.25, 0.3, 8); time.sleep(.3)
-        s = a.snap(); assert s['zoom'] == 0 and s['view'] == 1, f'Details at 0.3: {s["zoom"]}'
+        s = a.state(); assert s['zoom'] == 0 and s['view'] == 1, f'Details at 0.3: {s["zoom"]}'
         drag(a, box, 0.3, 1.4, 8); time.sleep(.3)
-        assert a.snap()['zoom'] == 1, 'List at 1.4'
+        assert a.state()['zoom'] == 1, 'List at 1.4'
         m = mark(a)
         drag(a, box, 1.4, 1.65, 6); time.sleep(.3)
-        s = a.snap(); assert s['zoom'] == 2 and s['view'] == 0, f'Small icons past 1.5: {s["zoom"]}'
+        s = a.state(); assert s['zoom'] == 2 and s['view'] == 0, f'Small icons past 1.5: {s["zoom"]}'
         assert abs(s['icon_px'] - 32) < .1, 'Small stays 32 px below Small'
         drag(a, box, 1.65, 4.4, 20); time.sleep(.3)
-        assert a.snap()['zoom'] == 4
+        assert a.state()['zoom'] == 4
 
     def wheel_glide(a):
-        a.snap()
+        a.state()
         for direction, target in ((120, 4.0), (-120, 3.0)):
             m = mark(a)
             a.keys((17,))
@@ -379,8 +379,8 @@ def inside():
             assert abs(vals[-1] - target) < .001, f'Ended at {vals[-1]}'
             assert .05 <= span <= .3, f'Glide lasted {span * 1000:.0f} ms'
         # One notch moves one stop; two quick notches add up; Ctrl+0 glides back to Medium.
-        a.key(187, (17, 16)); time.sleep(.5); assert abs(a.snap()['zv'] - 4) < .001
-        a.key(48, (17,)); time.sleep(.5); assert abs(a.snap()['zv'] - 3) < .001, 'Ctrl 0'
+        a.key(187, (17, 16)); time.sleep(.5); assert abs(a.state()['zv'] - 4) < .001
+        a.key(48, (17,)); time.sleep(.5); assert abs(a.state()['zv'] - 3) < .001, 'Ctrl 0'
 
     def idle_check(a, what):
         """Idle stays idle: once the glide has ended, not one frame is drawn until something happens.
@@ -420,7 +420,7 @@ def inside():
             time.sleep(.06)   # a second change while the first glide runs
             resize(a, 760)
         time.sleep(.6)
-        s1 = a.snap()
+        s1 = a.state()
         assert s1['cols'] < s0['cols'], f'Columns did not change: {s0["cols"]} -> {s1["cols"]}'
         rows = frames(a)[m:]
         gl = [r for r in rows if r['glide']]
@@ -455,7 +455,7 @@ def inside():
             a.msg(0x20A, (-120 & 0xffff) << 16)
             time.sleep(.02)
         time.sleep(.5)
-        s0 = a.snap()
+        s0 = a.state()
         assert s0['first'] >= 12, f'Did not scroll: first row {s0["first"]}'
         return s0
 
@@ -468,7 +468,7 @@ def inside():
         time.sleep(.06)
         resize(a, 760)
         time.sleep(.7)
-        s1 = a.snap()
+        s1 = a.state()
         assert s1['cols'] < s0['cols'], f'Columns did not change: {s0["cols"]} -> {s1["cols"]}'
         fresh = wait_ended(a)
         ds = draws(a)[d0:]
@@ -491,7 +491,7 @@ def inside():
             d0 = len(draws(a))
             resize(a, width)
             time.sleep(.7)
-            s1 = a.snap()
+            s1 = a.state()
             fresh = wait_ended(a)
             ds = draws(a)[d0:]
             if s1['cols'] != s0['cols']:
@@ -519,7 +519,7 @@ def inside():
             m = mark(a)
             d0 = len(draws(a))
             resize(a, width)
-            s = a.snap()   # the geometry is final at once; only the items move
+            s = a.state()   # the geometry is final at once; only the items move
             cw = (s['content_w'] - 32) / s['cols']
             org_x, org_y = s['row'][0], s['row'][1] - s['first'] * s['cell_h']
             deadline = time.monotonic() + 2.5
@@ -539,7 +539,7 @@ def inside():
                         _, i, x, y, w, h = best
                         px, py = org_x + x + w / 2, org_y + d['sy'] + y + h / 2
                         (a.rclick if right else a.click)(px, py)
-                        sel = a.snap()
+                        sel = a.state()
                         what = 'Right click' if right else 'Click'
                         assert sel['selection'] == [names[i]], f'{what} on item {i} drawn at ({x:.0f}, {y:.0f}) selected {sel["selection"]}'
                         if right:
@@ -562,7 +562,7 @@ def inside():
         m = mark(a); d0 = len(draws(a))
         drag(a, box, 3, 4.6, 30, .03)
         time.sleep(.6)
-        s = a.snap()
+        s = a.state()
         rows = frames(a)[m:]
         assert len({r['cols'] for r in rows}) >= 2, 'Columns never changed while dragging'
         last = rows[-1]
@@ -585,7 +585,7 @@ def inside():
         time.sleep(.6)
         rows = frames(a)[m:]
         assert any(r['glide'] for r in rows), 'No glide when the sidebar came and went'
-        assert a.snap()['cols'] == s0['cols']
+        assert a.state()['cols'] == s0['cols']
 
     check('1-slider-drag', slider_drag)
     check('2-midpoints', midpoints)

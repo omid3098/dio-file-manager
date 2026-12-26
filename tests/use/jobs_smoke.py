@@ -56,7 +56,7 @@ foreach ($pair in @(@('one', 'kept.txt'), @('duplicate', 'kept.txt'), @('other',
 
 def paste(a, folder):
     a.path(SAND / folder)
-    s = a.snap()
+    s = a.state()
     if s['zoom'] == 0:
         x, y, w, h = s['row']
         a.click(x + 80, y + (0 - s['first']) * 36 + 18)
@@ -69,16 +69,16 @@ def paste(a, folder):
 
 def show_jobs(a, incoming=frozenset({'a.bin', 'b.bin'})):
     t0 = time.monotonic()
-    x, y = center(a.snap()['job_button'])
+    x, y = center(a.state()['job_button'])
     a.msg(0x200, 0, a.point(x, y))
-    a.until('File Operations tooltip never appeared', lambda: a.snap()['tooltip'])
+    a.until('File Operations tooltip never appeared', lambda: a.state()['tooltip'])
     a.click(x, y)
-    a.until('Progress popover did not show both jobs', lambda: a.snap()['job_pop'] and len(a.snap()['jobs']) == 2)
+    a.until('Progress popover did not show both jobs', lambda: a.state()['job_pop'] and len(a.state()['jobs']) == 2)
     s = a.snap('two-jobs-popover')
     print(json.dumps({'popover_seconds_after_second_paste': round(time.monotonic() - t0, 2), 'done_mb': [j['done'] >> 20 for j in s['jobs']]}), flush=True)
     assert not s['tooltip'], 'File Operations tooltip survived click'
     time.sleep(.8)
-    assert not a.snap()['tooltip'], 'File Operations tooltip returned over popup'
+    assert not a.state()['tooltip'], 'File Operations tooltip returned over popup'
     assert all(j['total'] == 128 * 1024 * 1024 for j in s['jobs']), s
     assert all(j['cancel'][2] > 0 for j in s['jobs']), 'Each job needs its own Cancel'
     check_incoming(a, incoming)
@@ -88,8 +88,8 @@ def show_jobs(a, incoming=frozenset({'a.bin', 'b.bin'})):
 def check_incoming(a, expected):
     """While copies run, the receiving folder lists each incoming file under its final name (never the temp name,
     never the empty-folder message) until the real file replaces it."""
-    a.until('Incoming files were not listed under their final names', lambda: expected <= set(a.snap()['incoming']), seconds=20)
-    s = a.snap()
+    a.until('Incoming files were not listed under their final names', lambda: expected <= set(a.state()['incoming']), seconds=20)
+    s = a.state()
     assert s['listed'] == s['count'], f"Folder with incoming files shows the empty message: {s['listed']} listed, {s['count']} shown"
     assert not [n for n in s['names'] if '.dfm-copy' in n or n.endswith('.tmp')], s['names']
     assert expected <= set(s['incoming']) <= set(s['names']), s
@@ -130,23 +130,23 @@ def inside():
         paste(a, 'source-b')
         before = show_jobs(a)
         time.sleep(.4)
-        after = a.snap()
+        after = a.state()
         assert len(after['jobs']) == 2, 'One job finished before both were observed'
         assert all(y['done'] > x['done'] for x, y in zip(before['jobs'], after['jobs'])), 'Both copies must make progress concurrently'
-        a.until('Copies did not finish', lambda: not a.snap()['jobs'], seconds=120)
+        a.until('Copies did not finish', lambda: not a.state()['jobs'], seconds=120)
         for folder, name in (('source-a', 'a.bin'), ('source-b', 'b.bin')):
             assert digest(SAND / folder / name) == digest(SAND / 'target' / name), name
         assert not list((SAND / 'target').glob('*.tmp')), 'Copy temp files left behind'
-        a.until('Finished copies were not listed as real files', lambda: sorted(a.snap()['names']) == ['a.bin', 'b.bin'] and not a.snap()['incoming'])
-        s = a.snap()
+        a.until('Finished copies were not listed as real files', lambda: sorted(a.state()['names']) == ['a.bin', 'b.bin'] and not a.state()['incoming'])
+        s = a.state()
         assert s['listed'] == s['count'] == 2
 
     def incoming(a):
         # A folder that receives a copy shows the file under its final name, dimmed, with its place held; the
         # picture is kept for review in this theme and view.
         paste(a, 'source-a')
-        a.until('Incoming file was not listed', lambda: a.snap()['incoming'] == ['a.bin'])
-        s = a.snap()
+        a.until('Incoming file was not listed', lambda: a.state()['incoming'] == ['a.bin'])
+        s = a.state()
         assert s['count'] == 1 and s['listed'] == 1 and s['names'] == ['a.bin'], s
         time.sleep(.3)
         final = WORK / 'final'
@@ -154,8 +154,8 @@ def inside():
         a.snap(f'{a.theme}-{a.view}-incoming')
         for ext in ('.png', '.json'):
             shutil.copyfile(WORK / f'{a.theme}-{a.view}-incoming{ext}', final / f'{a.theme}-{a.view}-incoming{ext}')
-        a.until('Copy did not finish', lambda: not a.snap()['jobs'], seconds=120)
-        a.until('Finished copy not listed as a real file', lambda: a.snap()['names'] == ['a.bin'] and not a.snap()['incoming'])
+        a.until('Copy did not finish', lambda: not a.state()['jobs'], seconds=120)
+        a.until('Finished copy not listed as a real file', lambda: a.state()['names'] == ['a.bin'] and not a.state()['incoming'])
         assert digest(SAND / 'source-a/a.bin') == digest(SAND / 'target/a.bin')
 
     def cancel(a):
@@ -164,15 +164,15 @@ def inside():
         s = show_jobs(a)
         survivor = s['jobs'][1]['id']
         a.click(*center(s['jobs'][0]['cancel']))
-        a.until('Cancel did not remove just one job', lambda: len(a.snap()['jobs']) == 1)
+        a.until('Cancel did not remove just one job', lambda: len(a.state()['jobs']) == 1)
         before = a.snap('cancel-one-other-running')['jobs'][0]
         assert before['id'] == survivor
         time.sleep(.4)
-        after = a.snap()['jobs'][0]
+        after = a.state()['jobs'][0]
         assert after['done'] > before['done'], 'Other copy stopped progressing'
-        a.until('Other copy did not finish', lambda: not a.snap()['jobs'], seconds=120)
+        a.until('Other copy did not finish', lambda: not a.state()['jobs'], seconds=120)
         assert not (SAND / 'target/a.bin').exists(), 'Cancelled copy published an incomplete file'
-        a.until('Cancelled copy left a ghost in the listing', lambda: a.snap()['names'] == ['b.bin'] and not a.snap()['incoming'])
+        a.until('Cancelled copy left a ghost in the listing', lambda: a.state()['names'] == ['b.bin'] and not a.state()['incoming'])
         assert digest(SAND / 'source-b/b.bin') == digest(SAND / 'target/b.bin')
         assert (SAND / 'source-a/a.bin').exists()
         assert not list((SAND / 'target').glob('*.tmp'))
@@ -186,11 +186,11 @@ def inside():
             paste(a, 'source-a')
             paste(a, 'source-b')
             show_jobs(a, {'a.bin'})
-            a.until('Concurrent target collision did not ask', lambda: a.snap()['act'] & 8, seconds=120)
+            a.until('Concurrent target collision did not ask', lambda: a.state()['act'] & 8, seconds=120)
             a.snap('concurrent-conflict')
             # Standard CUI dialog footer: Skip, Keep Both, Replace.
-            a.click(*center(a.snap()['conflict_keep']))
-            a.until('Keep Both did not finish both jobs', lambda: not a.snap()['jobs'], seconds=90)
+            a.click(*center(a.state()['conflict_keep']))
+            a.until('Keep Both did not finish both jobs', lambda: not a.state()['jobs'], seconds=90)
             outputs = list((SAND / 'target').glob('*.bin'))
             assert len(outputs) == 2, [p.name for p in outputs]
             assert {digest(p) for p in outputs} == {digest(SAND / 'source-a/a.bin'), digest(b / 'a.bin')}
@@ -208,28 +208,28 @@ def inside():
         try:
             paste(a, 'source-a')
             time.sleep(1.5)                       # the listing that shows a.bin has long finished and waits at the gate
-            assert a.snap()['names'] == ['x1.txt', 'x2.txt', 'x3.txt'], a.snap()['names']
+            assert a.state()['names'] == ['x1.txt', 'x2.txt', 'x3.txt'], a.state()['names']
             a.cell(1)
-            assert a.snap()['selection'] == ['x2.txt']
+            assert a.state()['selection'] == ['x2.txt']
         finally:
             gate.unlink(missing_ok=True)
-        a.until('Incoming file was not listed', lambda: a.snap()['incoming'] == ['a.bin'])
-        s = a.snap()
+        a.until('Incoming file was not listed', lambda: a.state()['incoming'] == ['a.bin'])
+        s = a.state()
         assert s['selection'] == ['x2.txt'], f"Quiet reload restored an outdated selection: {s['selection']}"
         assert s['cursor'] == s['names'].index('x2.txt'), s
-        a.until('Copy did not finish', lambda: not a.snap()['jobs'], seconds=120)
+        a.until('Copy did not finish', lambda: not a.state()['jobs'], seconds=120)
 
     def conflict_first(a):
         # A conflict dialog left open for over a second must not use up the refreshes: after Keep Both the new
         # incoming file still shows.
         (SAND / 'target' / 'a.bin').write_bytes(b'old')
         paste(a, 'source-a')
-        a.until('Existing name did not ask', lambda: a.snap()['act'] & 8, seconds=20)
+        a.until('Existing name did not ask', lambda: a.state()['act'] & 8, seconds=20)
         time.sleep(1.5)
-        a.click(*center(a.snap()['conflict_keep']))
-        a.until('Kept copy was not listed while copying', lambda: len(a.snap()['incoming']) == 1, seconds=20)
-        a.until('Copy did not finish', lambda: not a.snap()['jobs'], seconds=120)
-        a.until('Finished copy still listed as incoming', lambda: len(a.snap()['names']) == 2 and not a.snap()['incoming'])
+        a.click(*center(a.state()['conflict_keep']))
+        a.until('Kept copy was not listed while copying', lambda: len(a.state()['incoming']) == 1, seconds=20)
+        a.until('Copy did not finish', lambda: not a.state()['jobs'], seconds=120)
+        a.until('Finished copy still listed as incoming', lambda: len(a.state()['names']) == 2 and not a.state()['incoming'])
 
     def inner_folder(a):
         # A folder opened while it is being filled shows its incoming file and, when the copy ends, the real file.
@@ -238,11 +238,11 @@ def inside():
         pack.mkdir(parents=True)
         os.link(SAND / 'source-a' / 'a.bin', pack / 'big.bin')
         paste(a, 'source-d')
-        a.until('Pasted folder was not listed', lambda: a.snap()['names'] == ['pack'], seconds=20)
+        a.until('Pasted folder was not listed', lambda: a.state()['names'] == ['pack'], seconds=20)
         a.path(SAND / 'target' / 'pack')
-        a.until('Incoming file inside the folder was not listed', lambda: a.snap()['incoming'] == ['big.bin'], seconds=20)
-        a.until('Copy did not finish', lambda: not a.snap()['jobs'], seconds=120)
-        a.until('Finished file in the opened folder still incoming', lambda: a.snap()['names'] == ['big.bin'] and not a.snap()['incoming'])
+        a.until('Incoming file inside the folder was not listed', lambda: a.state()['incoming'] == ['big.bin'], seconds=20)
+        a.until('Copy did not finish', lambda: not a.state()['jobs'], seconds=120)
+        a.until('Finished file in the opened folder still incoming', lambda: a.state()['names'] == ['big.bin'] and not a.state()['incoming'])
         shutil.rmtree(SAND / 'source-d', ignore_errors=True)
 
     def recent(a):
@@ -251,7 +251,7 @@ def inside():
         assert s['loc'] == 1 and s['count'] == 2, s
         for i in range(2):
             a.cell(i)
-            if a.snap()['selection'] == ['kept.txt']:
+            if a.state()['selection'] == ['kept.txt']:
                 break
         else:
             raise AssertionError('Sandbox Recent item missing')
@@ -260,7 +260,7 @@ def inside():
         for _ in range(5):
             a.key(40)
         a.key(13)
-        a.until('Recent entry did not disappear', lambda: a.snap()['count'] == 1)
+        a.until('Recent entry did not disappear', lambda: a.state()['count'] == 1)
         assert (SAND / 'kept.txt').read_text() == 'Keep this real file'
         assert sorted(p.name for p in (SAND / 'recent').iterdir()) == ['other.lnk'], 'Remove only matching Recent shortcuts'
         a.key(116)  # Reload must not bring the entry back.
@@ -271,12 +271,12 @@ def inside():
         assert [d['type'] for d in s['drives']] == [3, 4, 2]
         assert all(d['eject'][2] == 0 for d in s['drives'][:2]), 'Fixed/network drive offers eject'
         a.click(*center(s['drives'][2]['eject']))
-        a.until('Ejected row did not disappear', lambda: len(a.snap()['drives']) == 2)
+        a.until('Ejected row did not disappear', lambda: len(a.state()['drives']) == 2)
         assert Path(os.environ['DFM_TEST_EJECT_LOG']).read_text().splitlines() == ['Y:\\'], 'Wrong drive passed to eject'
-        assert [d['root'] for d in a.snap()['drives']] == ['C:\\', 'D:\\']
+        assert [d['root'] for d in a.state()['drives']] == [f'{letter}:\\' for letter in 'CD']
         a.click(90, 488)  # Other Locations moves up after the removable row disappears.
-        assert a.snap()["loc"] == 4, "Other Locations did not open"
-        assert len(a.snap()['drives']) == 2, 'Ejected sandbox drive reappeared'
+        assert a.state()["loc"] == 4, "Other Locations did not open"
+        assert len(a.state()['drives']) == 2, 'Ejected sandbox drive reappeared'
 
     check('1-two-copies', copies)
     check('2-cancel-one', cancel)

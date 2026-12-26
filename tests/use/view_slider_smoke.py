@@ -23,7 +23,7 @@ def trigger(s):
 
 
 def open_options(a):
-    x, y, w, h = trigger(a.snap())
+    x, y, w, h = trigger(a.state())
     a.click(x + w / 2, y + h / 2)
     time.sleep(.25)
     s = a.snap()
@@ -65,7 +65,7 @@ def loading_drag(folder, theme):
     with patch.dict(os.environ, DFM_TEST_LIST_DELAY_MS='15000'):
         a = loading.Slow('loading-' + theme, folder, theme=theme, extra=('--size', '1120x720', '--zoom', '0'))
     try:
-        a.until('Details skeleton did not appear', lambda: (s := a.snap())['state'] == 0 and s['skel'] > 0)
+        a.until('Details skeleton did not appear', lambda: (s := a.state())['state'] == 0 and s['skel'] > 0)
         s = open_options(a)
         assert s['content_w'] == 880 and s['zv'] == 0, (s['vw'], s['content_w'], s['zv'])
         track = s['slider']
@@ -122,7 +122,7 @@ def footer_drag(folder, theme, width, height):
             a.msg(0x200, 0, a.point(x + w / 2, y + h / 2))
             a.msg(0x20A, (-120 & 0xFFFF) << 16)
             time.sleep(.25)
-            s = a.snap()
+            s = a.state()
             assert s['slider'][1] < old_y, (old_y, s['slider'][1])
             print(f'{a.name}: scrolled slider {old_y - s["slider"][1]:.2f} px before crossing', flush=True)
         track = s['slider']
@@ -134,7 +134,7 @@ def footer_drag(folder, theme, width, height):
         if width == height == 600:
             picture(a, prefix + '-cross-default')
         pointer(a, track, 3, 0x202)
-        s = a.snap()
+        s = a.state()
         assert not s['view_own'] and not s['view_diff_default'] and not any(s[k][2] for k in FOOTER), s['zv']
         print(f'{a.name}: first/crossing y deltas {delta}/{crossing}, bottom gap {gap}, crossing zoom {[f["zv"] for f in held]}', flush=True)
         if width == height == 600:
@@ -146,8 +146,8 @@ def footer_drag(folder, theme, width, height):
             c = before['chrome']
             left, top, right, bottom = c['window']
             assert base.U.SetWindowPos(a.hwnd, None, 0, 0, right - left + round(20 * c['scale']), bottom - top, 0x16)
-            a.until('620 px viewport did not settle', lambda: a.snap()['vw'] == 620)
-            after = a.snap()
+            a.until('620 px viewport did not settle', lambda: a.state()['vw'] == 620)
+            after = a.state()
             if a.flaps != flaps:
                 raise base.FlapInterrupted()
             dz = round(abs(after['zv'] - before['zv']), 4)
@@ -155,10 +155,10 @@ def footer_drag(folder, theme, width, height):
             live = [pointer(a, track, v, 0x200)['zv'] for v in (2.4, 2.2, 2.0)]
             assert live[0] > live[1] > live[2] and abs(live[2] - 2) < .02, live
             pointer(a, track, 2, 0x202)
-            s = a.snap()
+            s = a.state()
             assert all(s[k][2] > 0 for k in FOOTER)
             a.restart()
-            saved = a.snap()['zv']
+            saved = a.state()['zv']
             assert abs(saved - live[-1]) <= .0005, (saved, live[-1])
             print(f'{theme} resize: stationary zoom delta {dz}, moving zoom {live}, persisted {saved}', flush=True)
     finally:
@@ -174,11 +174,11 @@ def exits(folder, other):
         pointer(a, track, 3, 0x201)
         escaped = pointer(a, track, 4, 0x200)['zv']
         a.key(27)
-        assert not a.snap()['popups'] and a.snap()['view_own']
+        assert not a.state()['popups'] and a.state()['view_own']
         a.key(0xA6)  # Browser Back while the mouse is still held.
-        assert a.wait_ready()['path'] == str(other) and a.snap()['zv'] == 3
+        assert a.wait_ready()['path'] == str(other) and a.state()['zv'] == 3
         a.key(0xA7)
-        assert a.wait_ready()['path'] == str(folder) and a.snap()['zv'] == escaped
+        assert a.wait_ready()['path'] == str(folder) and a.state()['zv'] == escaped
         pointer(a, track, 4, 0x202)
         track = open_options(a)['slider']
         click_down = pointer(a, track, 3, 0x201)
@@ -187,25 +187,25 @@ def exits(folder, other):
         click_up = pointer(a, track, 3, 0x202)
         assert click_up['zv'] == clicked and not click_up['view_own']
         a.key(39)
-        key_zoom = a.snap()['zv']
+        key_zoom = a.state()['zv']
         assert abs(key_zoom - clicked - .05) < .0005
         a.restart()
-        assert abs(a.snap()['zv'] - key_zoom) <= .0005
+        assert abs(a.state()['zv'] - key_zoom) <= .0005
         track = open_options(a)['slider']
         pointer(a, track, key_zoom, 0x201)
         focus_loss = pointer(a, track, 3, 0x200)['zv']
-        assert abs(focus_loss - 3) < .005 and a.snap()['view_own']
+        assert abs(focus_loss - 3) < .005 and a.state()['view_own']
         a.msg(0x8)  # WM_KILLFOCUS releases capture in CUI.
-        assert not a.snap()['view_own']
+        assert not a.state()['view_own']
         a.key(27)
         a.path(other)
         a.path(folder)
-        assert a.snap()['zv'] == 3
+        assert a.state()['zv'] == 3
         track = open_options(a)['slider']
         pointer(a, track, focus_loss, 0x201)
         shutdown = pointer(a, track, 3.8, 0x200)['zv']
         a.restart()
-        assert abs(a.snap()['zv'] - shutdown) <= .0005
+        assert abs(a.state()['zv'] - shutdown) <= .0005
         print(f'exits: Escape/navigation {escaped}, click {clicked}, Right {key_zoom}, focus loss {focus_loss}, shutdown {shutdown}', flush=True)
     finally:
         a.close()
@@ -220,8 +220,8 @@ def reload_drag(folder, other):
         held = pointer(a, track, 4, 0x200)
         flaps = a.flaps
         a.key(0x74)  # F5
-        a.until('F5 did not reload the folder', lambda: (s := a.snap())['loads'] > held['loads'] and s['state'] == 1)
-        reloaded = a.snap()
+        a.until('F5 did not reload the folder', lambda: (s := a.state())['loads'] > held['loads'] and s['state'] == 1)
+        reloaded = a.state()
         if a.flaps != flaps:
             raise base.FlapInterrupted()
         assert reloaded['popups'] == 1 and reloaded['path'] == str(folder), reloaded['popups']
@@ -231,7 +231,7 @@ def reload_drag(folder, other):
         released = pointer(a, track, 4.5, 0x202)
         assert released['view_own'] and released['view_diff_default']
         a.restart()
-        saved = a.snap()['zv']
+        saved = a.state()['zv']
         assert abs(saved - moved['zv']) <= .0005, (saved, moved['zv'])
 
         a.path(other)
@@ -240,7 +240,7 @@ def reload_drag(folder, other):
         pointer(a, track, saved, 0x201)
         outgoing = pointer(a, track, 3.5, 0x200)['zv']
         a.key(0xA6)  # The first Back closes View Options. The next one changes folders.
-        assert not a.snap()['popups'] and a.snap()['path'] == str(folder)
+        assert not a.state()['popups'] and a.state()['path'] == str(folder)
         a.key(0xA6)
         destination = a.wait_ready()
         assert destination['path'] == str(other) and destination['zv'] == 3 and not destination['popups']
@@ -266,7 +266,7 @@ def keyless_drag(folder):
     with patch.dict(os.environ, DFM_TEST_FRESH_ONLY=str(folder)):
         a = base.App('keyless-drag', folder, 'saved', extra=('--loc', 'fresh', '--size', '1120x720'))
     try:
-        a.until('Just Made did not start watching', lambda: a.snap()['fresh_running'])
+        a.until('Just Made did not start watching', lambda: a.state()['fresh_running'])
         before = open_options(a)
         assert before['loc'] == 5 and not before['view_own'] and not before['view_diff_default']
         track = before['slider']
@@ -275,8 +275,8 @@ def keyless_drag(folder):
         flaps = a.flaps
         (folder / 'arrival.txt').write_text('new file', encoding='utf-8')
         a.until('Just Made did not reload for the new file',
-                lambda: (s := a.snap())['loads'] > held['loads'] and s['state'] == 1 and s['count'] == 1, 12)
-        reloaded = a.snap()
+                lambda: (s := a.state())['loads'] > held['loads'] and s['state'] == 1 and s['count'] == 1, 12)
+        reloaded = a.state()
         if a.flaps != flaps:
             raise base.FlapInterrupted()
         assert reloaded['popups'] == 1 and reloaded['loc'] == 5, reloaded['popups']
@@ -286,7 +286,7 @@ def keyless_drag(folder):
         released = pointer(a, track, 4.5, 0x202)
         assert released['popups'] == 1 and not released['view_own'] and not released['view_diff_default']
         a.key(27)
-        x, y, w, h = next(row['r'] for row in a.snap()['sbrows'] if row['key'] == 'other')
+        x, y, w, h = next(row['r'] for row in a.state()['sbrows'] if row['key'] == 'other')
         a.click(x + w / 2, y + h / 2)
         before = open_options(a)
         assert before['loc'] == 4 and not before['view_own'] and not before['view_diff_default']

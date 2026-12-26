@@ -119,7 +119,7 @@ def main():
             OUT['real_build_s'] = round(time.monotonic() - t0, 1); OUT['real_build_exit'] = r.returncode
             time.sleep(5)
         r = both(0, real_build)
-        s = a.snap()
+        s = a.state()
         OUT['real_build_groups'] = s['fresh_total']; OUT['real_build_missed'] = s['fresh_missed']
         OUT['real_build_files'] = sum(g[1] for g in s['fresh'])
         diff('cpu_ms_during_real_build', r, round(0.001 * OUT['real_build_s'] * 1000, 1))   # 0.1 % of one core over the build's own time
@@ -137,7 +137,7 @@ def main():
         worst, n = probe_during(a, burst)
         OUT['probes'] = n
         check('window_delay_ms_during_2000_files', worst < 50, round(worst, 1), 50)
-        a.snap(); time.sleep(2)
+        a.state(); time.sleep(2)
         ws0 = ws_mb(h)
         OUT['ws_before_bulk_mb'] = round(ws0, 1)
         t0 = time.monotonic()
@@ -146,7 +146,7 @@ def main():
             for i in range(1500): (d / f'f{i}.dat').write_bytes(b'b')
         OUT['bulk_write_s'] = round(time.monotonic() - t0, 1)
         time.sleep(15)
-        s = a.snap()
+        s = a.state()
         OUT['fresh_total_groups_after_bulk'] = s['fresh_total']; OUT['missed_after_bulk'] = s['fresh_missed']
         time.sleep(2)
         ws1 = ws_mb(h)

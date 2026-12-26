@@ -33,7 +33,7 @@ def shot(a, label):
 
 
 def rows(a):
-    return {r['key']: r for r in a.snap()['sbrows']}
+    return {r['key']: r for r in a.state()['sbrows']}
 
 
 def centre(r):
@@ -44,11 +44,11 @@ def row_menu(a, key, item):
     """Right click a sidebar row and click an item of its menu ('remove' or 'show')."""
     r = rows(a)[key]
     a.rclick(*centre(r))
-    a.until('the row menu did not open', lambda: a.snap()['ctx'], 3)
-    m = a.snap()['sbmenu'][item]
-    assert m[2] > 0, f'The menu has no {item} item: {a.snap()["sbmenu"]}'
+    a.until('the row menu did not open', lambda: a.state()['ctx'], 3)
+    m = a.state()['sbmenu'][item]
+    assert m[2] > 0, f'The menu has no {item} item: {a.state()["sbmenu"]}'
     a.click(m[0] + m[2] / 2, m[1] + m[3] / 2)
-    a.until('the row menu did not close', lambda: not a.snap()['ctx'], 3)
+    a.until('the row menu did not close', lambda: not a.state()['ctx'], 3)
     time.sleep(.2)
 
 
@@ -56,9 +56,9 @@ def add_by_menu(a, index):
     """Right click the folder at `index` in the grid and pick Add to Sidebar (the menu is Open, Open With, Cut, Copy, Rename, Trash, Star, Add)."""
     a.cell(index)
     a.rclick(*a.cell_xy(index))
-    a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
+    a.until('the item menu did not open', lambda: a.state()['ctx'], 3)
     a.menu_choose('Add to Sidebar')
-    a.until('the item menu did not close', lambda: not a.snap()['ctx'], 3)
+    a.until('the item menu did not close', lambda: not a.state()['ctx'], 3)
     time.sleep(.2)
 
 
@@ -138,7 +138,7 @@ def inside():
         assert saved() == [f'add {fx / FA}'], f'Settings file: {saved()}'
         shot(a, name)
         a.click(*centre(r))   # the row opens the folder
-        a.until('the row did not open the folder', lambda: a.snap()['path'] == str(fx / FA), 4)
+        a.until('the row did not open the folder', lambda: a.state()['path'] == str(fx / FA), 4)
         shot(a, name + '-opened')
 
     def twice(a, name):
@@ -146,7 +146,7 @@ def inside():
         add_by_menu(a, ALPHA)
         assert paths(a) == [str(fx / 'Alpha')]
         a.click(*centre(rows(a)[str(fx / 'Alpha')]))
-        a.until('not in Alpha', lambda: a.snap()['path'] == str(fx / 'Alpha'), 4)
+        a.until('not in Alpha', lambda: a.state()['path'] == str(fx / 'Alpha'), 4)
         a.key(ord('D'), (17,))   # already there: nothing is added
         time.sleep(.4)
         assert paths(a) == [str(fx / 'Alpha')], f'A duplicate row: {paths(a)}'
@@ -221,24 +221,24 @@ def inside():
     def recent_and_search(a, name):
         base_rows(a)
         a.click(*centre(rows(a)['recent']))
-        a.until('not in Recent', lambda: a.snap()['loc'] == 1, 4)
+        a.until('not in Recent', lambda: a.state()['loc'] == 1, 4)
         a.key(ord('D'), (17,))
         time.sleep(.4)
         assert paths(a) == [], f'Ctrl+D in Recent added {paths(a)}'
         a.click(*centre(rows(a)['place0']))
         a.path(fx)
         a.key(ord('F'), (17,))
-        a.until('search field', lambda: a.snap()['typing'], 3)
+        a.until('search field', lambda: a.state()['typing'], 3)
         for ch in 'Alp':
             a.msg(0x102, ord(ch))
             time.sleep(.05)
-        a.until('searching', lambda: a.snap()['searching'], 8)
+        a.until('searching', lambda: a.state()['searching'], 8)
         a.key(ord('D'), (17,))
         time.sleep(.4)
         assert paths(a) == [], f'Ctrl+D in a search added {paths(a)}'
         assert saved() == []
         # a search result that is a folder offers Add to Sidebar in its menu
-        a.until('result', lambda: a.snap()['count'] >= 1, 8)
+        a.until('result', lambda: a.state()['count'] >= 1, 8)
         add_by_menu_search(a)
         assert paths(a) == [str(fx / 'Alpha')], f'The search result was not added: {paths(a)}'
         shot(a, name)
@@ -246,9 +246,9 @@ def inside():
     def add_by_menu_search(a):
         a.cell(0)
         a.rclick(*a.cell_xy(0))
-        a.until('the item menu did not open', lambda: a.snap()['ctx'], 3)
+        a.until('the item menu did not open', lambda: a.state()['ctx'], 3)
         a.menu_choose('Add to Sidebar')
-        a.until('the item menu did not close', lambda: not a.snap()['ctx'], 3)
+        a.until('the item menu did not close', lambda: not a.state()['ctx'], 3)
         time.sleep(.3)
 
     def gone(a, name):
@@ -265,7 +265,7 @@ def inside():
         shot(a, name)
         a.click(*centre(rows(a)[str(victim)]))
         time.sleep(.5)
-        assert a.snap()['path'] == str(fx), 'A click on a missing folder moved the window'   # the existing "That folder does not exist" toast
+        assert a.state()['path'] == str(fx), 'A click on a missing folder moved the window'   # the existing "That folder does not exist" toast
         shot(a, name + '-clicked')
         victim.mkdir()
         a.path(fx)
@@ -273,12 +273,12 @@ def inside():
         shutil.rmtree(victim)
 
     def small_sheet(a, name):
-        assert a.snap()['narrow'], 'Not a narrow window'
+        assert a.state()['narrow'], 'Not a narrow window'
         a.click(26, 23)
-        a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
+        a.until('the sidebar sheet did not open', lambda: a.state()['overlay'], 3)
         time.sleep(.4)
         base_rows(a)
-        s = a.snap()
+        s = a.state()
         footer = s['version_rect']
         client = s['chrome']['client']
         height = (client[3] - client[1]) / s['chrome']['scale']
@@ -286,7 +286,7 @@ def inside():
         assert abs(footer[1] + footer[3] - (height - 32)) <= 1, f'Footer outside sheet bottom: {footer}'
         shot(a, name + '-sheet')
         row_menu(a, 'place0', 'remove')
-        assert a.snap()['overlay'], 'The sheet closed with the menu'
+        assert a.state()['overlay'], 'The sheet closed with the menu'
         assert 'place0' not in rows(a)
         shot(a, name + '-removed')
         row_menu(a, 'recent', 'show')
@@ -309,12 +309,12 @@ def inside():
     def resized_menu(a, name):
         dpi = base.U.GetDpiForWindow(a.hwnd) / 96
         assert base.U.SetWindowPos(a.hwnd, None, 0, 0, int(600 * dpi), int(500 * dpi), 0x16), 'The window did not resize'
-        a.until('the window is not narrow', lambda: a.snap()['narrow'], 3)
+        a.until('the window is not narrow', lambda: a.state()['narrow'], 3)
         a.click(26, 23)
-        a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
+        a.until('the sidebar sheet did not open', lambda: a.state()['overlay'], 3)
         time.sleep(.4)
         a.rclick(*centre(rows(a)['recent']))
-        a.until('the row menu did not open', lambda: a.snap()['ctx'], 3)
+        a.until('the row menu did not open', lambda: a.state()['ctx'], 3)
         a.key(0x28)
         a.key(13)
         time.sleep(.3)
@@ -323,10 +323,10 @@ def inside():
 
     def clipped_rows(a, name):
         a.click(26, 23)
-        a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
+        a.until('the sidebar sheet did not open', lambda: a.state()['overlay'], 3)
         time.sleep(.4)
         a.rclick(60, 265)   # the sheet's bottom padding: the list is clipped here
-        assert not a.snap()['ctx'], 'A right click outside the visible list opened a row menu'
+        assert not a.state()['ctx'], 'A right click outside the visible list opened a row menu'
 
     def overlong_line(a, name):
         """One 5,000-character line is one broken record: nothing of it is a row, and the lines after it are read."""
@@ -370,7 +370,7 @@ def inside():
 
     def sheet_spellings(a, name):
         a.click(26, 23)
-        a.until('the sidebar sheet did not open', lambda: a.snap()['overlay'], 3)
+        a.until('the sidebar sheet did not open', lambda: a.state()['overlay'], 3)
         time.sleep(.4)
         assert paths(a) == [str(fx / FA), str(fx).lower() + BS + 'alpha'], f'Rows: {paths(a)}'
         shot(a, name)

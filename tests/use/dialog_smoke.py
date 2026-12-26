@@ -74,17 +74,17 @@ def inside():
 
             def select_file(_):
                 def grid_ready():
-                    s = app.snap()
+                    s = app.state()
                     return (abs(s['vw'] * scale - cw) <= 1 and (s['docked'] or s['narrow'])
                             and abs(s['row'][2] - s['content_w']) <= 1
                             and s['row'][3] > 0 and s['names'] == [fname])
                 app.until('The file grid did not settle at the requested width', grid_ready)
                 app.cell(0)
-                app.until('The file click did not select the long-name fixture', lambda: app.snap()['selection'] == [fname])
+                app.until('The file click did not select the long-name fixture', lambda: app.state()['selection'] == [fname])
 
             app.retry_on_flap(select_file)
             app.key(46)
-            app.until('The trash question did not open', lambda: app.snap()['act'] & 8, 15)
+            app.until('The trash question did not open', lambda: app.state()['act'] & 8, 15)
             time.sleep(.8)   # the open animation is done
             s = app.snap(name + '-open')
             U.GetClientRect(app.hwnd, C.byref(client))

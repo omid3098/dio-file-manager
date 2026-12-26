@@ -70,7 +70,7 @@ def run_one(path, theme):
             worst = max(worst, a.msg(0))
             ws, pk = mem_mb(h)
             peak = max(peak, pk)
-            s = a.snap()
+            s = a.state()
             t = s['tree']
             if first_pic is None and (t['n'] or view != 'tree'):
                 first_pic = time.monotonic() - t0
@@ -85,7 +85,7 @@ def run_one(path, theme):
             worst = max(worst, a.msg(0))
             ws, pk = mem_mb(h)
             peak = max(peak, pk)
-            quiet = quiet + 1 if a.snap()['fsz_open'] == 0 else 0
+            quiet = quiet + 1 if a.state()['fsz_open'] == 0 else 0
             time.sleep(1.0)
         out['seconds_nested_settle'] = round(time.monotonic() - t1, 1)
         s = a.snap(f'{name}-state')

@@ -717,7 +717,7 @@ time.sleep(600)
         before = dump()
         a = base.App(BASE.name, sandbox, 'grid', 'light')
         try:
-            s = a.snap()
+            s = a.state()
             assert s['default_fm'] == 0, 'The switch starts on'
             bx, by, bw, bh = s['menu_button']
             assert bw > 0, 'No main menu button'
@@ -728,7 +728,7 @@ time.sleep(600)
                 x, y, w, h = a.snap('menu-open-%d' % want)['dfm_item']
                 assert w > 0 and h > 0, 'The menu item was not laid out'
                 a.click(x + w / 2, y + h / 2)
-                a.until('The switch did not go to %d' % want, lambda: a.snap()['default_fm'] == want)
+                a.until('The switch did not go to %d' % want, lambda: a.state()['default_fm'] == want)
 
             toggle(1)
             assert command_of(FOLDER_OPEN) and 'dio-file-manager-launcher.exe' in command_of(FOLDER_OPEN), 'The click changed no registry key'
@@ -864,7 +864,8 @@ time.sleep(600)
         # Let Explorer's /select request supply the folder instead of the driver's --path.
         a = base.App('default-fm-long', sandbox, 'grid', 'light', extra=('--path', '', '/select,' + str(target)))
         try:
-            assert Path(a.snap()['path']) == deep and a.snap()['selection'] == [longname]
+            s = a.state()
+            assert Path(s['path']) == deep and s['selection'] == [longname]
         finally:
             a.close()
 
@@ -896,7 +897,7 @@ time.sleep(600)
         a = base.App('select-' + label, folder,
                      extra=('--path', '', '--zoom', str(zoom), '/select,' + str(folder / request)))
         try:
-            s = a.snap()
+            s = a.state()
             assert s['zoom'] == zoom and Path(s['path']) == folder
             assert s['hidden'] == int(hidden), s['hidden']
             if by_size:
@@ -987,6 +988,8 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         empty = sandbox / 'subfolder'
         empty.mkdir()
         folder, picked = str(sandbox), str(sandbox / 'picked file.txt')
+        from smoke_snapshot import clear_requests
+        clear_requests(BASE)
         assert on({'DFM_TEST_PROBE_FOLDER': '1'}) == 0
         resident_up()
         # the reveal: the window is listed first, its item selected a moment later
@@ -997,7 +1000,7 @@ while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
         assert has_line('take-window'), 'The Win+E process did not hand the window over: %r' % res_lines()
         # Read the actual window started by the resident, beyond the pre-UI arrival log.
         from shortcut_smoke import assert_revealed
-        request = BASE.with_suffix('.request')
+        request = BASE.with_suffix('.state')
         user = ctypes.windll.user32
         user.FindWindowW.restype = ctypes.c_void_p
         hwnd = wait_for('No handoff window', lambda: user.FindWindowW(None, 'Dio File Manager'))

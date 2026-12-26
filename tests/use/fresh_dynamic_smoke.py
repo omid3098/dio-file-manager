@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 
+from smoke_snapshot import clear_requests
+
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ['DFM_USE_WORK'])
 EXE = Path(os.environ['DFM_EXE'])
@@ -23,6 +25,7 @@ class App:
     def __init__(self, name, folder, open_view=True, real_drives=False):
         gaming()
         self.state = WORK / name
+        clear_requests(self.state)
         env = dict(os.environ, APPDATA=str(WORK / name / 'appdata'), DFM_TEST_FRESH_ONLY=str(folder),
                    DFM_TEST_GROWTH_ROOTS='', DFM_TEST_NO_AGENTS='1',
                    DFM_TEST_FRESH_RETRY_MS=os.environ.get('DFM_TEST_FRESH_RETRY_MS', '3000'),
@@ -50,7 +53,7 @@ class App:
             time.sleep(.2)
 
     def snap(self):
-        request = Path(str(self.state) + '.request')
+        request = Path(str(self.state) + '.state')
         request.touch()
         user = C.WinDLL('user32')
         user.InvalidateRect.argtypes = [W.HWND, C.c_void_p, W.BOOL]

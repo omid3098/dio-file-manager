@@ -78,7 +78,7 @@ def sample(view, run):
     assert h
     result, writer = {}, None
     try:
-        state = app.snap()
+        state = app.state()
         assert state['fresh_running'] == 1 and (state['loc'] == 5) == (view == 'open')
         time.sleep(8)  # snapshot drawing and startup finish before either counter begins
         go = threading.Event()
@@ -94,7 +94,7 @@ def sample(view, run):
         writer.join(timeout=15)
         assert not writer.is_alive() and result.get('operations') == 3000, result
         time.sleep(5)  # the last arrival must reach the visible list without F5
-        state = app.snap()
+        state = app.state()
         row = dict(view=view, run=run, cycles_pct=cycle_pct, process_tree_pct=strict,
                    strict_pass=strict < .1, elapsed=elapsed, writer=result,
                    missed=state['fresh_missed'], groups=state['fresh_total'],
@@ -110,7 +110,7 @@ def sample(view, run):
             ordinary.mkdir()
             (ordinary / 'personal.txt').write_bytes(b'user file')
             time.sleep(3)
-            assert sum(g[1] for g in app.snap()['fresh']) == row['listed_files'] + 1, 'ordinary arrival lost'
+            assert sum(g[1] for g in app.state()['fresh']) == row['listed_files'] + 1, 'ordinary arrival lost'
         return row
     finally:
         if writer:

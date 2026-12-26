@@ -110,21 +110,21 @@ class Cmp(base.App):
         super().__init__(name, FIX, 'grid', 'light' if '--light' in sys.argv else 'dark', extra=extra)
 
     def pick(self, *names):
-        s = self.snap()
+        s = self.state()
         for i, n in enumerate(names):
             self.cell(s['names'].index(n), (17,) if i else ())
-        return self.snap()
+        return self.state()
 
     def context_menu(self, name, label=None):
         """Right-click a picture and optionally choose a menu label with the keyboard."""
-        s = self.snap()
+        s = self.state()
         x, y = self.cell_xy(s['names'].index(name))
         self.rclick(x, y)
-        s = self.snap()
+        s = self.state()
         assert s['ctx'], 'Context menu did not open'
         if label is not None:
             self.menu_choose(label)
-            s = self.snap()
+            s = self.state()
         return s
 
     def open_compare(self, a_name, b_name, wait=True):
@@ -132,8 +132,8 @@ class Cmp(base.App):
         s = self.context_menu(b_name, 'Compare Pictures')
         assert s['cmp']['open'] == 1, f'Compare did not open: {s["cmp"]}'
         if wait:
-            self.until('Pictures never loaded', lambda: all(x['tex'] for x in self.snap()['cmp']['side']), 20)
-        return self.snap()
+            self.until('Pictures never loaded', lambda: all(x['tex'] for x in self.state()['cmp']['side']), 20)
+        return self.state()
 
     def key_down(self, vk):
         U.PostMessageW(self.hwnd, 0x100, vk, 1)
@@ -199,7 +199,7 @@ def inside():
         frac = (box[2] - box[0]) * (box[3] - box[1]) / ((x1 - x0) * (y1 - y0))
         assert 0.002 < frac < 0.06, f'Changed area is {frac:.4f} of the stage: {box}'
         print('  same-size: differing pixels', box, f'{frac:.4f} of the stage', flush=True)
-        assert a.snap()['cmp']['shown'] == 0, 'Releasing Space did not go back'
+        assert a.state()['cmp']['shown'] == 0, 'Releasing Space did not go back'
 
     def divider(a):
         s = a.open_compare('hero_v07.png', 'hero_v08.png')
@@ -214,16 +214,16 @@ def inside():
         time.sleep(.1)
         a.msg(0x202, 0, p2)
         time.sleep(.1)
-        sp = a.snap()['cmp']['split']
+        sp = a.state()['cmp']['split']
         assert abs(sp - .75) < .02, f'Divider after a drag from 25% to 75%: {sp}'
         a.snap('divider-75')
         a.key(0x25)
-        sp2 = a.snap()['cmp']['split']
+        sp2 = a.state()['cmp']['split']
         assert abs(sp2 - (sp - .02)) < .005, f'Left arrow: {sp2}'
         a.key(0x24)
-        assert a.snap()['cmp']['split'] == 0
+        assert a.state()['cmp']['split'] == 0
         a.key(0x23)
-        assert a.snap()['cmp']['split'] == 1
+        assert a.state()['cmp']['split'] == 1
 
     def escape_keeps_selection(a):
         a.open_compare('hero_v07.png', 'hero_v08.png')
@@ -233,12 +233,12 @@ def inside():
 
     def keys_are_owned(a):
         a.open_compare('hero_v07.png', 'hero_v08.png')
-        n = a.snap()['count']
+        n = a.state()['count']
         a.key(46)      # Delete must not trash anything now
         a.key(ord('A'), (17,))
         a.key(ord('Q'))   # a typed letter must not start the search either
         a.msg(0x102, ord('q'))
-        s = a.snap()
+        s = a.state()
         assert s['count'] == n and s['cmp']['open'] == 1 and not s['search'], f'Keys leaked: {s["count"]} {s["search"]}'
 
     def different_sizes(a):
@@ -295,7 +295,7 @@ def inside():
         seen = set()
         end = time.monotonic() + 2.5
         while time.monotonic() < end:
-            c = a.snap()['cmp']
+            c = a.state()['cmp']
             seen.add((c['blink'], c['shown']))
             time.sleep(.17)
         assert any(sh == 1 for _, sh in seen) and any(sh == 2 for _, sh in seen), f'Blink never flipped: {seen}'
@@ -310,7 +310,7 @@ def inside():
         worst = 0
         while time.monotonic() - t0 < 30:
             worst = max(worst, a.msg(0))
-            s = a.snap()['cmp']
+            s = a.state()['cmp']
             if all(x['tex'] for x in s['side']) and not any(x['busy'] for x in s['side']):
                 break
             time.sleep(.02)
@@ -333,7 +333,7 @@ def inside():
             t = qpc()
             a.key_down(0x20)
             time.sleep(.3)
-            c = a.snap()['cmp']
+            c = a.state()['cmp']
             assert c['shown'] == 2, c
             lat.append((c['b_qpc'] - t) * 1000 / qpf())
             a.key_up(0x20)
