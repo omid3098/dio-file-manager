@@ -32,6 +32,21 @@ endif()
 # Dio creates opaque windows. Only CUI's opt-in backdrop presenter needs DirectComposition.
 set_source_files_properties("${cui_SOURCE_DIR}/src/platform/cui_win32_composition.c"
   TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
+# Skip upstream CUI modules unreferenced by the app, tests, or active CUI units.
+# Keep cui_charts, cui_instrument, cui_strings, and platform/cui_dialogs because
+# active CUI translation units reference them (needed for Debug links and ICF parity).
+set(DFM_CUI_UNUSED_SOURCES
+  cui_actions cui_ai cui_canvas cui_chrome cui_code cui_creative cui_curves
+  cui_data cui_devpanels cui_devtools cui_devviews cui_dials cui_diff
+  cui_disclosure cui_dock cui_editor cui_emoji cui_extras cui_files cui_flame
+  cui_graph cui_grid cui_hex cui_image cui_loading cui_markdown cui_media
+  cui_month cui_motion cui_nodes cui_photo cui_pickers cui_planning cui_regex
+  cui_social cui_terminal cui_timeline cui_tools cui_tour cui_treetable
+  cui_viz cui_voice)
+list(TRANSFORM DFM_CUI_UNUSED_SOURCES PREPEND "${cui_SOURCE_DIR}/src/")
+list(TRANSFORM DFM_CUI_UNUSED_SOURCES APPEND ".c")
+set_source_files_properties(${DFM_CUI_UNUSED_SOURCES}
+  TARGET_DIRECTORY cui PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(cui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/cui_opaque.c")
 target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src/platform")
 # Keep the software renderer's dirty tiles, without the optional scroll-blit cache.
