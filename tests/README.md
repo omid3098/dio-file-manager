@@ -4,7 +4,7 @@
 
 `dfm-crash` checks report privacy/schema bounds, numeric breadcrumbs, malformed reports,
 claim/dismiss isolation and executable RSDS hygiene. `dfm-update` also checks PDB-bearing PE fixtures.
-CTest runs 14 checks; `dfm-foldersize` retains its 25 ms responsiveness gate.
+CTest runs 20 checks. `dfm-foldersize` retains its 25 ms responsiveness gate.
 
 `tests/use/crash_smoke.py` requires DFM_EXE, DFM_USE_WORK and optionally DFM_CRASH_SHOTS.
 It uses the private desktop and preserves the clipboard. It exercises folder Open in Grid/List/Disk Tree,
@@ -573,14 +573,19 @@ dark, go to `shots/`. `DFM_TEST_GROWTH_ROOTS` ("C=folder;D=folder", empty by def
 `DFM_TEST_GROWTH_DELAY_MS` steer the scan. `DFM_BASE_EXE=<exe without the feature> python tests/use/growth_budget.py PATH...` fails over
 the budgets of `docs/design.md` "What grew".
 
-## Per-folder views and hidden item dimming
+## Per-folder views and file visibility
 
 `tests/test_folderview.c` (CTest target `dfm-folderview-tests`) checks `src/folderview.c` alone: defaults, independent
 per-folder view and sort overrides, nearest-ancestor inheritance, prefix-boundary isolation (`Pic` vs `Pictures`), drive
 roots, case/slash/dot canonicalization, special places (`@1`–`@3`), `Reset`, `Set as Default`, Persian UTF-8 paths,
 `view.txt` / `folder-views.txt` round trips, malformed/NaN/overlong line skipping, CLI override preservation, the 512-entry
-LRU cap with read-side recency refresh, and two-process concurrent write merging. `tests/use/folderview_hidden_smoke.py`
-runs 7 real-input checks on the private desktop: hidden folder, file and thumbnail dimming in Grid and Details (dark and
-light), selected hidden item contrast, search dotfile consistency, the full per-folder view/sort/inheritance/restart/Reset/
-Set-as-Default/Details-double-click flow, top-level and nested hidden dimming in Disk Tree, and whole-window captures under
-`final/`.
+LRU cap with read-side recency refresh, and two-process concurrent write merging in both orders. It also checks optional preference lines,
+the four visibility combinations and the Windows System-only folder exception.
+
+Run `tests/use/folderview_hidden_smoke.py` with `DFM_EXE` and an isolated `DFM_USE_WORK`. It exercises
+per-folder inheritance, Reset, Set as Default, Details double-click, both switches, restart, live search
+and traversal, keyboard recovery, empty folders, nested Disk Tree blocks, Recent, Starred, Trash and
+Open Item Location. It uses sandbox shortcuts and sends only its own fixtures to Trash. Inspect the
+whole-window PNGs in `final/` for both themes, all zoom stops, selected icons, long Persian filenames,
+Preview, breadcrumb shields and 360×280 and 683×280 keyboard scrolling. Run `chrome_smoke.py`,
+`app_icons_smoke.py` and `persian_input_smoke.py` alongside these checks.

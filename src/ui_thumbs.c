@@ -291,12 +291,16 @@ void ui_preview_icon(int i, ui_art *out) {
     file_art(i, 64, false, true, out);
 }
 
-void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha) {
+void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha, bool shadow) {
     if (!art->tex || art->w <= 0 || art->h <= 0) return;
     float k = fit / (float)(art->w > art->h ? art->w : art->h);
     float w = (float)art->w * k, h = (float)art->h * k;
+    cui_rect r = { cx - w * 0.5f, cy - h * 0.5f, w, h };
     if (alpha < 0.999f) ui_push_alpha(alpha);
-    cui_draw_image(ui, art->tex, (cui_rect){ cx - w * 0.5f, cy - h * 0.5f, w, h },
+    else if (shadow)
+        cui_draw_shadow(ui, (cui_rect){ r.x, r.y + 1, w, h }, CUI_CORNERS(rad), fit * 0.05f, 0,
+                        (cui_vec2){ 0, 1 }, cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f * ui_current_alpha()));
+    cui_draw_image(ui, art->tex, r,
                    (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
     if (alpha < 0.999f) ui_pop_alpha();
 }

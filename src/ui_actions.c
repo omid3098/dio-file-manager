@@ -1029,8 +1029,11 @@ void act_list_ready(void) {
         idx = reselect_index(A.list, G.reselect, reveal, A.vis, A.vis_n);
     if (reveal && idx >= 0) {
         int raw = idx;
-        if ((A.list->items[raw].flags & FS_HIDDEN) && !A.show_hidden) {
-            A.show_hidden = true;
+        uint32_t flags = A.list->items[raw].flags;
+        if (!fs_entry_visible(flags, A.show_hidden, A.show_system)) {
+            /* Reveal affects this window alone, even on a later save of unrelated settings. */
+            if (flags & FS_SYSTEM) A.show_system = true;
+            else A.show_hidden = true;
             app_rebuild_view();
         }
         idx = -1;

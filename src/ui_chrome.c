@@ -209,6 +209,7 @@ static void main_menu(const header_plan *hp) {
                 if (mrow(ui, "Dark", CUI_ICON_MOON, A.theme_pref == 2, NULL)) action = 4;
                 cui_menu_separator(ui);
                 if (mrow(ui, "Show Hidden Files", CUI_ICON_EYE, A.show_hidden, "Ctrl H")) action = 5;
+                if (mrow(ui, "Show System Files", CUI_ICON_SHIELD, A.show_system, NULL)) action = 12;
                 if (mrow(ui, "Show App Icons", CUI_ICON_GRID_3X3, A.show_app_icons, NULL)) action = 10;
                 if (mrow(ui, "Match Across Keyboards", CUI_ICON_KEYBOARD, fsearch_cross(), NULL)) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
@@ -229,7 +230,7 @@ static void main_menu(const header_plan *hp) {
     switch (action) {
     case 1: app_set_search_open(!A.search_open); break;
     case 2: case 3: case 4: app_set_theme(action - 2); break;
-    case 5: A.show_hidden = !A.show_hidden; app_rebuild_view(); break;
+    case 5: case 12: app_toggle_visibility(action == 12); break;
     case 6: fsearch_set_cross(!fsearch_cross()); break;
     case 7: app_toggle_default_fm(); dfm_menu.on = app_default_fm(); break;
     case 8: ui_update_open(); break;
@@ -795,7 +796,7 @@ static void view_options_menu(cui_placement where) {
         if (mrow(ui, KEYS[i], NULL, A.sort_key == i, NULL)) app_set_sort(i, A.sort_desc);
     cui_menu_separator(ui);
     if (mrow(ui, "Reversed Order", NULL, A.sort_desc, NULL)) app_set_sort(A.sort_key, !A.sort_desc);
-    if (mrow(ui, "Show Hidden Files", NULL, A.show_hidden, "Ctrl H")) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
+    if (mrow(ui, "Show Hidden Files", NULL, A.show_hidden, "Ctrl H")) app_toggle_visibility(false);
     if (!ui_tree_shown() && app_loc_key() && (A.view_own || A.view_diff_default)) {
         cui_menu_separator(ui);
         ui_box_s(ui, CUI_ROW, CUI_FILL, CUI_FIT, 8) {
@@ -1107,14 +1108,14 @@ void ui_content_header(void) {
             else if (pr.clicked == n - 1) app_reload();
             int seg;
             if (path_bar_menu_begin(ui, &seg)) {
-                static char names[24][128];
+                static fs_subdir dirs[24];
                 char picked[FS_PATH_MAX] = "";
-                int m = (seg >= 0 && seg < n) ? fs_subdirs(seg_path[seg], names, 24) : 0;
+                int m = (seg >= 0 && seg < n) ? fs_subdirs(seg_path[seg], dirs, 24, A.show_hidden, A.show_system) : 0;
                 if (m == 0) cui_menu_label(ui, "No folders");
                 for (int i = 0; i < m; i++) {
                     cui_push_id_int(ui, i);
-                    if (cui_menu_item(ui, names[i], .icon = CUI_ICON_FOLDER)) {
-                        join_path(picked, sizeof picked, seg_path[seg], names[i]);
+                    if (cui_menu_item(ui, dirs[i].name, .icon = dirs[i].protected_dir ? CUI_ICON_SHIELD : CUI_ICON_FOLDER)) {
+                        join_path(picked, sizeof picked, seg_path[seg], dirs[i].name);
                     }
                     cui_pop_id(ui);
                 }

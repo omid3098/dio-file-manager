@@ -63,11 +63,11 @@ static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 static fv_state g_persisted = { (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
 static fv_state g_active = { (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
 static int g_sidebar_w = FV_SB_DEFAULT;
-static bool g_file_icons = true;
+static fv_options g_options = { true, false, false };
 static fv_table g_tab;
 static fv_delta_list g_deltas;
 
-enum { DIRTY_VIEW = 1, DIRTY_SORT = 2, DIRTY_SB = 4, DIRTY_ICONS = 8 };
+enum { DIRTY_VIEW = 1, DIRTY_SORT = 2, DIRTY_SB = 4, DIRTY_ICONS = 8, DIRTY_HIDDEN = 16, DIRTY_SYSTEM = 32 };
 static struct {
     HANDLE thread, wake;
     volatile LONG stop, failed;
@@ -448,10 +448,10 @@ static void io_mutex_unlock(HANDLE mx) {
     CloseHandle(mx);
 }
 
-static void read_view_file(fv_state *st, int *sb, bool *icons) {
+static void read_view_file(fv_state *st, int *sb, fv_options *opts) {
     *st = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
     *sb = FV_SB_DEFAULT;
-    *icons = true;
+    *opts = (fv_options){ true, false, false };
     wchar_t path[FS_PATH_MAX];
     if (!profile_path(path, L"view.txt")) return;
     FILE *f = _wfopen(path, L"rb");
@@ -472,17 +472,32 @@ static void read_view_file(fv_state *st, int *sb, bool *icons) {
             st->last_icon_v = (float)istop;
         }
     }
-    if (fgets(line, sizeof line, f)) {
-        int sk = 0, sd = 0;
-        if (sscanf_s(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk <= FS_SORT_TYPE && (sd == 0 || sd == 1)) {
-            st->sort_key = sk;
-            st->sort_desc = sd != 0;
+    /* Optional records can arrive in any order. Reject a whole malformed line,
+       including embedded NUL or a valid-looking suffix of an overlong line. */
+    for (;;) {
+        int c;
+        size_t n = 0;
+        while ((c = fgetc(f)) != EOF && c != '\n') {
+            if (!c) n = sizeof line;
+            if (n < sizeof line) line[n++] = (char)c;
         }
+        if (n < sizeof line) {
+            if (n && line[n-1] == '\r') n--;
+            line[n] = 0;
+            int sk, sd;
+            if (sscanf_s(line, "sort %d %d", &sk, &sd) == 2 && sk >= FS_SORT_NAME && sk <= FS_SORT_TYPE && (sd == 0 || sd == 1)) {
+                st->sort_key = sk;
+                st->sort_desc = sd != 0;
+            } else if (n >= 2 && line[n-2] == ' ' && (line[n-1] == '0' || line[n-1] == '1')) {
+                bool on = line[n-1] == '1';
+                line[n-2] = 0;
+                if (!strcmp(line, "file-icons")) opts->icons = on;
+                if (!strcmp(line, "show-hidden")) opts->hidden = on;
+                if (!strcmp(line, "show-system")) opts->system = on;
+            }
+        }
+        if (c == EOF) break;
     }
-    size_t n = fread(line, 1, 14, f);
-    if (n >= 12 && !memcmp(line, "file-icons 0", 12))
-        *icons = !((n == 12 && feof(f)) || (n >= 13 && line[12] == '\n') ||
-                   (n == 14 && line[12] == '\r' && line[13] == '\n'));
     fclose(f);
 }
 
@@ -631,10 +646,10 @@ static unsigned __stdcall writer_proc(void *unused) {
 
     for (;;) {
         WaitForSingleObject(g_writer.wake, INFINITE);
-        /* File-icon toggles and exit skip the slider's debounce. */
+        /* Explicit toggles and exit skip the slider's debounce. */
         for (;;) {
             lock_enter();
-            bool immediate = (g_writer.dirty_view & DIRTY_ICONS) != 0;
+            bool immediate = (g_writer.dirty_view & (DIRTY_ICONS | DIRTY_HIDDEN | DIRTY_SYSTEM)) != 0;
             lock_leave();
             if (immediate || InterlockedCompareExchange(&g_writer.stop, 0, 0) ||
                 WaitForSingleObject(g_writer.wake, 300) != WAIT_OBJECT_0) break;
@@ -642,7 +657,8 @@ static unsigned __stdcall writer_proc(void *unused) {
         for (;;) {
             fv_state snap_s;
             int snap_sb;
-            bool snap_icons, do_folders;
+            fv_options snap;
+            bool do_folders;
             void (*icons_saved)(bool);
             unsigned dirty;
             fv_delta_list batch = { NULL, 0, 0 };
@@ -652,7 +668,7 @@ static unsigned __stdcall writer_proc(void *unused) {
             do_folders = g_writer.dirty_folders;
             snap_s = g_persisted;
             snap_sb = g_sidebar_w;
-            snap_icons = g_file_icons;
+            snap = g_options;
             icons_saved = g_writer.icons_saved;
             g_writer.icons_saved = NULL;
             g_writer.dirty_view = 0;
@@ -679,15 +695,18 @@ static unsigned __stdcall writer_proc(void *unused) {
             if (dirty) {
                 fv_state disk_s;
                 int disk_sb;
-                bool disk_icons;
-                read_view_file(&disk_s, &disk_sb, &disk_icons);
+                fv_options disk;
+                read_view_file(&disk_s, &disk_sb, &disk);
                 if (dirty & DIRTY_VIEW) { disk_s.zv = snap_s.zv; disk_s.last_icon_v = snap_s.last_icon_v; }
                 if (dirty & DIRTY_SORT) { disk_s.sort_key = snap_s.sort_key; disk_s.sort_desc = snap_s.sort_desc; }
                 if (dirty & DIRTY_SB) disk_sb = snap_sb;
-                if (dirty & DIRTY_ICONS) disk_icons = snap_icons;
+                if (dirty & DIRTY_ICONS) disk.icons = snap.icons;
+                if (dirty & DIRTY_HIDDEN) disk.hidden = snap.hidden;
+                if (dirty & DIRTY_SYSTEM) disk.system = snap.system;
                 char view_buf[128] = "";
-                int n = snprintf(view_buf, sizeof view_buf, "view-v2 %.3f %.3f %d\nsort %d %d\nfile-icons %d\n",
-                                 disk_s.zv, disk_s.last_icon_v, disk_sb, disk_s.sort_key, disk_s.sort_desc, disk_icons);
+                int n = snprintf(view_buf, sizeof view_buf, "view-v2 %.3f %.3f %d\nsort %d %d\nfile-icons %d\nshow-hidden %d\nshow-system %d\n",
+                                 disk_s.zv, disk_s.last_icon_v, disk_sb, disk_s.sort_key, disk_s.sort_desc,
+                                 disk.icons, disk.hidden, disk.system);
                 size_t view_len = n > 0 ? (size_t)n : 0;
                 bool vok = false;
                 for (int t = 0; t < 4 && !vok; t++) {
@@ -695,7 +714,7 @@ static unsigned __stdcall writer_proc(void *unused) {
                     vok = profile_write(L"view.txt", view_buf, view_len);
                 }
                 if (!vok) ok = false;
-                else if ((dirty & DIRTY_ICONS) && icons_saved) icons_saved(snap_icons);
+                else if ((dirty & DIRTY_ICONS) && icons_saved) icons_saved(snap.icons);
             }
             if (do_folders) {
                 fv_table disk;
@@ -775,7 +794,7 @@ void fv_load(int *sidebar_w) {
     InterlockedExchange(&g_writer.failed, 0);
 
     HANDLE mx = io_mutex_lock();
-    read_view_file(&g_persisted, &g_sidebar_w, &g_file_icons);
+    read_view_file(&g_persisted, &g_sidebar_w, &g_options);
     g_active = g_persisted;
     tab_load_file(&g_tab);
     io_mutex_unlock(mx);
@@ -802,17 +821,26 @@ void fv_set_sidebar_w(int w) {
     lock_leave();
 }
 
-bool fv_file_icons_enabled(void) {
+fv_options fv_get_options(void) {
     lock_enter();
-    bool enabled = g_file_icons;
+    fv_options opts = g_options;
     lock_leave();
-    return enabled;
+    return opts;
+}
+
+void fv_set_visibility(bool system, bool enabled) {
+    lock_enter();
+    if (system) g_options.system = enabled;
+    else g_options.hidden = enabled;
+    g_writer.dirty_view |= system ? DIRTY_SYSTEM : DIRTY_HIDDEN;
+    wake_writer_locked();
+    lock_leave();
 }
 
 void fv_set_file_icons(bool enabled, void (*saved)(bool enabled)) {
     lock_enter();
     /* A peer window may have saved a different value since this process loaded. */
-    g_file_icons = enabled;
+    g_options.icons = enabled;
     g_writer.icons_saved = saved;
     g_writer.dirty_view |= DIRTY_ICONS;
     wake_writer_locked();
@@ -1011,7 +1039,7 @@ void fv_clear_all(void) {
     g_persisted = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
     g_active = g_persisted;
     g_sidebar_w = FV_SB_DEFAULT;
-    g_file_icons = true;
+    g_options = (fv_options){ true, false, false };
     g_writer.dirty_view = 0;
     g_writer.dirty_folders = false;
     InterlockedExchange(&g_writer.failed, 0);

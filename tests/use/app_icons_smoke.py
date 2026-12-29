@@ -28,7 +28,6 @@ LINK, PHOTO, UNKNOWN = 'Link to missing file.lnk', 'Gallery.png', 'Notes.dfmnoas
 LEGACY = 'Legacy.exe'
 RED_RGB, BLUE_RGB, PHOTO_RGB = (242, 48, 62), (25, 167, 229), (19, 183, 118)
 EDGE = (16, 16, 32, 64, 96, 144)
-GAMING = Path.home() / '.agents/tools/gaming.py'
 
 
 def command(*args, **kwargs):
@@ -293,9 +292,9 @@ def main_menu(app, narrow=False):
         last = len(app.state()['menu_rows']) - 1
         app.key(38)
         app.until('Last Main Menu row did not scroll into view', lambda: highlight_visible(last))
-        for _ in range(last - 4):
+        for _ in range(last - 5):
             app.key(38)
-        app.until('Show App Icons did not scroll into view', lambda: highlight_visible(4))
+        app.until('Show App Icons did not scroll into view', lambda: highlight_visible(5))
 
 
 def midpoint(rect):
@@ -311,7 +310,7 @@ def toggle(app, enabled, overlap=False):
     app.click(*midpoint(max(rows, key=lambda row: row[1])))
     clicked = time.monotonic()
     view = WORK / 'appdata/dio-file-manager/view.txt'
-    assert view.read_text().splitlines()[2:] == [f'file-icons {int(enabled)}'], (
+    assert f'file-icons {int(enabled)}' in view.read_text().splitlines(), (
         'App icon preference was not committed when the click returned')
     if overlap:
         with window('overlapping-launch', 0) as launched:
@@ -343,9 +342,11 @@ def settled(app, reference):
         if not state['file_icons'] or not state['icon_wakes']:
             return False
         stop = state['zoom']
-        icon, fit = fitted_icon(reference[ZIP], stop)
-        return icon_match(state, image, ZIP, icon, fit) >= .8 and (
-            stop == 0 or near(center_rgb(state, image, PHOTO), PHOTO_RGB))
+        # A failed video thumbnail hands off to the Shell icon worker after the
+        # photo and archive can already be visible. Wait for that handoff too.
+        return (stop == 0 or near(center_rgb(state, image, PHOTO), PHOTO_RGB)) and all(
+            icon_match(state, image, name, *fitted_icon(reference[name], stop)) >= .8
+            for name in (ZIP, 'Clip.mkv'))
     app.until('Shell art and photo did not finish loading', ready, 5)
     state, image = screenshot(app)
     assert state['icon_wakes'] > 0
@@ -554,9 +555,7 @@ def main():
     env = dict(os.environ, DFM_USE_WORK=str(WORK))
     for key in ('TEMP', 'TMP'):
         env.setdefault(key, str(WORK / 'tmp'))
-    command(sys.executable, str(GAMING), 'check')
-    sys.path.insert(0, str(Path.home() / '.agents/source/correct'))
-    from hidden import popen
+    popen = base.hidden_driver()
     with (WORK / 'app-icons.log').open('wb') as out, (WORK / 'app-icons.err').open('wb') as err:
         run = popen([sys.executable, __file__, '--inside'], base.ROOT, env, b'', out, err)
         try:

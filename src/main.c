@@ -68,6 +68,18 @@ static void file_icons_saved(bool enabled) {
     if (file_icons_message) EnumWindows(notify_file_icons, enabled);
 }
 
+void app_toggle_visibility(bool system) {
+    bool *show = system ? &A.show_system : &A.show_hidden;
+    *show = !*show;
+    fv_set_visibility(system, *show);
+    if (A.loc != LOC_FOLDER) return;  /* No change to special places or their selection. */
+    if (A.search[0]) fsearch_restart();
+    else {
+        app_rebuild_view();
+        A.focus_list = A.vis_n && A.zoom == Z_DETAILS && !A.search_open && !ui_tree_shown();
+    }
+}
+
 void app_toggle_file_icons(void) {
     A.show_app_icons = !A.show_app_icons;
     fv_set_file_icons(A.show_app_icons, file_icons_saved);
@@ -433,7 +445,10 @@ int app_list_state(void) {
     return A.list_seen ? fs_list_state(A.list) : FS_LOADING;
 }
 
+static unsigned filtered;  /* 1 hidden, 2 protected. Captured during filtering, never rescan on paint. */
+
 void app_rebuild_view(void) {
+    filtered = 0;
     ui_band_cancel();
     A.reveal1 = 0;
     A.vis_n = 0;
@@ -454,7 +469,10 @@ void app_rebuild_view(void) {
         }
         for (int i = 0; i < A.list->count; i++) {
             const fs_entry *e = &A.list->items[i];
-            if ((e->flags & FS_HIDDEN) && !A.show_hidden) continue;
+            if (A.loc == LOC_FOLDER && !fs_entry_visible(e->flags, A.show_hidden, A.show_system)) {
+                filtered |= (e->flags & FS_SYSTEM) ? 2 : 1;
+                continue;
+            }
             if (filter) {
                 wchar_t n[FS_WPATH_MAX];
                 int alt = 0;
@@ -800,7 +818,7 @@ static void global_keys(void) {
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_1)) app_set_view(VIEW_GRID);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_2)) app_set_view(VIEW_LIST);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_3)) app_set_tree(!app_tree_on());
-    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_H)) { A.show_hidden = !A.show_hidden; app_rebuild_view(); }
+    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_H)) app_toggle_visibility(false);
     if (cui_key_pressed(ui, CUI_KEY_F5)) app_reload();
     ui_zoom_keys();
     if (typing) {
@@ -870,7 +888,10 @@ static void list_body(void) {
     if (A.vis_n == 0 && A.searching) { fsearch_empty_view(); return; }
     if (A.vis_n == 0) {
         ui_state_view(CUI_ICON_SEARCH, A.search[0] ? "No Results" : "Nothing to Show",
-                      A.search[0] ? "Try a different search." : "Only hidden items are here. Press Ctrl+H to show them.", NULL);
+                      A.search[0] ? "Try a different search." :
+                      filtered == 2 ? "Only system items are here. Turn on Show System Files in the menu to see them." :
+                      filtered == 3 ? "Only hidden and system items are here. Press Ctrl+H to show hidden items." :
+                      "Only hidden items are here. Press Ctrl+H to show them.", NULL);
         return;
     }
     float fade = app_view_fade();   /* a mode switch fades the new view in over 120 ms */
@@ -1215,7 +1236,7 @@ static void test_snapshot(const char *base) {
     fprintf(f, ",\"listed\":%d,\"skel\":%d,\"loads\":%u,\"watch\":%d,\"watch_events\":%u,\"watch_ms\":%lld", app_list_state() == FS_DONE ? A.list->count : 0, A.skel_frames, A.nav_gen, watch_is_open(), watch_test_events(), (long long)(swap_tick - watch_test_t0()));
     snap_names(f, "incoming", 1);
     snap_names(f, "names", 2);
-    fprintf(f, ",\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_app_icons, test_icon_wakes);
+    fprintf(f, ",\"system\":%d,\"file_icons\":%d,\"icon_wakes\":%u,\"details_rows\":[", A.show_system, A.show_app_icons, test_icon_wakes);
     if (A.view == VIEW_LIST) for (int i = A.first_row; i < A.last_row && i < A.vis_n; i++) {
         if (i != A.first_row) fputc(',', f);
         fprintf(f, "%.2f", ui_list_row_y(i + 1) - ui_list_row_y(i));
@@ -1503,7 +1524,10 @@ int main(void) {
     chrome_init(hwnd);
     if (o.inactive) chrome_set_active(false);
     app_load_view();
-    A.show_app_icons = fv_file_icons_enabled();
+    fv_options opts = fv_get_options();
+    A.show_app_icons = opts.icons;
+    A.show_hidden = opts.hidden;
+    A.show_system = opts.system;
     if (o.view >= 0) app_cli_view(o.view);
     if (o.zoomv >= 0) app_cli_zoomv(o.zoomv);
     if (o.tree) app_set_tree(true);
@@ -1521,7 +1545,8 @@ int main(void) {
     if (!o.update_ready[0]) defaultfm_sync();
     update_start(hwnd, shot, test_mode, o.update_ready);
     if (!shot && !o.update_ready[0]) ui_crash_arm();
-    if (!o.loc && start == rq.path && rq.select[0]) act_navigate_reveal(start, rq.select);
+    const char *reveal = rq.select[0] ? rq.select : o.select;
+    if (!o.loc && start == rq.path && reveal[0]) act_navigate_reveal(start, reveal);
     else app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();

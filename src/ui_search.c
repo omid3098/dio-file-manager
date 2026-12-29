@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ui.h"
 #include "search.h"
+#include "fs_attrs.h"
 #include "keymatch.h"
 
 #define MAX_RESULTS 10000      /* a query such as "a" would otherwise list a whole drive */
@@ -87,7 +88,7 @@ static void begin(void) {
     A.reveal1 = 0;
     A.reset_scroll = true;
     memset(&st, 0, sizeof st);
-    job = search_start_ex(A.path, A.search, A.show_hidden, cross && !exact_once);
+    job = search_start_ex(A.path, A.search, A.show_hidden, A.show_system, cross && !exact_once);
     running = job != NULL;
 }
 
@@ -105,8 +106,8 @@ bool fsearch_cross(void) { return cross; }
 bool fsearch_reading_on(void) { return cross && !exact_once; }
 void fsearch_filter_alt(int n) { filter_alt = n; }
 
-/* The search starts again now (the other reading was switched off or dismissed). */
-static void restart(void) {
+/* Rerun the same query after changing keyboard matching or visibility. */
+void fsearch_restart(void) {
     if (A.loc == LOC_FOLDER && A.search[0]) due = cui_time(A.ui) + 0.001;
     else if (A.loc != LOC_FOLDER) app_rebuild_view();
 }
@@ -115,7 +116,7 @@ void fsearch_set_cross(bool on) {
     if (cross == on) return;
     cross = on;
     exact_once = false;
-    restart();
+    fsearch_restart();
 }
 
 /* The pill in a strip above the results, as in the mock: the same letters read on the other keyboard found at least one file
@@ -153,7 +154,7 @@ void fsearch_chip(void) {
             ui_txt(ui, shown, CUI_FONT_BODY, 0, (cui_color){0}, true);
             bool dismiss = ui_ibtn(ui, CUI_ICON_X, "Search the typed text only", NULL, false, false, (cui_color){0});
             chip_x = cui_last_rect(ui);
-            if (dismiss) { exact_once = true; restart(); }
+            if (dismiss) { exact_once = true; fsearch_restart(); }
         }
     }
 }
@@ -161,9 +162,7 @@ void fsearch_chip(void) {
 static void add_result(const search_hit *h) {
     const char *leaf = strrchr(h->path, '\\');
     leaf = leaf && leaf[1] ? leaf + 1 : h->path;
-    uint32_t flags = 0;
-    if (h->attrs & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if ((h->attrs & FILE_ATTRIBUTE_HIDDEN) || leaf[0] == '.') flags |= FS_HIDDEN;
+    uint32_t flags = fs_entry_flags(h->attrs, leaf[0] == '.');
     if (!fs_list_add(A.list, leaf, flags, (flags & FS_DIR) ? 0 : h->size, h->mtime, h->path, NULL)) return;
     if (A.vis_n >= A.vis_cap) {
         int nc = A.vis_cap * 2 + 256;

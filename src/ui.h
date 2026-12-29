@@ -59,7 +59,7 @@ typedef struct app_t {
     int probe_idx;                   /* test mode: the last built item and where it is drawn (document px) */
     float probe_x, probe_y;
     int sort_key;
-    bool sort_desc, show_hidden, show_app_icons;
+    bool sort_desc, show_hidden, show_system, show_app_icons, focus_list;
     bool view_own, view_diff_default;          /* this location has its own saved view/sort, or differs from the default */
     bool search_open, searching, search_focus; /* focus again when reopening the cached field */
     char search[256], search_applied[256];
@@ -170,6 +170,7 @@ void ui_popups_close_all(cui_ctx *ui);
 void ui_popups_reap(cui_ctx *ui);
 bool app_path_of(int vis_index, char *out, size_t cap);
 void app_toggle_file_icons(void);
+void app_toggle_visibility(bool system);
 bool app_is_narrow(void);
 void app_set_theme(int pref);              /* 0 system, 1 light, 2 dark */
 void app_set_search_open(bool open);
@@ -327,6 +328,7 @@ void search_location_text(int vis, char *out, size_t cap);
 /* ui_search.c */
 void fsearch_changed(void);                 /* the query text changed */
 void fsearch_frame(void);
+void fsearch_restart(void);
 void fsearch_end(void);                     /* back to the folder's own list; the caller rebuilds the view */
 void fsearch_refresh(void);                 /* drop missing results and refresh the saved folder */
 bool fsearch_running(void);
@@ -372,7 +374,7 @@ void ui_file_icons_invalidate(void);
 void ui_file_icons_shutdown(void);
 void ui_preview_icon(int vis_index, ui_art *out);
 ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out);
-void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha);
+void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha, bool shadow);
 
 /* Lightweight preview occupies the whole client area. */
 bool preview_open(void);
@@ -423,14 +425,17 @@ void theme_load_fonts(cui_ctx *ui);
 
 /* ui_icons.c */
 cui_color ui_blend_rgb(cui_color bg, cui_color fg, float a);       /* opaque per-channel RGB source-over matching renderer alpha blending */
-void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op);
-void ui_draw_file_frame(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op);
-void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op);
+void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, fs_visual vis);
+void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, uint32_t flags);
+void ui_system_badge(cui_ctx *ui, float cx, float cy, float s, fs_visual vis);
+cui_color ui_shield_ink(cui_ctx *ui, fs_visual vis, bool selected);
 const char *ui_kind_icon(int kind);
+cui_color ui_small_ink(cui_ctx *ui, const fs_entry *e);
 cui_color ui_kind_color(int kind);
+float ui_contrast(cui_color a, cui_color b);   /* WCAG ratio of two opaque colours */
 cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min);   /* c, mixed toward the text colour until it reaches `min`:1 on every row background */
 float ui_icon_alpha(uint32_t flags);                             /* dimmed icons/folders/thumbnails for hidden and incoming items */
-float ui_text_alpha(uint32_t flags, bool selected);              /* dimmed unselected names for hidden and incoming items */
+float ui_text_alpha(uint32_t flags, bool selected);              /* dimmed labels for hidden and incoming items */
 
 /* ui_ctxmenu.c: keyboard in a scrolling menu */
 void menu_frame_begin(void);                   /* start of each frame: no highlighted row yet */

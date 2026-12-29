@@ -19,8 +19,8 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ.get('DFM_USE_WORK', ROOT / '.agent-work/use-checks' / Path(__file__).stem))
 EXE = Path(os.environ.get('DFM_EXE', ROOT / 'build/MinSizeRel/dio-file-manager.exe'))
-# Three themes, hidden files, app icons, keyboard matching, start folder, default manager, updates.
-FOLDER_MENU_ROWS = 9
+# Three themes, hidden files, system files, app icons, keyboard matching, start folder, default manager, updates.
+FOLDER_MENU_ROWS = 10
 sys.pycache_prefix = str(WORK/'tmp/pycache')
 from clipboard_guard import clipboard_test_lock, preserved_clipboard  # shared by every clipboard check
 from smoke_snapshot import clear_requests, read_snapshot
@@ -77,11 +77,25 @@ def set_test_temp():
     os.environ.update(TEMP=path, TMP=path)
 
 
+def check_gaming():
+    guard = Path.home() / '.dio-kit/personal/tools/gaming.py'
+    subprocess.run([sys.executable, str(guard if guard.exists() else Path.home() / '.agents/tools/gaming.py'), 'check'],
+                   check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def hidden_driver():
+    check_gaming()
+    correct = Path.home() / '.agents/source/correct'
+    if not (correct / 'hidden.py').is_file():
+        correct = Path.home() / '.agents.retired-2026-12-18/source/correct'
+    sys.path.insert(0, str(correct))
+    from hidden import popen
+    return popen
+
+
 class App:
     def __init__(self, name, path, view='grid', theme='light', extra=()):
-        guard = Path.home() / '.dio-kit/personal/tools/gaming.py'
-        subprocess.run([sys.executable, str(guard if guard.exists() else Path.home() / '.agents/tools/gaming.py'), 'check'],
-                       check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        check_gaming()
         self.started = time.monotonic()
         self.name, self.folder, self.view = name, path, view
         self.theme = theme

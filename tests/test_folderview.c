@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "folderview.h"
+#include "fs_attrs.h"
 
 static int fails;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -52,8 +53,17 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
     for (size_t i = 0; i < _countof(old_views); ++i) {
         write_file(view, old_views[i]);
         fv_load(NULL);
-        CHECK(fv_file_icons_enabled());
+        CHECK(fv_get_options().icons);
+        CHECK(!fv_get_options().hidden && !fv_get_options().system);
     }
+    write_file(view, "view-v2 4.500 4.500 312\nshow-system 1\nfuture 5\nfile-icons 0\nsort 2 1\nshow-hidden 1");
+    fv_load(NULL);
+    CHECK(!fv_get_options().icons);
+    CHECK(fv_defaults().sort_key == FS_SORT_MODIFIED && fv_defaults().sort_desc);
+    CHECK(fv_get_options().hidden && fv_get_options().system);
+    write_file(view, "view-v2 3 3 240\nshow-system 1x\nshow-hidden 2\nfile-icons 0\r\n");
+    fv_load(NULL);
+    CHECK(!fv_get_options().icons && !fv_get_options().hidden && !fv_get_options().system);
     static const char malformed[] = "view-v2 4.500 4.500 312\nsort 2 1\nfile-icons 0\0junk";
     FILE *invalid = _wfopen(view, L"wb");
     CHECK(invalid);
@@ -61,14 +71,14 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         CHECK(fwrite(malformed, 1, sizeof malformed - 1, invalid) == sizeof malformed - 1);
         fclose(invalid);
         fv_load(NULL);
-        CHECK(fv_file_icons_enabled());
+        CHECK(fv_get_options().icons);
     }
 
     icons_saved_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     CHECK(icons_saved_event);
     if (!icons_saved_event) return;
     fv_set_file_icons(false, on_icons_saved);
-    CHECK(!fv_file_icons_enabled());
+    CHECK(!fv_get_options().icons);
     /* No flush: the save and its notification must beat the 300 ms debounce. */
     DWORD notified = WaitForSingleObject(icons_saved_event, 250);
     CHECK(notified == WAIT_OBJECT_0);
@@ -84,11 +94,11 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
     }
     int sb = 0;
     fv_load(&sb);
-    CHECK(!fv_file_icons_enabled() && sb == 312);
+    CHECK(!fv_get_options().icons && sb == 312);
     fv_set_file_icons(true, NULL);
     fv_flush();
     fv_load(NULL);
-    CHECK(fv_file_icons_enabled());
+    CHECK(fv_get_options().icons);
 
     /* Hold the destination open without delete sharing so every atomic replace fails. */
     HANDLE locked_view = CreateFileW(view, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -102,7 +112,7 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
         CloseHandle(locked_view);
         fv_load(NULL);
-        CHECK(fv_file_icons_enabled());
+        CHECK(fv_get_options().icons);
     }
 
     /* A differently typed object with the mutex's name makes CreateMutex fail. */
@@ -123,7 +133,7 @@ static void check_icon_settings(const wchar_t *view, const wchar_t *appdata) {
         CHECK(WaitForSingleObject(icons_saved_event, 0) == WAIT_TIMEOUT);
         CloseHandle(collision);
         fv_load(NULL);
-        CHECK(fv_file_icons_enabled());
+        CHECK(fv_get_options().icons);
     }
     CloseHandle(icons_saved_event);
 }
@@ -145,12 +155,14 @@ static int run_child_save(const char *ready_name, const char *go_name, const cha
     if (w != WAIT_OBJECT_0) return 3;
     fv_set_view(path, zv, zv >= 2.0f ? zv : 3.0f);
     if (sb_w > 0) {
+        fv_set_visibility(true, true);
         fv_set_sidebar_w(sb_w);
         fv_state defaults = fv_defaults();
         defaults.sort_key = FS_SORT_MODIFIED;
         defaults.sort_desc = true;
         fv_set_as_default(path, defaults);
     } else {
+        fv_set_visibility(false, true);
         fv_set_file_icons(false, NULL);
     }
     fv_flush();
@@ -215,7 +227,8 @@ static void check_writer_merge(const wchar_t *vpath, const wchar_t *fpath, bool 
     int sb = 0;
     fv_load(&sb);
     CHECK(sb == 296);
-    CHECK(!fv_file_icons_enabled());
+    CHECK(fv_get_options().hidden && fv_get_options().system);
+    CHECK(!fv_get_options().icons);
     CHECK(fv_defaults().sort_key == FS_SORT_MODIFIED && fv_defaults().sort_desc);
     fv_resolved r = fv_resolve("C:\\ProcA\\Pictures");
     CHECK(r.own_view && CLOSE_F(r.state.zv, 4.0f));
@@ -236,11 +249,24 @@ int main(int argc, char **argv) {
     CHECK(SetEnvironmentVariableW(L"APPDATA", appdata));
     swprintf_s(cfgdir, FS_PATH_MAX, L"%s\\dio-file-manager", appdata);
 
+    uint32_t custom = fs_entry_flags(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_SYSTEM, false);
+    CHECK(fs_visual_class(custom) == VIS_NORMAL);
+    CHECK(fs_visual_class(FS_SYSTEM) == VIS_SYSTEM_VISIBLE);
+    CHECK(fs_visual_class(custom | FS_HIDDEN) == VIS_SYSTEM_HIDDEN);
+    CHECK(fs_visual_class(fs_entry_flags(0, true)) == VIS_HIDDEN);
+    CHECK(fs_entry_flags(FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_REPARSE_POINT, false) == (FS_HIDDEN | FS_LINK));
+    for (int mask = 0; mask < 4; ++mask) {
+        bool hidden = (mask & 1) != 0, system = (mask & 2) != 0;
+        CHECK(fs_entry_visible(custom, hidden, system) && fs_entry_visible(FS_SYSTEM, hidden, system));
+        CHECK(fs_entry_visible(FS_HIDDEN, hidden, system) == hidden);
+        CHECK(fs_entry_visible(custom | FS_HIDDEN, hidden, system) == system);
+    }
+
     /* 1. Fresh load defaults */
     int sb = 0;
     fv_load(&sb);
     CHECK(sb == 240);
-    CHECK(fv_file_icons_enabled());
+    CHECK(fv_get_options().icons);
     fv_resolved r = fv_resolve("C:\\Work\\Proj");
     CHECK(CLOSE_F(r.state.zv, 3.0f) && CLOSE_F(r.state.last_icon_v, 3.0f));
     CHECK(r.state.sort_key == FS_SORT_NAME && !r.state.sort_desc);
@@ -440,6 +466,6 @@ int main(int argc, char **argv) {
 
     rm_tree(appdata);
     if (fails) { fprintf(stderr, "%d checks failed\n", fails); return 1; }
-    puts("PASS folderview: defaults, per-folder view/sort, inheritance, Reset, Persian, CLI override, LRU, file icon persistence and mutex failure, two-process merge in both orders");
+    puts("PASS folderview: defaults, per-folder view/sort, inheritance, Reset, Persian, CLI override, LRU, visibility, file icon persistence and mutex failure, two-process merge in both orders");
     return 0;
 }

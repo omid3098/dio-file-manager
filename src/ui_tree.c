@@ -27,7 +27,7 @@
 
 enum { TK_ITEM, TK_SMALL, TK_FREE, TK_OTHER };
 
-typedef struct tnode { char *name; uint64_t size; uint8_t kind; bool dir; bool hidden; } tnode;   /* size: a file's; a folder's comes from the engine */
+typedef struct tnode { char *name; uint64_t size; uint8_t kind; bool dir; fs_visual vis; } tnode;   /* size: a file's; a folder's comes from the engine */
 typedef struct sub {
     char path[FS_PATH_MAX];
     fs_list *l;                 /* while it is read */
@@ -46,7 +46,7 @@ static char sub_root[FS_PATH_MAX];
 static fs_list *sub_list;
 static unsigned sub_ver;
 static bool was_shown;
-static bool sub_hidden;
+static bool sub_hidden, sub_system;
 static unsigned sub_gen;
 
 static titem T[TOP_MAX + 8];
@@ -58,7 +58,7 @@ static uint64_t g_total;
 static int g_denied, g_zero, g_pending;
 static bool g_root;
 static uint64_t root_total, root_free;
-static struct { float w, h; fs_list *list; int vis_n, sort_key; bool desc, hidden; unsigned fv, sv; bool valid; } sig;
+static struct { float w, h; fs_list *list; int vis_n, sort_key; bool desc, hidden, system; unsigned fv, sv; bool valid; } sig;
 static struct ent { uint64_t size; int vis; } *E;
 static int E_cap;
 
@@ -92,10 +92,11 @@ static void extract(sub *s) {
     if (fs_list_state(l) == FS_DONE && top) {
         for (int i = 0; i < l->count; i++) {
             const fs_entry *e = &l->items[i];
-            if ((e->flags & FS_HIDDEN) && !A.show_hidden) continue;
+            if (!fs_entry_visible(e->flags, A.show_hidden, A.show_system)) continue;
             if (e->flags & FS_LINK) { s->rest_n++; continue; }
             if (e->flags & FS_DIR) {
-                if (nd < KEEP_DIRS) { top[KEEP_FILES + nd].name = _strdup(fs_name(l, i)); top[KEEP_FILES + nd].dir = true; top[KEEP_FILES + nd].kind = FS_KIND_FOLDER; top[KEEP_FILES + nd].hidden = (e->flags & FS_HIDDEN) != 0; nd++; }
+                if (nd < KEEP_DIRS)
+                    top[KEEP_FILES + nd++] = (tnode){ _strdup(fs_name(l, i)), 0, FS_KIND_FOLDER, true, fs_visual_class(e->flags) };
                 else s->rest_n++;
                 continue;
             }
@@ -105,7 +106,7 @@ static void extract(sub *s) {
                 s->rest += top[nf - 1].size; s->rest_n++; free(top[nf - 1].name); nf--; at = nf;
             }
             while (at > 0 && top[at - 1].size < e->size) { top[at] = top[at - 1]; at--; }
-            top[at] = (tnode){ _strdup(fs_name(l, i)), e->size, e->kind, false, (e->flags & FS_HIDDEN) != 0 };
+            top[at] = (tnode){ _strdup(fs_name(l, i)), e->size, e->kind, false, fs_visual_class(e->flags) };
             nf++;
         }
         s->nodes = calloc((size_t)(nf + nd) + 1, sizeof *s->nodes);
@@ -131,9 +132,9 @@ static int find_sub(const char *path) {
 }
 
 static void subs_frame(void) {
-    if (A.list != sub_list || strcmp(sub_root, A.path) || sub_hidden != A.show_hidden || sub_gen != A.nav_gen) {   /* the listings follow Ctrl+H and F5 */
+    if (A.list != sub_list || strcmp(sub_root, A.path) || sub_hidden != A.show_hidden || sub_system != A.show_system || sub_gen != A.nav_gen) {   /* the listings follow Ctrl+H and F5 */
         subs_reset();
-        sub_list = A.list; sub_hidden = A.show_hidden; sub_gen = A.nav_gen;
+        sub_list = A.list; sub_hidden = A.show_hidden; sub_system = A.show_system; sub_gen = A.nav_gen;
         snprintf(sub_root, sizeof sub_root, "%s", A.path);
         g_root = strlen(A.path) == 3 && A.path[1] == ':';
         root_total = root_free = 0;
@@ -236,9 +237,9 @@ static void nest_layout(titem *t, const sub *s) {
 static void compute(float w, float h) {
     unsigned fv = fsz_version();
     if (sig.valid && sig.w == w && sig.h == h && sig.list == A.list && sig.vis_n == A.vis_n && sig.sort_key == A.sort_key &&
-        sig.desc == A.sort_desc && sig.hidden == A.show_hidden && sig.fv == fv && sig.sv == sub_ver) return;
+        sig.desc == A.sort_desc && sig.hidden == A.show_hidden && sig.system == A.show_system && sig.fv == fv && sig.sv == sub_ver) return;
     sig.w = w; sig.h = h; sig.list = A.list; sig.vis_n = A.vis_n; sig.sort_key = A.sort_key; sig.desc = A.sort_desc;
-    sig.hidden = A.show_hidden; sig.fv = fv; sig.sv = sub_ver; sig.valid = true;
+    sig.hidden = A.show_hidden; sig.system = A.show_system; sig.fv = fv; sig.sv = sub_ver; sig.valid = true;
     T_n = 0; NP_n = 0; g_total = 0; g_denied = g_zero = g_pending = 0;
     head_text[0] = 0;
     tm_rect area = { PAD, HEAD_H + 2, w - 2 * PAD, h - HEAD_H - 2 - PAD };
@@ -321,15 +322,26 @@ static cui_color tint(cui_ctx *ui, cui_color base, float t) { return cui_mix(cui
 
 static void text_at(cui_ctx *ui, float x, float y, float size, cui_color c, const char *s) { ui_draw_text_ltr(ui, CUI_FONT_BODY, size, (cui_vec2){ x, y }, c, s, -1); }
 
+/* Keep metadata secondary where the composited fill permits it. Aim for 5:1
+   so antialiasing of the 12 px glyphs leaves at least 4.5:1 in the render. */
+static cui_color block_ink(cui_ctx *ui, cui_color bg, bool secondary) {
+    cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND), sec = cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY);
+    for (int i = secondary ? 0 : 4; i <= 4; i++) {
+        cui_color ink = ui_blend_rgb(sec, fg, i * 0.25f);
+        if (ui_contrast(ink, bg) >= 5.0f) return ink;
+    }
+    /* A bright selection in Dark can need more contrast than FOREGROUND. */
+    return A.dark ? CUI_RGB(0xffffff) : CUI_RGB(0x000000);
+}
+
 /* name, then percent and size under it when the box is tall enough; nothing when it is too small to read */
-static void label(cui_ctx *ui, cui_rect b, const char *name, const char *meta, float nsize) {
+static void label(cui_ctx *ui, cui_rect b, const char *name, const char *meta, float nsize, cui_color bg) {
     float maxw = b.w - 12;
     if (maxw < 30 || b.h < 18) return;
     char out[UI_NAME_BYTES];
-    cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND), sec = cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY);
     cui_push_clip(ui, b);
     ui_fit_name(name, maxw, nsize, out);
-    text_at(ui, b.x + 6, b.y + 3, nsize, fg, out);
+    text_at(ui, b.x + 6, b.y + 3, nsize, block_ink(ui, bg, false), out);
     if (meta && b.h >= 38) {   /* the percent and the size whole, else the percent alone, else nothing: never cut in the middle */
         float ms = nsize - 1 < 12.0f ? 12.0f : nsize - 1;   /* never under 12 px */
         char pc[32];
@@ -337,7 +349,7 @@ static void label(cui_ctx *ui, cui_rect b, const char *name, const char *meta, f
         char *dot = strstr(pc, " \xC2\xB7 ");
         if (dot) *dot = 0;
         const char *show = ui_body_text_w(meta) * ms / 14.0f <= maxw ? meta : ui_body_text_w(pc) * ms / 14.0f <= maxw ? pc : NULL;
-        if (show) text_at(ui, b.x + 6, b.y + 3 + nsize + 3, ms, sec, show);
+        if (show) text_at(ui, b.x + 6, b.y + 3 + nsize + 3, ms, block_ink(ui, bg, true), show);
     }
     cui_pop_clip(ui);
 }
@@ -350,7 +362,27 @@ static void hatch(cui_ctx *ui, cui_rect b) {
     cui_pop_clip(ui);
 }
 
-static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s, bool parent_dim) {
+/* Fade only the fill. Nested labels, shields and selection borders stay legible. */
+static cui_color block_color(cui_ctx *ui, fs_visual vis, int kind, bool dir, bool nested, bool sel) {
+    if (vis >= VIS_SYSTEM_HIDDEN) {
+        float alpha = sel || vis == VIS_SYSTEM_VISIBLE ? 1 : 0.55f;
+        return cui_alpha(tint(ui, CUI_COLOR_TEXT_MUTED, sel ? 0.34f : dir ? 0.18f : 0.28f), alpha);
+    }
+    float strength = sel ? (dir ? 0.28f : 0.52f) : nested ? (dir ? 0.30f : 0.40f) : (dir ? 0.13f : 0.36f);
+    cui_color fill = tint(ui, dir ? CUI_COLOR_ACCENT : ui_kind_color(kind), strength);
+    return vis == VIS_HIDDEN ? cui_alpha(fill, sel ? 0.78f : 0.45f) : fill;
+}
+
+static cui_rect title_rect(cui_ctx *ui, cui_rect b, fs_visual vis) {
+    if (vis >= VIS_SYSTEM_HIDDEN && b.w >= 48 && b.h >= 18) {
+        cui_draw_icon(ui, CUI_ICON_SHIELD, (cui_rect){ b.x + 6, b.y + 4, 11, 11 }, 11, CUI_COLOR_TEXT_SECONDARY);
+        b.x += 15;
+        b.w -= 15;
+    }
+    return b;
+}
+
+static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s, cui_color parent) {
     for (int i = 0; i < t->ncnt; i++) {
         const nrect *n = &NP[t->noff + i];
         cui_rect b = { ox.x + n->r.x + 0.5f, ox.y + n->r.y + 0.5f, n->r.w - 1, n->r.h - 1 };
@@ -359,17 +391,15 @@ static void draw_nested(cui_ctx *ui, const titem *t, cui_rect ox, const sub *s, 
         pct_text(pc, sizeof pc, n->size, t->size); fs_format_size(sz, sizeof sz, n->size);
         snprintf(meta, sizeof meta, "%s \xC2\xB7 %s", pc, sz);
         if (n->node < 0) {
-            cui_draw_rect(ui, b, CUI_CORNERS(3), tint(ui, CUI_COLOR_FOREGROUND, 0.10f));
+            cui_color fill = tint(ui, CUI_COLOR_FOREGROUND, 0.10f);
+            cui_draw_rect(ui, b, CUI_CORNERS(3), fill);
             snprintf(nm, sizeof nm, "%d small items", n->small_n);
-            label(ui, b, nm, meta, 12.0f);
+            label(ui, b, nm, meta, 12.0f, fill);
         } else {
             const tnode *nd = &s->nodes[n->node];
-            bool ndim = !parent_dim && nd->hidden;
-            if (ndim) ui_push_alpha(0.45f);
-            cui_color base = nd->dir ? CUI_COLOR_ACCENT : ui_kind_color(nd->kind);
-            cui_draw_rect(ui, b, CUI_CORNERS(3), tint(ui, base, nd->dir ? 0.30f : 0.40f));
-            label(ui, b, nd->name, meta, 12.0f);
-            if (ndim) ui_pop_alpha();
+            cui_color fill = block_color(ui, nd->vis, nd->kind, nd->dir, true, false);
+            cui_draw_rect(ui, b, CUI_CORNERS(3), fill);
+            label(ui, title_rect(ui, b, nd->vis), nd->name, meta, 12.0f, ui_blend_rgb(parent, fill, fill.a / 255.0f));
         }
     }
 }
@@ -380,43 +410,33 @@ static void draw_item(cui_ctx *ui, const titem *t, cui_rect ox) {
     char meta[64], pc[16], sz[40], nm[64];
     pct_text(pc, sizeof pc, t->size, g_total); fs_format_size(sz, sizeof sz, t->size);
     snprintf(meta, sizeof meta, "%s \xC2\xB7 %s", pc, sz);
-    if (t->kind == TK_FREE) {
-        cui_draw_rect(ui, b, CUI_CORNERS(6), tint(ui, CUI_COLOR_FOREGROUND, 0.04f));
-        hatch(ui, b);
-        label(ui, b, "Free space", meta, 13.0f);
-        return;
-    }
-    if (t->kind == TK_OTHER) {
-        cui_draw_rect(ui, b, CUI_CORNERS(6), tint(ui, CUI_COLOR_FOREGROUND, 0.10f));
-        label(ui, b, "System and unreadable", meta, 13.0f);
-        return;
-    }
-    if (t->kind == TK_SMALL) {
-        cui_draw_rect(ui, b, CUI_CORNERS(6), tint(ui, CUI_COLOR_FOREGROUND, 0.10f));
-        snprintf(nm, sizeof nm, "%d small items", t->small_n);
-        label(ui, b, nm, meta, 13.0f);
+    if (t->kind != TK_ITEM) {
+        cui_color fill = tint(ui, CUI_COLOR_FOREGROUND, t->kind == TK_FREE ? 0.04f : 0.10f);
+        cui_draw_rect(ui, b, CUI_CORNERS(6), fill);
+        if (t->kind == TK_FREE) hatch(ui, b);
+        if (t->kind == TK_SMALL) snprintf(nm, sizeof nm, "%d small items", t->small_n);
+        const char *name = t->kind == TK_FREE ? "Free space" : t->kind == TK_OTHER ? "System and unreadable" : nm;
+        label(ui, b, name, meta, 13.0f, fill);
         return;
     }
     const fs_entry *e = app_item(t->vis);
     bool dir = (e->flags & FS_DIR) != 0, sel = A.sel[t->vis], hov = A.hover == t->vis;
-    bool dim = (e->flags & FS_HIDDEN) != 0 && !sel;
-    if (dim) ui_push_alpha(0.45f);
-    cui_color base = dir ? CUI_COLOR_ACCENT : ui_kind_color(e->kind);
-    cui_color fill = tint(ui, base, dir ? 0.13f : 0.36f);
-    if (sel) fill = tint(ui, base, dir ? 0.28f : 0.52f);
-    else if (hov) fill = cui_mix(fill, cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.07f);
+    fs_visual vis = fs_visual_class(e->flags);
+    cui_color fill = block_color(ui, vis, e->kind, dir, false, sel);
+    if (hov && !sel) fill = cui_mix(fill, cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.07f);
     if (sel) cui_draw_rect_border(ui, b, CUI_CORNERS(6), fill, cui_color_of(ui, CUI_COLOR_ACCENT), 2.0f);
     else cui_draw_rect(ui, b, CUI_CORNERS(6), fill);
+    cui_color bg = ui_blend_rgb(cui_color_of(ui, CUI_COLOR_SURFACE), fill, fill.a / 255.0f);
+    b = title_rect(ui, b, vis);
     if (t->sub >= 0) {
-        draw_nested(ui, t, ox, &S[t->sub], dim);
-        label(ui, (cui_rect){ b.x, b.y, b.w, NEST_HEAD + 2 }, app_item_name(t->vis), NULL, 12.5f);
+        draw_nested(ui, t, ox, &S[t->sub], bg);
+        label(ui, (cui_rect){ b.x, b.y, b.w, NEST_HEAD + 2 }, app_item_name(t->vis), NULL, 12.5f, bg);
         if (b.w > 220) {   /* the meta on the right of the strip, when the name leaves room */
             float mw = ui_body_text_w(meta) * 12.0f / 14.0f + 16;
             float nw = ui_body_text_w(app_item_name(t->vis)) * 12.5f / 14.0f + 20;
-            if (nw + mw < b.w) text_at(ui, b.x + b.w - mw + 4, b.y + 3, 12.0f, cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY), meta);
+            if (nw + mw < b.w) text_at(ui, b.x + b.w - mw + 4, b.y + 3, 12.0f, block_ink(ui, bg, true), meta);
         }
-    } else label(ui, b, app_item_name(t->vis), meta, 12.5f);
-    if (dim) ui_pop_alpha();
+    } else label(ui, b, app_item_name(t->vis), meta, 12.5f, bg);
 }
 
 static void paint(cui_ctx *ui, cui_rect r, void *user) {

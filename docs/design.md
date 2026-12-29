@@ -26,7 +26,7 @@ The working executable size budget is 349,999 bytes (under 350 KB; see "Size bud
 MinSizeRel uses whole-program optimization across the app and CUI
 together with in-place W^X PE section compression (`tools/pack_pe.py` + `src/stub/stub.c`).
 Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
-only a 64-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
+only a 65-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
 
 ## Crash recovery and menus
 
@@ -148,7 +148,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   icons fit centred with aspect preserved inside 88% of the icon box with sharp corners and no drop shadow;
   legacy low-resolution (`<= 48 px`) icons at Large/Extra Large sit crisp (at most 1.25x native) centred inside
   Dio's folded-page silhouette without text or glyph. Hidden (38%) and incoming (50%) items dim via opacity;
-  selection never tints full-color app icons. The main menu's **Show App Icons** toggle (between Show Hidden
+  selection never tints full-color app icons. The main menu's **Show App Icons** toggle (between Show System
   Files and Match Across Keyboards) switches them off or on in all open windows and saves the optional
   `file-icons` line in `view.txt`. Refresh and Windows association changes clear the app icon cache.
 - **Reflow glide:** when the window width or the view size changes the number of columns, every visible
@@ -178,7 +178,7 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   without altering the parent; uncustomized folders use the global default). Recent, Starred and Trash keep
   their own overrides (Recent and Trash default to sorting by date descending; Just Made stays in Details;
   Disk Tree stays temporary). Everything is kept under `%APPDATA%\dio-file-manager\` (`view.txt` holds the
-  global default view, last icon stop, sidebar width and optional `sort` and `file-icons` lines; `folder-views.txt` holds up to
+  global view, last icon stop, sidebar width, sort, app icons and visibility settings. `folder-views.txt` holds up to
   512 per-folder overrides in LRU order) — no hidden files are written into user folders. One debounced
   background writer flushes changes atomically and finishes pending writes on exit, so dragging the slider
   never waits for disk I/O. In the View Options menu, a quiet footer row appears only when needed: **Set as
@@ -187,13 +187,20 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   own override) removes that override and falls back to its nearest customized parent or the default.
   Presentation keeps CUI's normal event-driven display pacing. Idle windows wake only for
   input, timers or worker progress. Recycle Bin badge queries run on a worker.
-- **Hidden files and folders:** when Show Hidden Files (Ctrl+H) is on, hidden files and folders (Windows
-  Hidden attribute or names starting with `.`, in folders, search results and Disk Tree) draw dimmed —
-  icons, folders and image thumbnails at 38% opacity (pre-blended flat against the tile surface on
-  multi-shape icons so overlapping folder/file layers never double-blend or show internal seams),
-  unselected names and Details cells at 48% opacity — with no extra badge or icon. Selected hidden items
-  keep full-contrast selection text so they stay readable. Revealing a hidden item turns on Show Hidden Files
-  for that window. Renaming or creating an item leaves the setting alone.
+- **Hidden and system items.** Show Hidden Files (Ctrl+H, View Options or Main Menu) reveals dot names and
+  Windows Hidden items without the System attribute. Show System Files (Main Menu only) independently reveals hidden items with the System
+  attribute. Both start off and save immediately for future windows. Search restarts on a change and breadcrumb
+  menus follow the same rules. Recent, Starred and Trash always include both groups. Open Item Location and
+  other reveal actions enable only the needed group in the current window without saving it.
+  - Hidden folders retain the accent at 38%. Built-in pages are hollow with a dashed edge. Hidden app icons
+    and thumbnails use 38% opacity without shadows. Hidden system folders use a neutral slate flap with a
+    centred Lucide shield, even when selected. System files use a slate page or their own art with a separate
+    bottom-right shield clear of the star. Non-hidden system files keep full opacity. Non-hidden system folders
+    keep the ordinary accent because Windows also uses System for custom folder icons.
+  - Details and List reserve 12 px for a trailing shield on system items. Hidden names and metadata use 64%
+    foreground in Light and 56% in Dark, rising to 72% on tinted selections. Accent pills retain full contrast.
+    Disk Tree uses dimmed fills and a shield on system blocks with room for it. Preview keeps the system cue at
+    full opacity.
 - **Selection:** the icon gets a rounded `selected` fill; the name gets an accent pill with
   `accent-fg` text. Click selects, Ctrl+click toggles, Shift+click selects a range. Dragging from
   anywhere but an item's icon or name text draws a rubber band: from the empty background,
@@ -652,7 +659,7 @@ the disk one folder at a time. Sizes come from the folder-size engine, so they a
 
 Limits. Sizes are logical sizes, not size on disk. Only first-level rectangles can be selected; nested ones are context.
 A folder of about 100,000 similar small files shows one small-items block. A very thin leftover rectangle is a real
-proportion but can look like a scrollbar. Hidden files count only while Ctrl+H shows them, as in the list. OneDrive check:
+proportion but can look like a scrollbar. The two visibility switches filter both levels as in the list. OneDrive check:
 `C:\Users\Omid\OneDrive` holds one file and no online-only placeholder, so nothing special is done for cloud files.
 
 Budgets, each checked by `tests/use/tree_budget.py` on real folders (a user folder, `C:\`): the window answers every message

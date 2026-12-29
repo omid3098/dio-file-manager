@@ -18,7 +18,18 @@ static inline bool fs_join_path(char *out, size_t cap, const char *dir, const ch
     return bytes >= 0 && (size_t)bytes < cap;
 }
 
-enum { FS_DIR = 1, FS_HIDDEN = 2, FS_LINK = 4, FS_INCOMING = 8 };   /* FS_INCOMING: a file still being copied here, listed under its final name */
+enum { FS_DIR = 1, FS_HIDDEN = 2, FS_LINK = 4, FS_INCOMING = 8, FS_SYSTEM = 16 };   /* FS_INCOMING: a file still being copied here, listed under its final name */
+static inline bool fs_entry_visible(uint32_t flags, bool show_hidden, bool show_system) {
+    return !(flags & FS_HIDDEN) || ((flags & FS_SYSTEM) ? show_system : show_hidden);
+}
+
+/* Windows also uses System alone for folder customization (desktop.ini). */
+typedef enum { VIS_NORMAL, VIS_HIDDEN, VIS_SYSTEM_HIDDEN, VIS_SYSTEM_VISIBLE } fs_visual;
+static inline fs_visual fs_visual_class(uint32_t flags) {
+    if (flags & FS_HIDDEN) return (flags & FS_SYSTEM) ? VIS_SYSTEM_HIDDEN : VIS_HIDDEN;
+    return (flags & (FS_DIR | FS_SYSTEM)) == FS_SYSTEM ? VIS_SYSTEM_VISIBLE : VIS_NORMAL;
+}
+
 typedef enum {
     FS_KIND_FOLDER, FS_KIND_FILE, FS_KIND_IMAGE, FS_KIND_AUDIO, FS_KIND_VIDEO, FS_KIND_ARCHIVE,
     FS_KIND_DOC, FS_KIND_TEXT, FS_KIND_CODE, FS_KIND_SHEET, FS_KIND_EXEC, FS_KIND_COUNT
@@ -28,7 +39,7 @@ typedef enum { FS_LOADING = 0, FS_DONE = 1, FS_FAILED = 2 } fs_state;
 
 typedef struct fs_entry {
     uint32_t name_off;   /* offset into fs_list.names */
-    uint32_t flags;      /* FS_DIR | FS_HIDDEN | FS_LINK | FS_INCOMING */
+    uint32_t flags;      /* FS_DIR | FS_HIDDEN | FS_LINK | FS_INCOMING | FS_SYSTEM */
     uint64_t size;
     uint64_t mtime;      /* FILETIME */
     uint8_t kind;        /* fs_kind */
@@ -88,7 +99,8 @@ unsigned long fs_eject(const char *root);
 void fs_test_drives(const char *list, const char *eject_log);
 bool fs_is_dir(const char *path);
 bool fs_parent(const char *path, char *out, size_t cap);   /* false at a drive root */
-int fs_subdirs(const char *path, char names[][128], int max);  /* a few child folders, for path bar menus */
+typedef struct { char name[128]; bool protected_dir; } fs_subdir;
+int fs_subdirs(const char *path, fs_subdir *dirs, int max, bool show_hidden, bool show_system);
 
 /* Navigation input only. NULL base uses command-line semantics, L"" requires an absolute target.
  * The wide result holds at most cap - 1 characters. The UTF-8 form separates a file from its folder. */

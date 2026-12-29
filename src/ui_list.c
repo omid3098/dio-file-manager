@@ -246,12 +246,13 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
     if (ss->ty > max_y) ss->ty = max_y;
     bool reveal = cursor_set;
     (void)cui__interact(ui, g->id, CUI_IF_FOCUSABLE);
+    if (A.focus_list) { ui->focus = g->id; A.focus_list = false; }
     g->focused = ui->focus == g->id;
     if (g->focused && A.list_keys && !ui_popup_open_any(ui) && !(ui->mods & CUI_MOD_ALT) && nrows > 0) {
         int c = st->cursor;
         int page = CUI_MAX(1, (int)(view_h / DETAILS_ROW_H) - 1);
         bool nav = false;
-        if (cui_key_pressed(ui, CUI_KEY_DOWN)) { c = c < 0 ? 0 : c + 1; nav = true; }
+        if (cui_key_pressed(ui, CUI_KEY_DOWN) || (c < 0 && cui_key_pressed(ui, CUI_KEY_RIGHT))) { c = c < 0 ? 0 : c + 1; nav = true; }
         else if (cui_key_pressed(ui, CUI_KEY_UP)) { c = c < 0 ? 0 : c - 1; nav = true; }
         else if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) { c = c < 0 ? 0 : c + page; nav = true; }
         else if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) { c = c < 0 ? 0 : c - page; nav = true; }
@@ -440,7 +441,7 @@ float ui_list_row_y(int row) { return DETAILS_ROW_H * (float)row; }
 typedef struct { ui_art art; float alpha; } list_icon_paint;
 static void paint_list_icon(cui_ctx *ui, cui_node *n, void *data) {
     const list_icon_paint *p = data;
-    ui_draw_art_fit(ui, &p->art, n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f, 16.0f, 0, p->alpha);
+    ui_draw_art_fit(ui, &p->art, n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f, 16.0f, 0, p->alpha, false);
 }
 /* Non-interactive 16x16 leaf matching cui_icon layout so it never steals hover, clicks or drag from the row. */
 static void draw_list_icon(cui_ctx *ui, const ui_art *art, float alpha) {
@@ -508,24 +509,29 @@ void ui_list_view(void) {
             float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, A.sel[r]);
             cui_color name_c = cui_color_of(ui, CUI_COLOR_FOREGROUND);
             if (ta < 0.999f) name_c = cui_alpha(name_c, ta);
-            cui_color icon_c = ui_icon_ink(ui, ui_kind_color(e->kind), 4.5f);
-            if (ia < 0.999f) icon_c = cui_alpha(icon_c, ia);
+            fs_visual vis = fs_visual_class(e->flags);
+            bool system = vis >= VIS_SYSTEM_HIDDEN;
             for (int c = 0; c < cs.n; c++) {
                 char buf[FS_PATH_MAX];
                 switch (cs.kind[c]) {
                 case C_NAME: {
                     dfm_grid_cell(ui, &g);
-                    cui_id name_id = cui_box_begin(ui, &(cui_box){ .id = "name", .dir = CUI_ROW, .width = CUI_FILL, .height = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER });
+                    /* The scrollable Name column can be wider than a narrow window. Keep
+                       the trailing shield inside the visible width, including cell padding. */
+                    cui_id name_id = cui_box_begin(ui, &(cui_box){ .id = "name", .dir = CUI_ROW, .width = CUI_FILL,
+                        .max_width = system ? A.content_w - 24 : 0, .height = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER });
                     ui_art art;
                     if (!(e->flags & FS_DIR) && ui_file_art_lookup(r, 16.0f, false, &art) == UI_ART_ICON && art.tex)
                         draw_list_icon(ui, &art, ia);
                     else
-                        cui_icon(ui, ui_kind_icon(e->kind), 16, icon_c);
+                        cui_icon(ui, ui_kind_icon(e->kind), 16, ui_small_ink(ui, e));
                     grid_text(ui, name, name_c, false, true, CUI_DIRECTION_LTR);
+                    if (system) cui_icon(ui, CUI_ICON_SHIELD, 12, ui_shield_ink(ui, vis, A.sel[r]));
                     cui_box_end(ui);
                     {   /* last frame's layout: the icon and the name text are the part of the row that is not blank */
                         cui_rect nr = cui_get_rect(ui, name_id);
                         float full = 16 + 8 + ui_body_text_w(name);
+                        if (system) nr.w -= 20;
                         if (nr.w > 0) {
                             int s = r % SPAN_N;
                             name_span[s].row = r + 1; name_span[s].x0 = nr.x; name_span[s].x1 = nr.x + (full < nr.w ? full : nr.w);

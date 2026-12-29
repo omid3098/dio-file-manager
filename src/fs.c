@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include "fs.h"
+#include "fs_attrs.h"
 #include "views.h"
 
 int fs_u8_to_w(const char *s, wchar_t *w, int cap) {
@@ -285,14 +285,11 @@ static bool incoming_name(const wchar_t *w, wchar_t *final, size_t cap) {
 static bool add_entry(fs_list *l, const WIN32_FIND_DATAW *f) {
     char name[FS_NAME_BYTES];
     wchar_t final[300];
-    uint32_t flags = 0;
     if (!(f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && incoming_name(f->cFileName, final, 300) && fs_w_to_u8(final, name, sizeof name))
         return fs_list_add(l, name, FS_INCOMING, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
                            ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
     if (!fs_w_to_u8(f->cFileName, name, sizeof name)) return false;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) flags |= FS_DIR;
-    if ((f->dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || name[0] == '.') flags |= FS_HIDDEN;
-    if (f->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) flags |= FS_LINK;
+    uint32_t flags = fs_entry_flags(f->dwFileAttributes, name[0] == '.');
     return fs_list_add(l, name, flags, ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow,
                        ((uint64_t)f->ftLastWriteTime.dwHighDateTime << 32) | f->ftLastWriteTime.dwLowDateTime, NULL, NULL);
 }
@@ -527,9 +524,9 @@ bool fs_parent(const char *path, char *out, size_t cap) {
     return true;
 }
 
-int fs_subdirs(const char *path, char names[][128], int max) {
+int fs_subdirs(const char *path, fs_subdir *dirs, int max, bool show_hidden, bool show_system) {
     wchar_t wp[FS_WPATH_MAX];
-    fs_u8_to_w_long(path, wp, FS_WPATH_MAX - 4);
+    if (!fs_u8_to_w_long(path, wp, FS_WPATH_MAX - 4)) return 0;
     size_t n = wcslen(wp);
     if (n && wp[n - 1] != L'\\') wp[n++] = L'\\';
     wp[n++] = L'*'; wp[n] = 0;
@@ -538,9 +535,11 @@ int fs_subdirs(const char *path, char names[][128], int max) {
     int count = 0;
     if (h == INVALID_HANDLE_VALUE) return 0;
     do {
-        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (f.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
-        if (f.cFileName[0] == L'.') continue;
-        if (count < max) fs_w_to_u8(f.cFileName, names[count++], 128);
+        uint32_t flags = fs_entry_flags(f.dwFileAttributes, f.cFileName[0] == L'.');
+        if (!(flags & FS_DIR) || !fs_entry_visible(flags, show_hidden, show_system)) continue;
+        if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+        if (count < max && fs_w_to_u8(f.cFileName, dirs[count].name, sizeof dirs[count].name))
+            dirs[count++].protected_dir = fs_visual_class(flags) == VIS_SYSTEM_HIDDEN;
     } while (count < max && FindNextFileW(h, &f));
     FindClose(h);
     return count;

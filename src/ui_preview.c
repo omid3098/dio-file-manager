@@ -826,12 +826,20 @@ static void sheet(float w,float h,bool gutter) {
         }
     }
 }
+static void paint_poster(cui_ctx *ui,cui_rect r,void *arg) {
+    ui_draw_art_fit(ui,arg,r.x+r.w/2,r.y+r.h/2,r.w,6,1,false);
+}
 static void paint_art(cui_ctx *ui,cui_rect r,void *arg) {
     ui_art *art=arg;
     float x=r.x+r.w/2,y=r.y+r.h/2;
-    if (P.kind==PV_FOLDER) ui_draw_folder(ui,x,y,r.w,cui_color_of(ui,CUI_COLOR_SURFACE_RAISED),1);
-    else if (art->tex) ui_draw_art_fit(ui,art,x,y,r.w,6,1);
-    else ui_draw_file(ui,x,y,r.w,P.name,P.entry.kind,cui_color_of(ui,CUI_COLOR_SURFACE_RAISED),1);
+    fs_visual vis=fs_visual_class(P.entry.flags);
+    cui_color bg=cui_color_of(ui,CUI_COLOR_SURFACE_RAISED);
+    if (P.kind==PV_FOLDER) ui_draw_folder(ui,x,y,r.w,bg,vis==VIS_HIDDEN?VIS_NORMAL:vis);
+    else {
+        if (art->tex) paint_poster(ui,r,arg);
+        else ui_draw_file(ui,x,y,r.w,P.name,P.entry.kind,bg,P.entry.flags & FS_SYSTEM);
+        if (vis>=VIS_SYSTEM_HIDDEN) ui_system_badge(ui,x,y,r.w,VIS_SYSTEM_VISIBLE);
+    }
 }
 static DFM_NOINLINE void rule(bool vertical) {
     cui_box b={.width=vertical?CUI_PX(1):CUI_FILL,.height=vertical?CUI_PX(16):CUI_PX(1),
@@ -1005,7 +1013,7 @@ static void error_card(float width,float height) {
                 ui_box_p(ui,compact?CUI_ROW:CUI_COLUMN,CUI_FILL,CUI_FIT,8,0,0,CUI_ALIGN_CENTER,CUI_JUSTIFY_CENTER) {
                     if (e==PV_UNSUPPORTED && P.poster.tex) {
                         float px=compact?28:56;
-                        cui_canvas(ui,"poster",CUI_PX(px),CUI_PX(px),paint_art,&P.poster,sizeof P.poster);
+                        cui_canvas(ui,"poster",CUI_PX(px),CUI_PX(px),paint_poster,&P.poster,sizeof P.poster);
                     } else cui_icon(ui,icon,compact?28:48,CUI_COLOR_TEXT_SECONDARY);
                     ui_txt_fill(ui,title,CUI_FONT_MEDIUM,compact?15:18,CUI_COLOR_FOREGROUND,CUI_TEXT_CENTER,false);
                 }
@@ -1046,7 +1054,7 @@ static void audio_card(float width,float height) {
         cui_box b={.width=CUI_PX(px),.height=CUI_PX(px),.radius=10,.clip=true,.bg=CUI_COLOR_ACCENT_SUBTLE,
                    .align=CUI_ALIGN_CENTER,.justify=CUI_JUSTIFY_CENTER};
         cui_box_begin(ui,&b);
-        if (P.poster.tex) cui_canvas(ui,"cover",CUI_FILL,CUI_FILL,paint_art,&P.poster,sizeof P.poster);
+        if (P.poster.tex) cui_canvas(ui,"cover",CUI_FILL,CUI_FILL,paint_poster,&P.poster,sizeof P.poster);
         else cui_icon(ui,CUI_ICON_MUSIC,compact?32:48,CUI_COLOR_ACCENT);
         cui_box_end(ui);
         ui_box_s(ui,CUI_COLUMN,CUI_FILL,CUI_FIT,6) {

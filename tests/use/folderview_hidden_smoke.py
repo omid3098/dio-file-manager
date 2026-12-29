@@ -1,4 +1,4 @@
-"""Real-input checks for hidden file/folder dimming and per-folder view/sort persistence on the private desktop."""
+"""Hidden and protected items, persistence and per-folder views on the private desktop."""
 import json
 import os
 from pathlib import Path
@@ -201,6 +201,253 @@ def set_hidden_attr(path):
                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
+def system_attr(path, hidden=True):
+    subprocess.run(['attrib', '+s', '+h' if hidden else '-h', str(path)], check=True,
+                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def open_main(a):
+    a.click(*rect_center(a.state()['menu_button']))
+    a.until('Main Menu did not open', lambda: len(a.state()['menu_rows']) >= base.FOLDER_MENU_ROWS - 1)
+    time.sleep(.2)
+    return a.state()
+
+
+def toggle_main(a, key='system'):
+    s = open_main(a)
+    # These two rows precede keyboard matching even when Search or Start in This Folder moves.
+    rows = [r for r in s['menu_rows'] if r[1] < s['kb_item'][1]]
+    a.click(*rect_center(rows[-2 if key == 'system' else -1]))
+    a.until(f'{key} did not toggle', lambda: not (t := a.state())['popups'] and t[key] != s[key])
+
+
+def saved_visibility(hidden, system):
+    view = WORK / 'appdata/dio-file-manager/view.txt'
+    lines = view.read_text().splitlines() if view.exists() else []
+    return f'show-hidden {hidden}' in lines and f'show-system {system}' in lines
+
+
+def capture(a, name):
+    time.sleep(.25)
+    return save_png(a, FINAL / f'{name}-{a.theme}.png')
+
+
+def tree_contrast(path, tree, samples):
+    """Measure each line separately, excluding the shield, border and adjacent lines."""
+    from PIL import Image
+    with Image.open(path) as raw:
+        image = raw.convert('RGB')
+    ox, oy = tree['ox'], tree['oy']
+
+    def line(key, x, y, width):
+        x, y = round(ox + x), round(oy + y)
+        box = (x, y, x + width, y + 12)
+        colors = image.crop(box).getcolors(12 * width)
+        bg = max(colors)[1]
+        ratio, ink = max((vs.contrast(c, bg), c) for _, c in colors)
+        samples[f'{path.stem}/{key}'] = dict(image=path.name, box=box, background=bg,
+                                             ink=ink, contrast=round(ratio, 4))
+
+    line('summary', 11, 6, 140)
+    children = {300000: 'visible-big.txt', 220000: 'desktop.ini', 200000: '.hidden-big.txt'}
+    for item in tree['items']:
+        x, y, name = item['x'], item['y'], item['n']
+        line(name, x + 23, y + 4, 100)
+        if item['nr']:
+            line(name + '/meta', x + item['w'] - 110, y + 4, 104)
+        else:
+            line(name + '/meta', x + 6, y + 18, 110)
+        for nx, ny, _, _, size, _ in item['nr']:
+            line(children[size], nx + 23, ny + 4, 100)
+            line(children[size] + '/meta', nx + 6, ny + 18, 110)
+
+
+def select(a, *names):
+    for i, name in enumerate(names):
+        a.click(*vs.cell_xy(a, a.state()['names'].index(name)), (17,) if i else ())
+    assert set(a.state()['selection']) == set(names), a.state()['selection']
+
+
+def check_persistence(a):
+    normal = {'NormalFolder', 'CustomSysDir', 'plain', 'bootstat.dat'}
+    hidden = {'.git', 'HiddenWinDir', '.env'}
+    system = {'$SysDir', 'sysfile.sys'}
+    assert set(a.state()['names']) == normal
+    set_hidden(a, 1, 'Ctrl+H')
+    assert set(a.state()['names']) == normal | hidden and saved_visibility(1, 0)
+    toggle_main(a)
+    assert set(a.state()['names']) == normal | hidden | system and saved_visibility(1, 1)
+    select(a, '.env')
+    set_hidden(a, 0, 'Ctrl+H off')
+    s = a.state()
+    assert s['cursor'] == -1 and not s['selected'] and set(s['names']) == normal | system
+    a.key(40)
+    assert a.state()['cursor'] == 0
+    a.restart()
+    assert set(a.state()['names']) == normal | system and saved_visibility(0, 1)
+    toggle_main(a)
+    assert set(a.state()['names']) == normal
+    run_search(a, 'env', 'Search did not start', lambda: a.state()['searching'])
+    assert not a.state()['names']
+    set_hidden(a, 1, 'Live Ctrl+H')
+    a.until('Hidden search traversal', lambda: set(a.state()['names']) == {'.env', 'env-hidden'})
+    toggle_main(a)
+    a.until('Protected search traversal', lambda: set(a.state()['names']) == {'.env', 'env-hidden', 'env-protected', 'env-system'})
+    set_hidden(a, 0, 'Live Ctrl+H off')
+    a.until('Hidden results lingered', lambda: set(a.state()['names']) == {'env-protected', 'env-system'})
+    close_search(a)
+    assert set(a.state()['names']) == normal | system
+    toggle_main(a)
+    pick_view_option(a, 6, 'View Options did not save Hidden', lambda: saved_visibility(1, 0))
+    a.restart()
+    assert set(a.state()['names']) == normal | hidden
+
+
+def check_visual(a):
+    from app_icons_smoke import icon_center
+    from PIL import Image
+    set_hidden(a, 1, 'Missing hidden items')
+    toggle_main(a)
+    s = capture(a, 'grid-on')
+    with Image.open(FINAL / f'grid-on-{a.theme}.png') as im:
+        rgb = im.convert('RGB')
+        def tab(name):
+            cx, cy = icon_center(s, name)
+            return rgb.getpixel((round(cx - 16), round(cy - 19)))
+        assert tab('CustomSysDir') == tab('NormalFolder')
+        slate = tab('$SysDir')
+        assert max(slate) - min(slate) < 20 and slate != tab('.git'), slate
+    select(a, '$SysDir', '.git', '.env', 'desktop.ini')
+    capture(a, 'grid-selected')
+    vs.set_stop(a, 4)
+    capture(a, 'grid-96-on')
+    vs.set_stop(a, 3)
+    toggle_main(a, 'file_icons')
+    s = capture(a, 'grid-off')
+    with Image.open(FINAL / f'grid-off-{a.theme}.png') as im:
+        rgb = im.convert('RGB')
+        cx, cy = icon_center(s, '$SysDir')
+        assert rgb.getpixel((round(cx - 16), round(cy - 19))) == slate
+        cx, cy = map(round, icon_center(s, '.env'))
+        # The selected page is hollow and its left edge alternates ink and tile background.
+        bg = rgb.getpixel((cx-29, cy))
+        assert rgb.getpixel((cx-12, cy)) == bg
+        line = [rgb.getpixel((cx-22, cy+i)) != bg for i in range(-23, 24)]
+        assert sum(a != b for a,b in zip(line, line[1:])) >= 8
+    for stop, name in ((4, 'grid-96'), (5, 'grid-144'), (2, 'grid-32'), (1, 'list'), (0, 'details')):
+        vs.set_stop(a, stop)
+        capture(a, name + '-off')
+    toggle_main(a, 'file_icons')
+    capture(a, 'details-on')
+    open_main(a)
+    for _ in range(5):
+        a.key(40)
+    assert a.state()['menu_index'] == 4
+    capture(a, 'details-menu')
+    a.key(27)
+    vs.set_stop(a, 1)
+    capture(a, 'list-on')
+    vs.set_stop(a, 3)
+    for target, label in (('$SysDir', 'folder'), ('sysfile.sys', 'file')):
+        select(a, target)
+        a.key(32)
+        a.until('Preview missing', lambda: a.state()['preview']['open'])
+        capture(a, 'preview-' + label)
+        a.key(27)
+    a.path(WORK / 'sample' / 'NormalFolder')
+    a.click(*rect_center(a.state()['path_submenu']))
+    a.until('Chevron did not open', lambda: a.state()['popups'])
+    capture(a, 'chevron')
+    a.key(27)
+    toggle_main(a)
+    set_hidden(a, 0, 'Hide dot folders')
+    a.click(*rect_center(a.state()['path_submenu']))
+    a.until('Filtered chevron did not open', lambda: a.state()['popups'])
+    capture(a, 'chevron-filtered')
+    a.key(27)
+
+
+def check_narrow(a):
+    s = open_main(a)
+    system_row = 4 + (not s['narrow'])  # 683 px puts Search first.
+    for _ in range(len(s['menu_rows']) - system_row):
+        a.key(38)
+    def reached():
+        t = a.state()
+        _, y, _, h = t['menu_row']
+        _, top, _, height = t['menu_view']
+        return t['menu_index'] == system_row and top <= y and y+h <= top+height+1
+    a.until('System row did not scroll into view', reached)
+    capture(a, 'menu-' + str(round(s['vw'])) + 'x280')
+    a.key(13)
+    a.until('Enter did not toggle System', lambda: a.state()['system'] and saved_visibility(0, 1))
+    a.key(40)
+    assert a.state()['cursor'] == 0 and a.state()['selected'] == 1
+    if s['narrow']:
+        capture(a, 'details-360x280')
+        bar = [r for r in s['chrome']['nodrag'] if r[1] >= s['vh'] - 46 and r[2] <= 72]
+        a.click(*rect_center(max(bar, key=lambda r: r[0])))
+    else:
+        a.click(*a.header_icon(0))
+    a.until('View Options rows', lambda: len(a.state()['menu_rows']) == 6)
+    a.key(38)
+    a.key(13)
+    a.until('View Options hidden toggle', lambda: saved_visibility(1, 1))
+
+
+def check_empty(a):
+    set_hidden(a, 1, 'Ctrl+H')
+    for kind in ('system', 'both', 'hidden'):
+        if kind == 'both':
+            set_hidden(a, 0, 'Ctrl+H off')
+        s = navigate_via_ctrl_l(a, WORK / 'empty' / kind)
+        assert not s['count'] and s['listed'] == (2 if kind == 'both' else 1)
+        capture(a, 'empty-' + kind)
+        a.key(40)
+        assert a.state()['cursor'] == -1
+    set_hidden(a, 1, 'Recover from empty state')
+    assert a.state()['names'] == ['.env']
+
+
+def trash_targets(theme):
+    prefix = f'dfm-cue-{os.getpid()}-{theme}'
+    return (f'.{prefix}-secret.txt', f'{prefix}-protected.sys')
+
+
+def check_special(a):
+    from crash_smoke import sidebar
+    names = {'.env', 'desktop.ini', 'bootstat.dat', 'plain'}
+    set_hidden(a, 1, 'Enable for fixtures')
+    toggle_main(a)
+    targets = trash_targets(a.theme)
+    select(a, *targets)
+    a.key(46)
+    a.until('Trash fixtures did not move', lambda: not (WORK / 'sample' / targets[0]).exists() and not a.state()['act'] & 2, 12)
+    set_hidden(a, 0, 'Hide again')
+    toggle_main(a)
+    for key in ('recent', 'trash', 'starred'):
+        sidebar(a, key)
+        if key == 'trash':
+            # Filter to this suite's files before taking a picture of the shared Recycle Bin.
+            run_search(a, f'dfm-cue-{os.getpid()}-{a.theme}', 'Missing Trash items',
+                       lambda: set(targets) == set(a.state()['names']))
+        else:
+            assert names <= set(a.state()['names']), (key, a.state()['names'])
+        assert not a.state()['hidden'] and not a.state()['system']
+        capture(a, key)
+        if key == 'trash':
+            close_search(a)
+    a.rclick(*vs.cell_xy(a, a.state()['names'].index('desktop.ini')))
+    a.menu_choose('Open Item Location')
+    a.until('Protected target not revealed', lambda: a.state()['selection'] == ['desktop.ini'])
+    assert a.state()['system'] and not a.state()['hidden']
+    capture(a, 'reveal')
+    set_hidden(a, 1, 'Save unrelated toggle after reveal')
+    assert saved_visibility(1, 0)
+    a.restart()
+    assert 'desktop.ini' not in a.state()['names'] and '.env' in a.state()['names']
+
+
 def make_png(path, rgb):
     from PIL import Image, ImageDraw
     img = Image.new('RGB', (160, 120), rgb)
@@ -231,6 +478,8 @@ def inside():
             fn(a)
             results.append(dict(check=name, result='passed', flaps=a.flaps))
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             if a and a.proc.poll() is None:
                 try:
                     a.snap(name + '-failed')
@@ -357,9 +606,8 @@ def inside():
         time.sleep(.3)
         s_off = a.state()
         assert s_off['searching'] and '.env' not in s_off['names'], f'Dotfile leaked into search while hidden off: {s_off["names"]}'
-        close_search(a)
         set_hidden(a, 1, 'Hidden not turned on')
-        run_search(a, 'env', 'Dotfile not found in search while hidden on',
+        a.until('Dotfile not found after live toggle',
                    lambda: (s := a.state())['searching'] and s['query'] == 'env' and '.env' in s['names'])
         close_search(a)
 
@@ -494,6 +742,15 @@ def inside():
         assert s['zoom'] == 4 and s['sort_key'] == 2 and s['sort_desc'] == 1, f'DcChild saved sort was lost after double-click: {s}'
 
     def check_hidden_tree(a):
+        samples = {}
+        def capture_tree(name):
+            # Keep the hovered block's tooltip off the next row of labels.
+            tree = a.state()['tree']
+            a.msg(0x200, 0, a.point(tree['ox'] + 16, tree['oy'] + 8))
+            s = capture(a, name)
+            tree_contrast(FINAL / f'{name}-{a.theme}.png', s['tree'], samples)
+            return s
+
         set_hidden(a, 1, 'Hidden items did not turn on in Disk Tree')
         def settled():
             s = a.state()
@@ -506,8 +763,14 @@ def inside():
             return False
         a.until('Disk Tree nested hidden items did not settle', settled, 15)
         time.sleep(.25)
-        s = save_png(a, FINAL / 'hidden-tree-dark.png')
-        img = Image.open(str(FINAL / 'hidden-tree-dark.png'))
+        toggle_main(a)
+        def protected_blocks():
+            items = a.state()['tree']['items']
+            return (any(it['n'] == 'pagefile.sys' for it in items),
+                    any(nr[4] == 220000 and nr[5] >= 0 for it in items for nr in it['nr']))
+        a.until('System blocks did not appear at both levels', lambda: all(protected_blocks()))
+        s = capture_tree('hidden-tree')
+        img = Image.open(FINAL / f'hidden-tree-{a.theme}.png')
         img.load()
         t = s['tree']
         bg = img.convert('RGB').getpixel((int(t['ox'] + 2), int(t['oy'] + 2)))
@@ -531,6 +794,20 @@ def inside():
         assert d_th < d_tn * 0.80, f'Top-level hidden tree block not dimmed: {d_th:.1f} vs {d_tn:.1f}'
         assert d_nh < d_nv * 0.80, f'Nested hidden tree block not dimmed: {d_nh:.1f} vs {d_nv:.1f}'
 
+        block = next(it for it in t['items'] if it['n'] == 'pagefile.sys')
+        a.click(t['ox'] + block['x'] + 22, t['oy'] + block['y'] + 22)
+        assert a.state()['selection'] == ['pagefile.sys']
+        capture_tree('tree-selected')
+        a.key(65, (17,))
+        a.until('Disk Tree select all', lambda: len(a.state()['selection']) == len(t['items']))
+        capture_tree('tree-selected-all')
+        (WORK / f'contrast-{a.theme}.json').write_text(json.dumps(samples, indent=2))
+        low = {k: v['contrast'] for k, v in samples.items() if v['contrast'] < 4.5}
+        assert not low, f'Disk Tree text below 4.5:1: {low}'
+        toggle_main(a)
+        a.until('System blocks still visible', lambda: settled() and not any(protected_blocks()))
+        assert 'pagefile.sys' not in a.state()['names']
+
     def check_popover_light(a):
         vs.set_stop(a, 4)
         def assert_both_buttons(sv):
@@ -549,8 +826,65 @@ def inside():
     check('5-folder-views-flow', WORK / 'fv' / 'Pictures', check_folder_views, view='saved', theme='dark')
     clear_settings()
     check('6-popover-light', WORK / 'fv' / 'Pictures', check_popover_light, view='saved', theme='light')
+    wide = ('--size', '1280x800')
     clear_settings()
-    check('7-hidden-tree-dark', WORK / 'tree_hid', check_hidden_tree, view='tree', theme='dark')
+    check('8-persistence', WORK / 'sample', check_persistence, extra=wide)
+    def check_cli_reveal(a):
+        s = a.state()
+        assert s['selection'] == ['.env'] and s['hidden'] and not s['system']
+        a.restart()
+        assert not a.state()['hidden'] and '.env' not in a.state()['names']
+
+    clear_settings()
+    check('8-select', WORK / 'sample', check_cli_reveal, extra=('--select', '.env'))
+    clear_settings()
+    check('9-empty', WORK / 'sample', check_empty, extra=wide)
+    for theme in ('dark', 'light'):
+        clear_settings()
+        check('7-hidden-tree-' + theme, WORK / 'tree_hid', check_hidden_tree, view='tree', theme=theme, extra=wide)
+        for width in (360, 683):
+            clear_settings()
+            check(f'10-{width}-{theme}', WORK / 'sample', check_narrow, view='list', theme=theme,
+                  extra=('--size', f'{width}x280'))
+        clear_settings()
+        sample = WORK / 'sample'
+        for name in ('readme.txt', '.مخفی.txt', 'desktop.ini', 'گزارش-سیستمی-پروژه-۱۴۰۵-آزمایش-طولانی-برای-نمایش-فایل-و-متن-ترکیبی-Dio-2026.sys'):
+            path = sample / name
+            if not path.exists():
+                path.write_bytes(b'hello')
+                if name.endswith(('.sys', '.ini')):
+                    system_attr(path)
+        for name in ('photo.png', '.hidden-photo.png', 'os-photo.png'):
+            path = sample / name
+            if not path.exists():
+                make_png(path, (40, 140, 230))
+                if name.startswith('os-'):
+                    system_attr(path)
+        for name in ('.legacy.ico', 'system.ico'):
+            path = sample / name
+            if not path.exists():
+                Image.new('RGBA', (32, 32), (240, 60, 75)).save(path, sizes=[(32, 32)])
+                if name == 'system.ico':
+                    system_attr(path)
+        cfg = WORK / 'appdata/dio-file-manager'
+        cfg.mkdir(exist_ok=True)
+        (cfg / 'starred.txt').write_text(''.join(f'{sample / name}\n' for name in
+            ('.env', 'desktop.ini', 'plain', 'bootstat.dat')), encoding='utf-8')
+        check('11-visual-' + theme, sample, check_visual, theme=theme, extra=wide)
+        clear_settings()
+        from shortcut_smoke import make_links
+        recent = WORK / 'links'
+        recent.mkdir(exist_ok=True)
+        targets = ('plain', 'bootstat.dat', '.env', 'desktop.ini')
+        make_links([(recent / f'{i}.lnk', sample / name) for i, name in enumerate(targets)])
+        os.environ['DFM_TEST_RECENT'] = str(recent)
+        for name in trash_targets(theme):
+            (sample / name).touch()
+        system_attr(sample / trash_targets(theme)[1])
+        check('12-special-' + theme, sample, check_special, theme=theme, extra=wide)
+        for name in trash_targets(theme):
+            (sample / name).unlink(missing_ok=True)
+        (cfg / 'starred.txt').unlink(missing_ok=True)
 
     # Verify every saved screenshot in FINAL is valid and non-empty (> 1000 B, non-zero dimensions)
     saved_pngs = sorted(FINAL.glob('*.png'))
@@ -588,16 +922,7 @@ def main():
         (WORK / d).mkdir(parents=True, exist_ok=True)
     base.set_test_temp()
 
-    agents_dir = Path.home() / '.agents'
-    gaming = str(agents_dir / 'tools' / 'gaming.py')
-    rc = subprocess.run([sys.executable, gaming, 'check'],
-                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode
-    if rc == 3:
-        subprocess.run([sys.executable, gaming, 'wait', '--cap', '60'], check=True,
-                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    elif rc:
-        return rc
-
+    popen = base.hidden_driver()
     hid = WORK / 'hidden'
     (hid / 'readme.txt').write_text('hello\n', encoding='utf-8')
     (hid / '.env').write_text('SECRET=1\n', encoding='utf-8')
@@ -623,14 +948,32 @@ def main():
     (fv / 'DcParent' / 'DcChild' / 'one.txt').write_text('1', encoding='utf-8')
     (fv / 'DcParent' / 'DcChild' / 'two.txt').write_text('2' * 2000, encoding='utf-8')
 
+    sample = WORK / 'sample'
+    for name in ('NormalFolder', 'CustomSysDir', '.git', 'HiddenWinDir', '$SysDir'):
+        (sample / name).mkdir(parents=True)
+    for name in ('plain', 'bootstat.dat', '.env', 'sysfile.sys', 'HiddenWinDir/env-hidden',
+                 '$SysDir/env-protected', 'NormalFolder/env-system'):
+        (sample / name).write_bytes(b'\xff' * 64)
+    set_hidden_attr(sample / 'HiddenWinDir')
+    for name in ('CustomSysDir', 'bootstat.dat', '$SysDir', 'sysfile.sys', 'NormalFolder/env-system'):
+        system_attr(sample / name, name not in ('CustomSysDir', 'bootstat.dat'))
+    for kind in ('hidden', 'system', 'both'):
+        folder = WORK / 'empty' / kind
+        folder.mkdir(parents=True)
+        if kind != 'system':
+            (folder / '.env').touch()
+        if kind != 'hidden':
+            (folder / 'desktop.ini').touch()
+            system_attr(folder / 'desktop.ini')
     th = WORK / 'tree_hid'
+    for name, size in (('pagefile.sys', 290000), ('NormalBig/desktop.ini', 220000), ('bootstat.dat', 200000)):
+        (th / name).write_bytes(b'x' * size)
+        system_attr(th / name, name != 'bootstat.dat')
     (th / 'top-normal.txt').write_bytes(b'n' * 350000)
     (th / '.top-hidden.txt').write_bytes(b'h' * 250000)
     (th / 'NormalBig' / 'visible-big.txt').write_bytes(b'v' * 300000)
     (th / 'NormalBig' / '.hidden-big.txt').write_bytes(b's' * 200000)
 
-    sys.path.insert(0, str(agents_dir / 'source' / 'correct'))
-    from hidden import popen
     with (WORK / 'smoke.log').open('wb') as out, (WORK / 'smoke.err').open('wb') as err:
         run = popen([sys.executable, str(Path(__file__).resolve()), '--inside'], ROOT, dict(os.environ), b'', out, err)
         try:

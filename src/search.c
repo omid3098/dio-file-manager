@@ -2,6 +2,7 @@
 #define DFM_INTERNAL
 #include "ops.h"
 #include "search.h"
+#include "fs_attrs.h"
 #include "keymatch.h"
 #include <process.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@ struct search_job {
     volatile LONG cancel;
     wchar_t *folder, *query;
     keymatch km;
-    int hidden;
+    bool hidden, system;
     search_hit *hits; size_t count, capacity;
     search_state state;
 };
@@ -63,12 +64,13 @@ static void walk(search_job *j, const wchar_t *folder) {
     do {
         wchar_t *p;
         if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
-        if (!j->hidden && ((d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || d.cFileName[0] == L'.')) continue;
+        uint32_t flags = fs_entry_flags(d.dwFileAttributes, d.cFileName[0] == L'.');
+        if (!fs_entry_visible(flags, j->hidden, j->system)) continue;
         p = dfm_join(folder, d.cFileName);
         if (!p) { error(j, ERROR_NOT_ENOUGH_MEMORY); break; }
         int alt;
         if (km_match(&j->km, d.cFileName, &alt)) emit(j, p, &d, alt);
-        if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) walk(j, p);
+        if ((flags & (FS_DIR | FS_LINK)) == FS_DIR) walk(j, p);
         free(p);
     } while (!stopped(j) && FindNextFileW(h, &d));
     e = GetLastError(); FindClose(h);
@@ -79,12 +81,12 @@ static unsigned __stdcall run_search(void *arg) {
     search_job *j = arg; walk(j, j->folder);
     EnterCriticalSection(&j->lock); j->state.cancelled = stopped(j); j->state.finished = 1; LeaveCriticalSection(&j->lock); return 0;
 }
-search_job *search_start(const char *folder, const char *query, int hidden) { return search_start_ex(folder, query, hidden, 1); }
-search_job *search_start_ex(const char *folder, const char *query, int hidden, int cross) {
+search_job *search_start(const char *folder, const char *query, int hidden) { return search_start_ex(folder, query, hidden, 0, 1); }
+search_job *search_start_ex(const char *folder, const char *query, int hidden, int system, int cross) {
     search_job *j = calloc(1, sizeof(*j)); DWORD attr;
     if (!j) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     InitializeCriticalSection(&j->lock); j->space = CreateEventW(NULL, FALSE, FALSE, NULL);
-    j->folder = long_wide(folder); j->query = dfm_wide(query); j->hidden = hidden;
+    j->folder = long_wide(folder); j->query = dfm_wide(query); j->hidden = hidden != 0; j->system = system != 0;
     if (!j->space || !j->folder || !j->query || !*j->query) goto failure;
     km_init(&j->km, j->query, cross);
     attr = GetFileAttributesW(j->folder);

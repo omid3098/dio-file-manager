@@ -75,7 +75,7 @@ PR CI reports stale pins as warnings. The scheduled CUI update workflow runs Win
 GitHub must allow Actions to create pull requests for that workflow to publish.
 
 CUI_DEFAULT_FONTS=OFF avoids embedding unused Inter/Geist text fonts. `theme_load_fonts` loads text roles
-from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI) and loads the embedded 64-glyph Lucide subset
+from Windows (Segoe UI and Vazirmatn, falling back to Segoe UI) and loads the embedded 65-glyph Lucide subset
 (`src/lucide_subset.h`, generated from the pinned CUI Lucide asset by `tools/subset_lucide.py`).
 /Gw and /OPT:REF discard unused CUI modules and data arrays.
 
@@ -177,7 +177,7 @@ It prints each resolvable module offset as a function and numeric source file:li
 | `src/fresh.c`, `src/fresh.h` | Just Made: one worker thread with an I/O completion port and `ReadDirectoryChangesW` handles (names only) on every fixed drive (one recursive handle per top folder, or one for a drive with more than 150 top folders); a record per new file in a hash table (at most 60,000), pending until a batched stat (one directory listing per run of four or more files of a folder); groups built on demand by sorting the records, sibling and subfolder groups merged upward; the window is woken only when the list is open or the badge changes. |
 | `src/recent.c`, `src/recent.h` | Recent files from the Windows Recent folder. |
 | `src/stub/stub.c`, `tools/pack_pe.py`, `cmake/pack_exe.cmake` | In-place W^X PE32+ section decompressor stub (CRT-less, zero-relocation, strict W^X `VirtualProtect` transitions) and Python stdlib-only x64 instruction-field splitter + 4-stream LZMA1 packer that preserves exact section RVAs, `.rsrc`, `.pdata`, and RSDS PDB identity. |
-| `src/lucide_subset.h`, `tools/subset_lucide.py` | 64-glyph TrueType subset of the pinned CUI Lucide icon font containing only the icons used by the app. |
+| `src/lucide_subset.h`, `tools/subset_lucide.py` | 65-glyph TrueType subset of the pinned CUI Lucide icon font containing only the icons used by the app. |
 | `src/shell.c`, `src/shell.h` | Open, Open With, Open in Terminal, Properties, Copy Path. Open in Terminal starts its process on a worker thread (`act_open_terminal`, `ui_actions.c`), so the window answers the whole time; a failure comes back as `WM_APP+20` (`WM_DFM_TERMINAL`) and the window shows the toast. |
 | `src/defaultfm.c`, `src/defaultfm.h` | Use as Default File Manager: HKCU registration with exact restore, the launcher, Explorer-style requests, the Explorer fallback. |
 | `tests/` | Console tests of the non-window parts, on a sandbox under `.agent-work/`. |
@@ -191,6 +191,15 @@ data-grid row does not update `last_id`, so `cui_last_rect` cannot identify that
 The same adapter registers the window's frame callback for CUI's native modal
 resize loop. It finishes pending layout before allocating screenshot buffers,
 so both growing and shrinking use the current pixel dimensions.
+Listings, search and breadcrumb menus share Win32 attribute decoding in `fs_attrs.h`. `fs_entry_visible`
+in `fs.h` gates both traversal and results. `fs_visual_class` separately protects customized system folders
+from being marked as OS data. Recent and Starred stat each target, while Trash uses its backing file and
+the original display name. These virtual lists keep their entries regardless of visibility settings.
+
+`folderview.c` reads optional `view.txt` lines by key after the version header. `show-hidden` and `show-system`
+default to zero. Explicit changes bypass the slider delay and merge only dirty fields under the existing
+writer mutex. Each open window keeps its own visibility state so a reveal cannot change saved defaults.
+
 Search results keep their own listing. Trash completion drops missing results and refreshes
 the saved folder; reload and Undo rerun the query without closing it.
 

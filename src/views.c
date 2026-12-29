@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "views.h"
+#include "fs_attrs.h"
 #include "recent.h"
 #include "trash.h"
 #include "starred.h"
@@ -26,15 +27,20 @@ static bool stat_path(const char *p, WIN32_FILE_ATTRIBUTE_DATA *d) {
     return fs_u8_to_w_long(p, w, FS_WPATH_MAX) && GetFileAttributesExW(w, GetFileExInfoStandard, d);
 }
 
+static void add_path(fs_list *l, const char *path, const WIN32_FILE_ATTRIBUTE_DATA *d, FILETIME time) {
+    const char *name = leaf_of(path);
+    uint32_t flags = fs_entry_flags(d->dwFileAttributes, name[0] == '.');
+    fs_list_add(l, name, flags, (flags & FS_DIR) ? 0 : ((uint64_t)d->nFileSizeHigh << 32 | d->nFileSizeLow),
+                ft64(time), path, NULL);
+}
+
 static long fill_recent(fs_list *l) {
     recent_items r = { 0 };
     if (FAILED(recent_list(&r))) { l->error = -1; return FS_FAILED; }
     for (size_t i = 0; i < r.count && !l->abandoned; i++) {
         WIN32_FILE_ATTRIBUTE_DATA d;
         if (!stat_path(r.items[i].path, &d)) continue;
-        bool dir = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        fs_list_add(l, leaf_of(r.items[i].path), dir ? FS_DIR : 0, dir ? 0 : ((uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow),
-                    ft64(r.items[i].modified), r.items[i].path, NULL);
+        add_path(l, r.items[i].path, &d, r.items[i].modified);
     }
     recent_free(&r);
     return FS_DONE;
@@ -45,9 +51,7 @@ static long fill_starred(fs_list *l) {
     for (int i = 0; starred_get(i, p, sizeof p) && !l->abandoned; i++) {
         WIN32_FILE_ATTRIBUTE_DATA d;
         if (!stat_path(p, &d)) continue;   /* gone: not shown, the line stays in the file */
-        bool dir = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        fs_list_add(l, leaf_of(p), dir ? FS_DIR : 0, dir ? 0 : ((uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow),
-                    ft64(d.ftLastWriteTime), p, NULL);
+        add_path(l, p, &d, d.ftLastWriteTime);
     }
     return FS_DONE;
 }
@@ -57,8 +61,9 @@ static long fill_trash(fs_list *l) {
     if (FAILED(trash_list(&t))) { l->error = -1; return FS_FAILED; }
     for (size_t i = 0; i < t.count && !l->abandoned; i++) {
         WIN32_FILE_ATTRIBUTE_DATA d;
-        bool dir = stat_path(t.items[i].id, &d) && (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-        fs_list_add(l, t.items[i].name, dir ? FS_DIR : 0, dir ? 0 : t.items[i].size, ft64(t.items[i].deleted),
+        DWORD attrs = stat_path(t.items[i].id, &d) ? d.dwFileAttributes : 0;
+        uint32_t flags = fs_entry_flags(attrs, t.items[i].name[0] == '.');
+        fs_list_add(l, t.items[i].name, flags, (flags & FS_DIR) ? 0 : t.items[i].size, ft64(t.items[i].deleted),
                     t.items[i].original_path, t.items[i].id);
     }
     trash_list_free(&t);

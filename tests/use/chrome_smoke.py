@@ -801,12 +801,7 @@ def main():
     os.environ['DFM_TEST_COPY_DELAY_MS'] = '300'
     if '--inside' in sys.argv:
         return inside()
-    gaming = Path(r'C:\Users\Omid\.agents\tools\gaming.py')
-    code = subprocess.run([sys.executable, str(gaming), 'check'], creationflags=subprocess.CREATE_NO_WINDOW).returncode
-    if code == 3:
-        subprocess.run([sys.executable, str(gaming), 'wait', '--cap', '60'], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    elif code:
-        return code
+    popen = base.hidden_driver()
     (WORK / 'fixture').mkdir(exist_ok=True)
     (COPY / 'source').mkdir(parents=True, exist_ok=True)
     big = COPY / 'source' / 'a.bin'
@@ -818,8 +813,6 @@ def main():
         (WORK / 'fixture' / folder).mkdir(exist_ok=True)
     for name in ('1.txt', '2.txt', '3.txt'):
         (WORK / 'fixture' / name).touch()
-    sys.path.insert(0, r'C:\Users\Omid\.agents\source\correct')
-    from hidden import popen
     with (WORK / 'chrome.log').open('wb') as out, (WORK / 'chrome.err').open('wb') as err:
         run = popen([sys.executable, str(Path(__file__).resolve()), '--inside'], ROOT, dict(os.environ), b'', out, err)
         try:

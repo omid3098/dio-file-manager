@@ -217,13 +217,18 @@ static void paint_faded(cui_ctx *ui, cui_rect r, const row_data *d, float alpha)
 typedef struct copy { int idx, ghost; cui_rect r; float a, cut; cui_rect lb; } copy;   /* r, lb: view-relative px */
 static copy CP[GL_MAX * (GL_GHOSTS + 1)];
 
+static float compact_room(cui_rect r, int i) {
+    bool shield = A.zoom == Z_LIST && fs_visual_class(app_item(i)->flags) >= VIS_SYSTEM_HIDDEN;
+    return r.w - icon_size() - 36 - (shield ? 18 : 0);
+}
+
 /* The box of the name inside the cell r, as paint_row lays it out (a selected name has its pill: 6 px more each side). */
 static cui_rect label_box(cui_ctx *ui, int idx, cui_rect r) {
     if (idx >= A.vis_n) return (cui_rect){ 0 };
     const char *name = app_item_name(idx);
     float pad = A.sel[idx] ? 6.0f : 0.0f;
     if (A.zoom <= Z_SMALL) {
-        float w = text_w(ui, name, (int)strlen(name)), room = r.w - icon_size() - 36;
+        float w = text_w(ui, name, (int)strlen(name)), room = compact_room(r, idx);
         if (w > room) w = room;
         return (cui_rect){ r.x + icon_size() + 20 - pad, r.y + r.h * .5f - 7, w + 2 * pad, LINE_H };
     }
@@ -408,6 +413,34 @@ static cui_color tile_bg(cui_ctx *ui, bool sel, bool hov) {
     return s;
 }
 
+/* Keep the same page frame and shield for built-in, Shell and thumbnail art at every grid stop. */
+static void paint_icon(cui_ctx *ui, const row_data *d, float cx, float cy, float icon, cui_color bg) {
+    const fs_entry *e = app_item(d->idx);
+    fs_visual vis = fs_visual_class(e->flags);
+    const ui_art *art = &d->art;
+    float ia = ui_icon_alpha(e->flags);
+    bool list = A.zoom == Z_LIST;
+    if (list && vis != VIS_NORMAL && !art->tex) {
+        cui_draw_icon(ui, ui_kind_icon(e->kind), (cui_rect){ cx-8, cy-8, 16, 16 }, 16, ui_small_ink(ui, e));
+    } else if (e->flags & FS_DIR) {
+        ui_draw_folder(ui, cx, cy, icon, bg, vis);
+    } else if (d->kind == UI_ART_THUMB && art->tex) {
+        float rad = A.zoom <= Z_SMALL ? 2 : icon * 0.09f;
+        ui_draw_art_fit(ui, art, cx, cy, icon, rad, ia, !list);
+    } else if (d->kind == UI_ART_ICON && art->tex) {
+        float dpi = cui_dpi_scale(ui);
+        float fit = list ? icon : icon * 0.88f;
+        if (!list && art->low_res && art->native_px > 0 && fit * dpi > (float)art->native_px * 1.5f) {
+            ui_draw_file(ui, cx, cy, icon, NULL, e->kind, bg, e->flags);
+            fit = fminf(icon * 0.50f, (float)art->native_px * 1.25f / dpi);
+        }
+        ui_draw_art_fit(ui, art, cx, cy, fit, 0, ia, false);
+    } else {
+        ui_draw_file(ui, cx, cy, icon, app_item_name(d->idx), e->kind, bg, e->flags);
+    }
+    if (!list && !(e->flags & FS_DIR) && vis >= VIS_SYSTEM_HIDDEN) ui_system_badge(ui, cx, cy, icon, vis);
+}
+
 static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     int i = d->idx;
     float icon = icon_size(), cy = r.y + r.h * 0.5f;
@@ -415,18 +448,14 @@ static void paint_compact(cui_ctx *ui, cui_rect r, const row_data *d) {
     if (sel || hov)
         cui_draw_rect(ui, (cui_rect){ r.x + 4, r.y + 2, r.w - 8, r.h - 4 }, CUI_CORNERS(8), sel ? CUI_TOKEN_COLOR(CUI_TOKEN_ACTIVE) : CUI_COLOR_HOVER);
     const fs_entry *e = app_item(i);
-    float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, sel);
-    cui_color bg = tile_bg(ui, sel, hov);
-    float cx = r.x + 12 + icon * 0.5f;
-    if (e->flags & FS_DIR) ui_draw_folder(ui, cx, cy, icon, bg, ia);
-    else if (d->kind == UI_ART_THUMB && d->art.tex && d->art.w > 0 && d->art.h > 0)
-        ui_draw_art_fit(ui, &d->art, cx, cy, icon, 2, ia);
-    else if (d->kind == UI_ART_ICON && d->art.tex && d->art.w > 0 && d->art.h > 0)
-        ui_draw_art_fit(ui, &d->art, cx, cy, icon >= 32.0f ? icon * 0.88f : icon, 0, ia);
-    else ui_draw_file(ui, cx, cy, icon, app_item_name(i), e->kind, bg, ia);
+    float ta = ui_text_alpha(e->flags, sel);
+    paint_icon(ui, d, r.x + 12 + icon * 0.5f, cy, icon, tile_bg(ui, sel, hov));
+    fs_visual vis = fs_visual_class(e->flags);
+    if (A.zoom == Z_LIST && vis >= VIS_SYSTEM_HIDDEN)
+        cui_draw_icon(ui, CUI_ICON_SHIELD, (cui_rect){ r.x + r.w - 22, cy - 6, 12, 12 }, 12, ui_shield_ink(ui, vis, sel));
     char name[UI_NAME_BYTES];
     const char *full = app_item_name(i);
-    float width = r.w - icon - 36;
+    float width = compact_room(r, i);
     int len = (int)strlen(full);
     if (text_w(ui, full, len) <= width) memcpy(name, full, (size_t)len + 1);
     else middle_cut(ui, full, len, width, name);
@@ -471,35 +500,8 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *user) {
         if (sel) cui_draw_rect(ui, ib, CUI_CORNERS(14), CUI_TOKEN_COLOR(CUI_TOKEN_ACTIVE));
         else if (hov) cui_draw_rect(ui, ib, CUI_CORNERS(14), CUI_COLOR_HOVER);
         float icy = top + box * 0.5f;
-        const row_data *rd = user;
-        const ui_art *art = &rd->art;
         float ia = ui_icon_alpha(e->flags), ta = ui_text_alpha(e->flags, sel);
-        cui_color bg = tile_bg(ui, sel, hov);
-        if (e->flags & FS_DIR) ui_draw_folder(ui, cx, icy, icon, bg, ia);
-        else if (rd->kind == UI_ART_THUMB && art->tex && art->w > 0 && art->h > 0) {
-            /* the picture, with its aspect, inside the icon's box */
-            float k = icon / (float)(art->w > art->h ? art->w : art->h);
-            float dw = (float)art->w * k, dh = (float)art->h * k;
-            cui_rect pr = { cx - dw * 0.5f, icy - dh * 0.5f, dw, dh };
-            float rad = icon * 0.09f;
-            if (ia >= 0.999f)
-                cui_draw_shadow(ui, (cui_rect){ pr.x, pr.y + 1, pr.w, pr.h }, CUI_CORNERS(rad), icon * 0.05f, 0, (cui_vec2){ 0, 1 },
-                                cui_alpha(cui_color_of(ui, CUI_COLOR_FOREGROUND), 0.18f * ui_current_alpha()));
-            if (ia < 0.999f) ui_push_alpha(ia);
-            cui_draw_image(ui, art->tex, pr, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(rad), (cui_color){ 0 });
-            if (ia < 0.999f) ui_pop_alpha();
-        } else if (rd->kind == UI_ART_ICON && art->tex && art->w > 0 && art->h > 0) {
-            float dpi = cui_dpi_scale(ui);
-            float fit = icon * 0.88f;
-            if (art->low_res && art->native_px > 0 && fit * dpi > (float)art->native_px * 1.5f) {
-                ui_draw_file_frame(ui, cx, icy, icon, e->kind, bg, ia);
-                float cap = ((float)art->native_px * 1.25f) / (dpi > 0 ? dpi : 1.0f);
-                fit = icon * 0.50f;
-                if (cap < fit) fit = cap;
-            }
-            ui_draw_art_fit(ui, art, cx, icy, fit, 0, ia);
-        }
-        else ui_draw_file(ui, cx, icy, icon, name, e->kind, bg, ia);
+        paint_icon(ui, user, cx, icy, icon, tile_bg(ui, sel, hov));
         if (A.loc != LOC_TRASH && app_is_starred(i)) {
             cui_vec2 sp = { ib.x + ib.w - 8, ib.y + 12 };
             if (ia < 0.999f) ui_push_alpha(ia);

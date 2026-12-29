@@ -9,7 +9,7 @@
 
 static float lin(uint8_t v) { float c = v / 255.0f; return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
 static float luma(cui_color c) { return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b); }
-static float ratio(cui_color a, cui_color b) {
+float ui_contrast(cui_color a, cui_color b) {
     float x = luma(a), y = luma(b);
     return (x > y ? x + 0.05f : y + 0.05f) / (x > y ? y + 0.05f : x + 0.05f);
 }
@@ -22,7 +22,7 @@ cui_color ui_icon_ink(cui_ctx *ui, cui_color c, float min) {
     for (int step = 0; step <= 20; step++) {
         cui_color t = step ? cui_mix(base, fg, step / 20.0f) : base;
         bool ok = true;
-        for (int i = 0; i < 4 && ok; i++) ok = ratio(t, cui_color_of(ui, CUI_TOKEN_COLOR(bgs[i]))) >= min;
+        for (int i = 0; i < 4 && ok; i++) ok = ui_contrast(t, cui_color_of(ui, CUI_TOKEN_COLOR(bgs[i]))) >= min;
         if (ok || step == 20) { t.a = 255; return t; }
     }
     return base;
@@ -37,7 +37,7 @@ float ui_icon_alpha(uint32_t flags) {
 
 float ui_text_alpha(uint32_t flags, bool selected) {
     if (flags & FS_INCOMING) return 0.50f;
-    if (flags & FS_HIDDEN) return selected ? 1.0f : 0.48f;
+    if (flags & FS_HIDDEN) return selected ? 0.72f : A.dark ? 0.56f : 0.64f;
     return 1.0f;
 }
 
@@ -91,22 +91,54 @@ cui_color ui_kind_color(int kind) {
     }
 }
 
+/* Details and List use the same 16 px ink, independent of the trailing shield. */
+cui_color ui_small_ink(cui_ctx *ui, const fs_entry *e) {
+    fs_visual vis = fs_visual_class(e->flags);
+    if (vis >= VIS_SYSTEM_HIDDEN)
+        return cui_alpha(cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY), vis == VIS_SYSTEM_VISIBLE ? 1 : 0.62f);
+    return cui_alpha(ui_icon_ink(ui, ui_kind_color(e->kind), 4.5f), ui_icon_alpha(e->flags));
+}
+
+cui_color ui_shield_ink(cui_ctx *ui, fs_visual vis, bool selected) {
+    return cui_alpha(cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY),
+                     vis == VIS_SYSTEM_VISIBLE ? 1 : selected ? 0.90f : 0.75f);
+}
+
+static void shield(cui_ctx *ui, float x, float y, float size, cui_color ink) {
+    cui_draw_icon(ui, CUI_ICON_SHIELD, (cui_rect){ x - size/2, y - size/2, size, size }, size, ink);
+}
+
+/* Draw after the bitmap's opacity scope, clear of the star at the top right. */
+void ui_system_badge(cui_ctx *ui, float cx, float cy, float s, fs_visual vis) {
+    float r = 7.5f + (s - 32) * (6.5f / 112);
+    float offset = s * (s < 48 ? 0.3125f : 0.34f);
+    float x = cx + offset, y = cy + offset;
+    cui_draw_rect_border(ui, (cui_rect){ x-r, y-r, 2*r, 2*r }, CUI_CORNERS(r),
+                         CUI_COLOR_SURFACE_RAISED, CUI_COLOR_BORDER_STRONG, 1);
+    shield(ui, x, y, roundf(r * 1.25f), cui_alpha(cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY),
+                                              vis == VIS_SYSTEM_VISIBLE ? 1 : 0.85f));
+}
+
 /* A folder as in GNOME Files: a back flap with a tab, and a lighter front, in the accent colour. */
 #ifdef _MSC_VER
 __declspec(noinline)
 #endif
-void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, float op) {
+void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, fs_visual vis) {
     cui_color accent = cui_color_of(ui, CUI_COLOR_ACCENT);
     cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND);
     cui_color back = cui_mix(accent, fg, 0.22f);
     cui_color top = cui_mix(accent, CUI_RGB(0xFFFFFF), 0.12f);
     bool fading = ui_current_alpha() < 0.999f;
-    bool push_op = fading && op < 0.999f;
-    if (push_op) ui_push_alpha(op);
-    else if (!fading && op < 0.999f) {
-        back = dim_over(bg, back, op);
-        top = dim_over(bg, top, op);
-        accent = dim_over(bg, accent, op);
+    if (vis == VIS_SYSTEM_HIDDEN) {
+        /* Selection and hover must never tint slate blue. */
+        cui_color base = cui_color_of(ui, CUI_COLOR_SURFACE);
+        accent = ui_blend_rgb(base, fg, A.dark ? 0.30f : 0.32f);
+        back = ui_blend_rgb(base, fg, A.dark ? 0.36f : 0.40f);
+        top = ui_blend_rgb(accent, CUI_RGB(0xffffff), 0.08f);
+    } else if (vis == VIS_HIDDEN) {
+        back = dim_over(bg, back, 0.38f);
+        top = dim_over(bg, top, 0.38f);
+        accent = dim_over(bg, accent, 0.38f);
     }
     float x = cx - s * 0.5f, y = cy - s * 0.5f, r = s * 0.08f;
     float lx = x + s * 0.05f, w = s * 0.9f, yb = y + s * 0.24f, yf = y + s * 0.36f;
@@ -132,15 +164,26 @@ void ui_draw_folder(cui_ctx *ui, float cx, float cy, float s, cui_color bg, floa
     }
     cui_draw_rect_gradient(ui, (cui_rect){ lx, yf, w, (y + s * 0.86f) - yf }, CUI_CORNERS(r), top, accent);
     if (fading) cui_pop_clip(ui);
-    if (push_op) ui_pop_alpha();
+    if (vis == VIS_SYSTEM_HIDDEN)
+        shield(ui, cx, y + s * 0.61f, fmaxf(11, roundf(s * 0.28f)), ui_blend_rgb(accent, fg, 0.54f));
 }
 
-/* Page silhouette (body + folded corner + shadow), shared by ui_draw_file and low-res Shell icon framing. */
-#ifdef _MSC_VER
-__declspec(noinline)
-#endif
-static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op,
-                               cui_color *out_edge, cui_color *out_tone) {
+static void dashed(cui_ctx *ui, const cui_vec2 *points, int edges, float dash, float sw, cui_color ink) {
+    for (int i = 0; i < edges; ++i) {
+        cui_vec2 p = points[i], q = points[i+1];
+        float dx = q.x - p.x, dy = q.y - p.y, len = sqrtf(dx*dx + dy*dy);
+        for (float d = 0; d < len; d += dash * 2) {
+            float a = d / len, b = fminf(1, (d + dash) / len);
+            cui_draw_line(ui, (cui_vec2){ p.x + a*dx, p.y + a*dy }, (cui_vec2){ p.x + b*dx, p.y + b*dy }, sw, ink);
+        }
+    }
+}
+
+/* A NULL name draws just the frame behind a low-resolution Shell icon. */
+DFM_NOINLINE void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind,
+                               cui_color bg, uint32_t flags) {
+    fs_visual vis = fs_visual_class(flags);
+    float op = ui_icon_alpha(flags);
     float w = s * 0.68f, h = s * 0.9f, f = s * 0.24f;
     float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, x1 = x0 + w, y1 = y0 + h;
     float xf_a = ui_current_alpha();
@@ -149,7 +192,24 @@ static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kin
     cui_color edge = small ? ui_icon_ink(ui, CUI_COLOR_TEXT_SECONDARY, 4.5f) : cui_color_of(ui, CUI_COLOR_BORDER_STRONG);
     cui_color tone = small ? ui_icon_ink(ui, ui_kind_color(kind), 4.5f) : cui_color_of(ui, ui_kind_color(kind));
     cui_color fold_c = small ? tone : (fading || dim ? ui_blend_rgb(page, tone, 0.28f) : cui_alpha(tone, 0.28f));
-    if (dim && !fading) {
+    cui_color fg = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+    bool push_op = (flags & FS_INCOMING) && fading;
+    if (push_op) ui_push_alpha(op);
+    if (vis == VIS_HIDDEN) {
+        page = bg;
+        edge = ui_blend_rgb(bg, fg, A.dark ? 0.32f : 0.34f);
+        fold_c = ui_blend_rgb(bg, fold_c, 0.42f);
+        tone = ui_blend_rgb(bg, tone, 0.55f);
+    } else if (vis == VIS_SYSTEM_HIDDEN) {
+        page = ui_blend_rgb(bg, fg, A.dark ? 0.10f : 0.08f);
+        edge = ui_blend_rgb(bg, fg, 0.34f);
+        fold_c = ui_blend_rgb(page, fg, A.dark ? 0.20f : 0.18f);
+        tone = ui_blend_rgb(page, fg, A.dark ? 0.50f : 0.52f);
+    } else if (vis == VIS_SYSTEM_VISIBLE) {
+        tone = cui_color_of(ui, CUI_COLOR_TEXT_SECONDARY);
+        edge = cui_color_of(ui, CUI_COLOR_BORDER_STRONG);
+        fold_c = ui_blend_rgb(page, tone, 0.24f);
+    } else if (dim && !fading) {
         page = dim_over(bg, page, op);
         /* Keep the page outline readable as a quieter border on the dimmed page itself. */
         if (edge.a < 255) edge = ui_blend_rgb(page, edge, (edge.a / 255.0f) * 0.55f);
@@ -157,7 +217,7 @@ static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kin
         tone = dim_over(bg, tone, op);
         fold_c = dim_over(bg, fold_c, op);
     }
-    cui_vec2 body[5] = { { x0, y0 }, { x1 - f, y0 }, { x1, y0 + f }, { x1, y1 }, { x0, y1 } };
+    cui_vec2 body[6] = { { x0, y0 }, { x1 - f, y0 }, { x1, y0 + f }, { x1, y1 }, { x0, y1 }, { x0, y0 } };
     cui_vec2 lbody[6] = { { x0, y1 }, { x0, y0 }, { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f }, { x1, y1 } };
     cui_vec2 fold[3] = { { x1 - f, y0 }, { x1 - f, y0 + f }, { x1, y0 + f } };
     if (!dim)
@@ -166,39 +226,23 @@ static void draw_file_frame_ex(cui_ctx *ui, float cx, float cy, float s, int kin
     float sw = small ? 1.25f : 1.0f;
     cui_draw_polygon(ui, fading ? lbody : body, fading ? 6 : 5, page);
     cui_draw_polygon(ui, fold, 3, fold_c);
-    cui_draw_polyline(ui, body, 5, sw, edge, true);
-    cui_draw_polyline(ui, fold, 3, sw, edge, !fading);
-    if (out_edge) *out_edge = edge;
-    if (out_tone) *out_tone = tone;
-}
-
-void ui_draw_file_frame(cui_ctx *ui, float cx, float cy, float s, int kind, cui_color bg, float op) {
-    bool push_op = op < 0.999f && ui_current_alpha() < 0.999f;
-    if (push_op) ui_push_alpha(op);
-    draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, NULL, NULL);
-    if (push_op) ui_pop_alpha();
-}
-
-/* A page with a folded corner and a small type label. */
-#ifdef _MSC_VER
-__declspec(noinline)
-#endif
-void ui_draw_file(cui_ctx *ui, float cx, float cy, float s, const char *name, int kind, cui_color bg, float op) {
-    bool push_op = op < 0.999f && ui_current_alpha() < 0.999f;
-    if (push_op) ui_push_alpha(op);
-    cui_color edge, tone;
-    draw_file_frame_ex(ui, cx, cy, s, kind, bg, op, &edge, &tone);
-    float w = s * 0.68f, h = s * 0.9f;
-    float x0 = cx - w * 0.5f, y0 = cy - h * 0.5f;
-    /* type label */
-    char label[8] = "";
-    const char *ext = fs_ext_of(name);
-    size_t n = strlen(ext);
-    if (n > 0 && n <= 4) {
-        for (size_t i = 0; i < n; i++) label[i] = (char)toupper((unsigned char)ext[i]);
-        label[n] = 0;
+    if (vis == VIS_HIDDEN) {
+        float dash = fmaxf(2.5f, s * 0.055f);
+        dashed(ui, body, 5, dash, sw, edge);
+        dashed(ui, fold, 2, dash, sw, edge);
+    } else {
+        cui_draw_polyline(ui, body, 5, sw, edge, true);
+        cui_draw_polyline(ui, fold, 3, sw, edge, !fading);
     }
-    if (s >= 40) {
+    if (name && !small) {
+        /* type label */
+        char label[8] = "";
+        const char *ext = fs_ext_of(name);
+        size_t n = strlen(ext);
+        if (n > 0 && n <= 4) {
+            for (size_t i = 0; i < n; i++) label[i] = (char)toupper((unsigned char)ext[i]);
+            label[n] = 0;
+        }
         if (label[0]) {
             float fs = s * (n > 3 ? 0.14f : 0.17f);
             cui_text_metrics m = cui_measure_text(ui, CUI_FONT_MEDIUM, fs, label, -1);
