@@ -840,6 +840,54 @@ def inside():
             s = a.wait_ready()
             assert s['loc'] == 0 and s['path'] == s['drive'], 'Other Locations drive did not open'
 
+    def path_input(a):
+        temp, data = Path(os.environ['TEMP']), WORK/'appdata'
+        assert a.path('%Temp%')['path'] == str(temp), 'Ctrl+L did not expand %Temp%'
+        assert a.path(' "%AppData%" ')['path'] == str(data), 'Quoted AppData'
+        a.snap('path-expanded')
+        target = data/'dio-file-manager'/'reveal me.txt'
+        target.parent.mkdir(exist_ok=True)
+        target.write_text('fixture', encoding='utf-8')
+        opened = Path(str(a.base)+'.opened')
+        opened.unlink(missing_ok=True)
+        assert a.path('%AppData%/dio-file-manager/./reveal me.txt')['path'] == str(target.parent)
+        a.until('File not revealed', lambda: a.state()['selection'] == [target.name])
+        a.snap('path-reveal')
+        assert not opened.exists(), 'Address bar launched the file'
+        for key, loc in [('recent', 1), ('trash', 3), ('starred', 2), ('fresh', 5), ('other', 4)]:
+            a.click(*sidebar_row(a, key))
+            assert a.wait_ready()['loc'] == loc, key
+            a.click(500, 23)
+            assert a.state()['typing'], f'Path bar click from {key}'
+            a.key(27)
+            s = a.path('%Temp%')
+            assert s['loc'] == 0 and s['path'] == str(temp), f'Ctrl+L from {key}'
+        assert a.path(SAND)['path'] == str(SAND)
+        popup(a, ord('N'), (17,16), '%Temp%')
+        a.until('Literal folder not made', lambda: a.state()['selection'] == ['%Temp%'])
+        assert (SAND/'%Temp%').is_dir()
+        popup(a, 113, (), '%Temp% renamed')
+        a.until('Literal rename failed', lambda: (SAND/'%Temp% renamed').is_dir())
+        assert a.path(SAND/'%Temp% renamed')['path'] == str(SAND/'%Temp% renamed')
+        assert a.path('..')['path'] == str(SAND)
+        # A clipped prefix would trim to a valid folder and open it.
+        assert a.path('%Temp%'.ljust(1040) + 'missing')['path'] == str(SAND)
+        a.key(ord('F'), (17,))
+        for ch in '%Temp%':
+            a.msg(0x102, ord(ch))
+        a.until('Search expanded the query', lambda: (s := a.state())['query'] == '%Temp%'
+                and s['searching'] and s['names'] == ['%Temp% renamed'])
+
+    def path_start(a):
+        assert a.state()['path'] == os.environ['TEMP'], '--path did not expand %Temp%'
+
+    def file_start(a):
+        assert a.state()['path'] == str(WORK/'appdata')
+        a.until('--path file not revealed', lambda: a.state()['selection'] == ['startup.txt'])
+
+    check('16-path-input', SAND, path_input, prep=fresh)
+    check('16-path-start', '%Temp%', path_start)
+    check('16-path-file', '"%AppData%/startup.txt"', file_start, prep=lambda: (WORK/'appdata/startup.txt').touch())
     check('10-starred-restart', SAND, starred, prep=prepare_starred)
     check('11-trash-restore', SAND, trash_restore, prep=lambda: fresh(restore_name))
     check('12-virtual-navigation', WORK/'fixture', virtual_navigation)

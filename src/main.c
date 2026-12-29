@@ -1423,15 +1423,17 @@ int main(void) {
     }
     if (o.take_window) {           /* an Explorer window opened on a folder: open the same place here, or leave it */
         if (!defaultfm_take_window((HWND)(ULONG_PTR)o.take_window, &rq)) return 0;
-        snprintf(o.path, sizeof o.path, "%s", rq.path);
         defaultfm_arrival(&rq);
-    } else if (!o.path[0] && o.req_n) {   /* started in Explorer's place: open the same place, or hand it to the real Explorer */
+    } else if (o.path[0]) {
+        /* Restart receives a literal folder snapshot. Only user input needs expansion. */
+        if (o.update_ready[0]) { strcpy_s(rq.path, sizeof rq.path, o.path); rq.kind = REQ_FOLDER; }
+        else if (fs_resolve_input(o.path, NULL, rq.path, rq.select)) rq.kind = REQ_FOLDER;
+    } else if (o.req_n) {   /* started in Explorer's place: open the same place, or hand it to the real Explorer */
         defaultfm_request(o.req, o.req_n, &rq);
         if (rq.kind == REQ_FALLBACK) return defaultfm_fallback(o.req, o.req_n) ? 0 : 4;
-        if (rq.kind == REQ_FOLDER) snprintf(o.path, sizeof o.path, "%s", rq.path);
         if (rq.kind == REQ_PLACE) o.loc = rq.loc;
         defaultfm_arrival(&rq);
-    } else if (!o.path[0] && test_base[0]) { memset(&rq, 0, sizeof rq); rq.kind = REQ_HOME; defaultfm_arrival(&rq); }
+    } else if (test_base[0]) defaultfm_arrival(&rq);
     if (!update_enter(o.update_ready)) return 4;
     crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     if (o.update_ready[0]) crash_test_trigger("startup");
@@ -1495,12 +1497,12 @@ int main(void) {
     A.drive_n = pre.drive_n;
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
-    const char *start = o.path[0] ? o.path : A.places[0];
+    const char *start = rq.kind == REQ_FOLDER ? rq.path : A.places[0];
     if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (!o.update_ready[0]) defaultfm_sync();
     update_start(hwnd, shot, test_mode, o.update_ready);
     if (!shot && !o.update_ready[0]) ui_crash_arm();
-    if (!o.loc && start == o.path && rq.kind == REQ_FOLDER && rq.select[0]) act_navigate_reveal(start, rq.select);
+    if (!o.loc && start == rq.path && rq.select[0]) act_navigate_reveal(start, rq.select);
     else app_navigate(start);
     if (o.loc) { char e[3] = { '@', (char)('0' + o.loc), 0 }; app_navigate(e); }
     if (o.view >= 0 || o.zoomv >= 0) app_apply_cli_view();

@@ -497,6 +497,23 @@ bool fs_is_dir(const char *path) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool fs_resolve_input(const char *input, const char *base, char folder[FS_PATH_MAX], char select[FS_PATH_MAX]) {
+    wchar_t text[FS_PATH_MAX], dir[FS_PATH_MAX], full[FS_PATH_MAX];
+    if (strlen(input) >= FS_PATH_MAX || !fs_u8_to_w(input, text, FS_PATH_MAX) ||
+        (base && !fs_u8_to_w(base, dir, FS_PATH_MAX))) return false;
+    fs_target kind = fs_resolve_path(text, base ? dir : NULL, full, FS_PATH_MAX);
+    if (!kind || !fs_w_to_u8(full, folder, FS_PATH_MAX)) return false;
+    select[0] = 0;
+    if (kind == FS_TARGET_FILE) {
+        char *slash = strrchr(folder, '\\');
+        if (!slash || !slash[1]) return false;
+        strcpy_s(select, FS_PATH_MAX, slash + 1);
+        if (slash == folder + 2) slash++;   /* keep the separator of a drive root */
+        *slash = 0;
+    }
+    return true;
+}
+
 bool fs_parent(const char *path, char *out, size_t cap) {
     size_t n = strlen(path);
     while (n > 3 && path[n - 1] == '\\') n--;

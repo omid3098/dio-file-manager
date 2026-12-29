@@ -525,6 +525,9 @@ time.sleep(600)
             assert got == list(want), f'got {got!r}, want {list(want)!r}'
 
         spaced = str(sandbox)
+        expect(folder_call('%Temp%'), 'arrive-folder\t%s\t' % os.environ['TEMP'])
+        expect(launcher_call('/select,"%AppData%\\..\\a folder with space\\notes file.txt"'),
+               'arrive-folder\t%s\tnotes file.txt' % spaced)
         expect(folder_call(spaced), 'arrive-folder\t%s\t' % spaced)
         expect(folder_call('C:\\'), 'arrive-folder\tC:\\\t')     # the shell's own form: "C:\" swallows its closing quote
         expect(launcher_call('C:'),'arrive-folder\tC:\\\t')

@@ -332,6 +332,15 @@ mode, normal display pacing, nor an experimental 30 fps clock cap passed every
 scrolling CPU sample. The 30 fps experiment also lost slider drag endpoints and
 was reverted. See `docs/view-slider-validation.md` for the incomplete acceptance.
 
+## Navigation input
+
+`dfm-path` runs the Win32 resolver against temporary folders, a file and a known Shell folder.
+It covers variables, literal percent names, quotes, whitespace, drive roots, slashes, relative paths,
+dot segments and overflow. Run `tests/use/input_smoke.py` with `USE_ONLY=16-path` for the hidden-desktop
+checks of Ctrl+L, clicks from all five special places, file reveal, oversize rejection, `--path`
+and literal New Folder, Rename and Search. Inspect `path-expanded.png` and `path-reveal.png` under `DFM_USE_WORK`.
+`default_fm_smoke.py` also passes variables through the registered folder command and `/select`.
+
 ## Default file manager checks
 
 `use/default_fm_smoke.py` runs with the registry root redirected to `HKCU\Software\DioFmTest\<id>`

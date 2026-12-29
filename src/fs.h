@@ -90,6 +90,15 @@ bool fs_is_dir(const char *path);
 bool fs_parent(const char *path, char *out, size_t cap);   /* false at a drive root */
 int fs_subdirs(const char *path, char names[][128], int max);  /* a few child folders, for path bar menus */
 
+/* Navigation input only. NULL base uses command-line semantics, L"" requires an absolute target.
+ * The wide result holds at most cap - 1 characters. The UTF-8 form separates a file from its folder. */
+typedef enum { FS_TARGET_NONE, FS_TARGET_FOLDER, FS_TARGET_FILE } fs_target;
+fs_target fs_resolve_path(const wchar_t *input, const wchar_t *base, wchar_t *out, unsigned cap);
+bool fs_resolve_input(const char *input, const char *base, char folder[FS_PATH_MAX], char select[FS_PATH_MAX]);
+bool fs_expand_env(const wchar_t *input, wchar_t *out, unsigned cap);
+bool fs_full_path(const wchar_t *input, wchar_t *out, unsigned cap);
+const wchar_t *fs_disk_path(const wchar_t *path, wchar_t *buf, unsigned cap);
+
 /* UTF-8 and UTF-16 */
 int fs_u8_to_w(const char *s, wchar_t *w, int cap);
 int fs_w_to_u8(const wchar_t *w, char *s, int cap);

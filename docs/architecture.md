@@ -164,7 +164,7 @@ It prints each resolvable module offset as a function and numeric source file:li
 | `src/dio-file-manager.rc`, `src/dio-file-manager.ico`, `design/icon/` | The embedded icon, its source and the script that builds the frames. |
 | `src/treemap.c`, `src/treemap.h` | The squarified treemap layout of the disk tree (areas by size, no overlap). No CUI, no Windows; `tests/test_treemap.c` tests it alone. |
 | `src/ui_tree.c` | The disk tree view (Ctrl+3, third toggle of the view-options menu): first-level rectangles with one nested level, the drive's free space and "System and unreadable" blocks, selection and keys, tooltip, the rename box anchor. It asks the folder-size engine for the sizes (`fsz_want`, also for nested folders) and keeps no sizes of its own. The release exe is 670,720 bytes. |
-| `src/fs.c`, `src/fs.h` | Reading folders, the places (known folders) and the drives. |
+| `src/fs.c`, `src/fs.h`, `src/path.c` | Reading folders, known places and drives, resolving navigation input and classifying file and folder targets. |
 | `src/folderview.c`, `src/folderview.h` | Global defaults and per-folder view/sort overrides (nearest-ancestor inheritance, independent view and sort resolution, 512-entry LRU cap with read-side recency refresh, debounced cross-process-merged atomic writer for `view.txt` and `folder-views.txt` under `%APPDATA%\dio-file-manager`). Pure Win32/C, no CUI; `tests/test_folderview.c` (`dfm-folderview-tests`) tests it alone. |
 | `src/foldersize.c`, `src/foldersize.h` | Folder sizes: every directory is its own task for 8 below-normal worker threads (`NtQueryDirectoryFile`; nested tasks go first so one shown folder is walked by all of them, shown folders in display order; junctions and links not followed). Entering a folder (`fsz_view`, then `fsz_want` per child) measures every child again: the last known value stays readable while the new one is measured, a child whose measurement began after the folder was entered is not walked again (every walk and every view takes a number from one counter, so nothing depends on a clock), and a child inside a walk that is still running waits for it (`adopt`); one the walk never reached is measured on its own when the walk ends. A walk is cancelled when the view moves to a folder that is not below its root. A folder whose listing fails (no access, a path too long for the walk buffer) is stored as `FSZ_DENIED` (no size; the Size cell stays empty), and its parent still sums what was read. Only fixed drives are measured. Each finished folder is stored in an in-memory LRU cache (65,536 entries, 24 MB); shown or running entries are never evicted. There is no drive watcher and no timer: a manager thread only throttles the wake-up of the window (at most every 100 ms), so with nothing measured the engine uses no CPU. No CUI. |
 | `src/growth.c`, `src/growth.h` | What grew: the weekly size snapshots of the fixed drives (`%APPDATA%\dio-file-manager\growth.txt`, at most 5 a drive, 512 KB), the background walk that makes them (below normal priority, 6 s after start, every 6 hours when a drive's newest snapshot is 18 hours old or more) and the growth figures (`growth_total` per frame, `growth_rows` for the popover). It reads directories with `fsz_read` of `src/foldersize.c`. No CUI. |
@@ -288,6 +288,17 @@ is not covered by this automated check. It captures each held-size frame and che
 its dimensions and right-edge fill. Clipboard checks use the shared Windows mutex
 `Local\DioFileManagerClipboardTest`, with a 15-minute wait, from saving all formats
 until restoration finishes (including nested checks and exception paths).
+
+## Navigation input
+
+The path bar, `--path` and Explorer-style requests (including `/select`) use `fs_resolve_path` once.
+It trims surrounding whitespace and a matched pair of quotes, expands the process environment,
+normalizes separators and drive roots, and resolves filesystem Shell names and dot segments.
+Only command-line input can use the process working directory. Expansion wins over a literal
+absolute path unless the expanded target is missing. Oversized input or output fails as a whole.
+The path bar and `--path` pass a file's parent and name to `act_navigate_reveal`.
+Recent uses the same bounded expansion for raw shortcut targets when listing and removing entries.
+Stored paths, including update restarts and Explorer window snapshots, stay literal.
 
 ## Default file manager
 

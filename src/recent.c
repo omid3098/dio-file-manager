@@ -2,6 +2,7 @@
 #define DFM_INTERNAL
 #include "ops.h"
 #include "recent.h"
+#include "fs.h"
 #include <shlobj.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,14 +29,20 @@ static HRESULT scan(recent_items *list, const char *const *remove, size_t count)
     h = FindFirstFileW(pattern, &d);
     if (h == INVALID_HANDLE_VALUE) { DWORD e = GetLastError(); hr = e == ERROR_FILE_NOT_FOUND ? S_OK : HRESULT_FROM_WIN32(e); goto done; }
     do {
-        wchar_t target[32768], *shortcut;
+        wchar_t raw[32768], expanded[32768], *shortcut;
         if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         shortcut = dfm_join(folder, d.cFileName);
         if (!shortcut) { hr = E_OUTOFMEMORY; goto done; }
         hr = IPersistFile_Load(persist, shortcut, STGM_READ);
         if (FAILED(hr)) { free(shortcut); continue; }
-        target[0] = 0;
-        if (FAILED(IShellLinkW_GetPath(link, target, 32768, NULL, SLGP_RAWPATH)) || !target[0]) { free(shortcut); continue; }
+        raw[0] = 0;
+        if (FAILED(IShellLinkW_GetPath(link, raw, _countof(raw), NULL, SLGP_RAWPATH)) || !raw[0]) { free(shortcut); continue; }
+        const wchar_t *target = raw;
+        if (wcschr(raw, L'%')) {
+            if (!fs_expand_env(raw, expanded, _countof(expanded))) { free(shortcut); continue; }
+            /* Listing and Remove from Recent must agree on the shortcut's identity. */
+            if (GetFileAttributesW(expanded) != INVALID_FILE_ATTRIBUTES) target = expanded;
+        }
         if (remove) {
             for (i = 0; i < count; i++) {
                 wchar_t *w = dfm_wide(remove[i]);

@@ -788,21 +788,13 @@ static bool is_home(const wchar_t *s) {
     return !s[0] || eq_nocase(s, a) || eq_nocase(s, b);
 }
 
-/* Keep the ordinary path in the request, even when Win32 needs the extended form. */
 static const wchar_t *disk_path(const wchar_t *p, wchar_t *buf) {
-    if (wcslen(p) < 248 || (p[0] == L'\\' && (p[2] == L'?' || p[2] == L'.'))) return p;
-    bool unc = p[0] == L'\\';
-    _snwprintf_s(buf, DFM_REQ_PATH + 8, _TRUNCATE, unc ? L"\\\\?\\UNC\\%s" : L"\\\\?\\%s", p + (unc ? 2 : 0));
-    return buf;
-}
-
-static DWORD path_attributes(const wchar_t *p) {
-    wchar_t buf[DFM_REQ_PATH + 8];
-    return GetFileAttributesW(disk_path(p, buf));
+    return fs_disk_path(p, buf, DFM_REQ_PATH + 8);
 }
 
 static bool dir_exists(const wchar_t *p) {
-    DWORD a = path_attributes(p);
+    wchar_t buf[DFM_REQ_PATH + 8];
+    DWORD a = GetFileAttributesW(disk_path(p, buf));
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
@@ -812,28 +804,6 @@ static bool copy_req_path(wchar_t *dst, const wchar_t *src) {
     if (len >= DFM_REQ_PATH) return false;
     memcpy(dst, src, (len + 1) * sizeof *dst);
     return true;
-}
-
-/* A name the file system can open: absolute, with a drive letter or a share. */
-static bool full_path(const wchar_t *in, wchar_t *out) {
-    wchar_t root[] = { in[0], L':', L'\\', 0 };
-    if (in[0] && in[1] == L':' && !in[2]) in = root;
-    DWORD n = GetFullPathNameW(in, DFM_REQ_PATH, out, NULL);
-    if (!n || n >= DFM_REQ_PATH) return false;
-    while (n > 3 && out[n - 1] == L'\\') out[--n] = 0;
-    return true;
-}
-
-static bool known_place_path(const wchar_t *s, wchar_t *out) {
-    PIDLIST_ABSOLUTE pidl = NULL;
-    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);   /* this runs before the window's own COM start */
-    bool ok = false;
-    if (SUCCEEDED(SHParseDisplayName(s, NULL, &pidl, 0, NULL)) && pidl) {
-        ok = SHGetPathFromIDListEx(pidl, out, DFM_REQ_PATH, GPFIDL_DEFAULT) && dir_exists(out);
-        CoTaskMemFree(pidl);
-    }
-    if (SUCCEEDED(co)) CoUninitialize();
-    return ok;
 }
 
 /* The request is a folder, and a name in it to select, when both fit the UTF-8 fields; otherwise Explorer gets it. */
@@ -878,10 +848,10 @@ void defaultfm_request(wchar_t **args, int n, dfm_request *out) {
         have_target = true;
     }
     /* The registered "%1" for C:\ is "C:\": the backslash escapes the closing quote and the argument is C:" */
-    { size_t l = wcslen(target); while (l && target[l - 1] == L'"') target[--l] = 0; }
-    { size_t l = wcslen(select); while (l && select[l - 1] == L'"') select[--l] = 0; }
+    wchar_t *quote = wcschr(select_wanted ? select : target, L'"');
+    if (quote && !quote[1]) *quote = 0;
     if (select_wanted) {
-        if (!full_path(select, full) || path_attributes(full) == INVALID_FILE_ATTRIBUTES) return;
+        if (!fs_resolve_path(select, NULL, full, DFM_REQ_PATH)) return;
         wchar_t *slash = wcsrchr(full, L'\\');
         if (!slash || !slash[1]) { folder_request(out, full, NULL); return; }   /* a drive root */
         copy_req_path(select, slash + 1);   /* a suffix of the bounded full path */
@@ -892,11 +862,7 @@ void defaultfm_request(wchar_t **args, int n, dfm_request *out) {
     int loc;
     if (is_home(target)) { out->kind = REQ_HOME; return; }
     if (place_of(target, &loc)) { out->kind = REQ_PLACE; out->loc = loc; return; }
-    if (!_wcsnicmp(target, L"shell:", 6) || !wcsncmp(target, L"::{", 3)) {
-        if (known_place_path(target, full)) folder_request(out, full, NULL);
-        return;
-    }
-    if (full_path(target, full) && dir_exists(full)) folder_request(out, full, NULL);
+    if (fs_resolve_path(target, NULL, full, DFM_REQ_PATH) == FS_TARGET_FOLDER) folder_request(out, full, NULL);
 }
 
 void defaultfm_arrival(const dfm_request *r) {
@@ -1056,13 +1022,13 @@ bool defaultfm_take_window(HWND h, dfm_request *out) {
         Sleep(15);
     }
     if (SUCCEEDED(co)) CoUninitialize();
-    if (!found || !folder[0] || !IsWindow(h) || !full_path(folder, folder_full) || !dir_exists(folder_full)) {
+    if (!found || !folder[0] || !IsWindow(h) || !fs_full_path(folder, folder_full, DFM_REQ_PATH) || !dir_exists(folder_full)) {
         log_line(L"take-left", folder, NULL);
         return false;
     }
     /* The selected item is opened selected when it is in that folder; otherwise the folder opens alone. */
     const wchar_t *name = NULL;
-    if (sel[0] && full_path(sel, full)) {
+    if (sel[0] && fs_full_path(sel, full, DFM_REQ_PATH)) {
         wchar_t *slash = wcsrchr(full, L'\\');
         int fl = (int)wcslen(folder_full);
         if (fl == 3) fl--;  /* drive root */

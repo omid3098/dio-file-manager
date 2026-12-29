@@ -6,7 +6,7 @@ add_test(NAME dfm-motion COMMAND dfm-motion-tests)
 
 add_executable(dfm-ops-tests test_ops.c
   ../src/ops.c ../src/clip.c ../src/trash.c
-  ../src/search.c ../src/keymatch.c ../src/recent.c ../src/shell.c ../src/dlgtext.c)
+  ../src/search.c ../src/keymatch.c ../src/recent.c ../src/path.c ../src/shell.c ../src/dlgtext.c)
 target_include_directories(dfm-ops-tests PRIVATE ../src)
 target_compile_definitions(dfm-ops-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(dfm-ops-tests PRIVATE /W4 /utf-8)
@@ -89,7 +89,14 @@ if(DFM_POWERSHELL)
   set_tests_properties(dfm-install PROPERTIES RESOURCE_LOCK dfm_timing_io)
 endif()
 
-add_executable(dfm-defaultfm-tests test_defaultfm.c ../src/update.c)
+add_executable(dfm-path-tests test_path.c ../src/path.c)
+target_include_directories(dfm-path-tests PRIVATE ../src)
+target_compile_definitions(dfm-path-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX "DFM_TEST_WORK=L\"${DFM_TEST_NATIVE}\"")
+target_compile_options(dfm-path-tests PRIVATE /W4 /WX /utf-8)
+target_link_libraries(dfm-path-tests PRIVATE shell32 ole32 uuid)
+add_test(NAME dfm-path COMMAND dfm-path-tests)
+
+add_executable(dfm-defaultfm-tests test_defaultfm.c ../src/update.c ../src/path.c)
 add_dependencies(dfm-defaultfm-tests dfm-version dio-file-manager)
 target_include_directories(dfm-defaultfm-tests PRIVATE ../src ${CMAKE_BINARY_DIR})
 target_compile_definitions(dfm-defaultfm-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
@@ -126,7 +133,7 @@ endif()
 set_tests_properties(dfm-ops dfm-thumbs dfm-foldersize dfm-keymatch dfm-shell dfm-folderview
   PROPERTIES RESOURCE_LOCK dfm_timing_io)
 set_tests_properties(dfm-ops dfm-thumbs PROPERTIES COST 10)
-add_executable(dfm-preview-tests test_preview_core.c ../src/preview_core.c ../src/fs.c)
+add_executable(dfm-preview-tests test_preview_core.c ../src/preview_core.c ../src/fs.c ../src/path.c)
 target_include_directories(dfm-preview-tests PRIVATE ../src)
 target_compile_definitions(dfm-preview-tests PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-preview-tests PRIVATE /W4 /WX /utf-8)

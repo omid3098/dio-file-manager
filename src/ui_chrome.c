@@ -843,7 +843,9 @@ typedef struct {
     int menu_seg;
     cui_id menu_anchor, prev_focus;
     float hover;
-    char buf[1024];
+    /* CUI clips at a UTF-8 boundary. Keep one extra code point so a clipped paste
+     * still exceeds FS_PATH_MAX and cannot submit an existing prefix. */
+    char buf[FS_PATH_MAX + 4];
 } path_bar_state;
 
 static DFM_NOINLINE cui_id pb_item_id(cui_ctx *ui, int k, const char *what) {
@@ -879,14 +881,13 @@ static DFM_NOINLINE void pb_end(cui_ctx *ui, int p, bool fv) {
 }
 
 static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, int count,
-                                        const char *icon, float width, bool editable) {
+                                        const char *icon, float width) {
     cui_path_bar_result res = { .clicked = -1 };
     cui_id id = cui_make_id(ui, "pathbar");
     path_bar_state *st = cui_state(ui, id ^ 0x9A7B0u, sizeof *st);
     if (!st->init) { st->menu_seg = -1; st->init = true; }
     float h = cui__control_height(ui, CUI_SIZE_MD);
-    if (!editable) st->editing = false;
-    if (editable && !st->editing && !ui->edit && !ui->edit_prev && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_L)) {
+    if (!st->editing && !ui->edit && !ui->edit_prev && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_L)) {
         ui->kpressed[CUI_KEY_L] = 0;
         snprintf(st->buf, sizeof st->buf, "%s", A.path);
         st->editing = st->start_edit = true;
@@ -920,7 +921,7 @@ static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, in
         }
     }
     enum { PB_GAP = 2, PB_PAD = 8 };
-    float fs = cui__fs(ui, ui->theme.text_body), sep_w = editable ? 20.0f : 18.0f, more_w = 30.0f;
+    float fs = cui__fs(ui, ui->theme.text_body), sep_w = 20.0f, more_w = 30.0f;
     float pad_l = icon ? 10.0f : 4.0f, pad_r = 4.0f;
     float avail = cui__has_prev_rect(ui, id) ? cui__prev_rect(ui, id).w - pad_l - pad_r - 2 - (icon ? 22.0f : 0.0f) : 1e9f;
     float seg_w[32];
@@ -948,11 +949,11 @@ static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, in
     bn->pad[3] = pad_l; bn->pad[1] = pad_r;
     bn->radius = CUI_CORNERS(CUI__R_CONTROL(ui, h));
     bn->bg = CUI_C(ui, SURFACE);
-    bn->border = 1; bn->border_color = cui__quiet_edge(ui, editable ? st->hover : 0);
+    bn->border = 1; bn->border_color = cui__quiet_edge(ui, st->hover);
     bn->flags |= CUI_NF_CLIP;
     cui__mark_interactive(ui, bar, 0);
-    if (br.hovered && editable) cui__set_cursor(ui, CUI_CURSOR_TEXT);
-    bool start = editable && br.clicked;
+    if (br.hovered) cui__set_cursor(ui, CUI_CURSOR_TEXT);
+    bool start = br.clicked;
     cui__open(ui, bar);
     if (icon) { cui__icon_node(ui, icon, 16, CUI_C(ui, TEXT_SECONDARY)); cui__leaf(ui, 0, CUI_PX(4), CUI_PX(1)); }
 
@@ -968,34 +969,25 @@ static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, in
         int k = items[i];
         if (i > 0) {
             int parent = items[i - 1] >= 0 ? items[i - 1] : hide_to - 1;
-            if (editable) {
-                cui_id sep_id = pb_item_id(ui, parent, "sep");
-                bool showing = mp && mp->open && st->menu_seg == parent;
-                if (showing) menu_shown = true;
-                cui_interact r; float hv = 0;
-                int p = pb_pill(ui, sep_id, ph, &r, &hv);
-                ui->nodes[p].w = CUI_PX(sep_w); ui->nodes[p].flags |= CUI_NF_KEEP_W;
-                if (showing) ui->nodes[p].bg = CUI_C(ui, ACTIVE);
-                cui__icon_node(ui, showing ? CUI_ICON_CHEVRON_DOWN : CUI_ICON_CHEVRON_RIGHT, 14,
-                               cui_mix(CUI_C(ui, TEXT_MUTED), CUI_C(ui, FOREGROUND), showing ? 1.0f : hv));
-                pb_end(ui, p, r.focus_visible);
-                if (r.clicked) {
-                    if (showing) cui__popup_set(ui, menu_pid, false);
-                    else {
-                        st->menu_seg = parent; st->menu_anchor = sep_id;
-                        cui__popup_set(ui, menu_pid, true);
-                        mp = cui__popup_get(ui, menu_pid, false);
-                        if (mp) mp->at_mouse = false;
-                        menu_shown = true;
-                    }
+            cui_id sep_id = pb_item_id(ui, parent, "sep");
+            bool showing = mp && mp->open && st->menu_seg == parent;
+            if (showing) menu_shown = true;
+            cui_interact r; float hv = 0;
+            int p = pb_pill(ui, sep_id, ph, &r, &hv);
+            ui->nodes[p].w = CUI_PX(sep_w); ui->nodes[p].flags |= CUI_NF_KEEP_W;
+            if (showing) ui->nodes[p].bg = CUI_C(ui, ACTIVE);
+            cui__icon_node(ui, showing ? CUI_ICON_CHEVRON_DOWN : CUI_ICON_CHEVRON_RIGHT, 14,
+                           cui_mix(CUI_C(ui, TEXT_MUTED), CUI_C(ui, FOREGROUND), showing ? 1.0f : hv));
+            pb_end(ui, p, r.focus_visible);
+            if (r.clicked) {
+                if (showing) cui__popup_set(ui, menu_pid, false);
+                else {
+                    st->menu_seg = parent; st->menu_anchor = sep_id;
+                    cui__popup_set(ui, menu_pid, true);
+                    mp = cui__popup_get(ui, menu_pid, false);
+                    if (mp) mp->at_mouse = false;
+                    menu_shown = true;
                 }
-            } else {
-                int box = cui__node_new(ui, 0);
-                ui->nodes[box].w = CUI_PX(sep_w); ui->nodes[box].dir = CUI_ROW;
-                ui->nodes[box].justify = CUI_JUSTIFY_CENTER; ui->nodes[box].flags |= CUI_NF_KEEP_W;
-                cui__open(ui, box);
-                cui__icon_node(ui, CUI_ICON_CHEVRON_RIGHT, 14, CUI_C(ui, TEXT_MUTED));
-                cui__close(ui);
             }
         }
         cui_interact r; float hv = 0;
@@ -1023,7 +1015,7 @@ static cui_path_bar_result dfm_path_bar(cui_ctx *ui, const char *const *segs, in
         pb_end(ui, p, r.focus_visible);
         if (r.clicked) {
             if (!last) res.clicked = k;
-            else if (editable) start = true;
+            else start = true;
         }
     }
     cui__close(ui);
@@ -1088,25 +1080,28 @@ void ui_content_header(void) {
         } else {
         const char *segs[32];
         for (int i = 0; i < n; i++) segs[i] = seg_label[i];
-        cui_path_bar_result pr = dfm_path_bar(ui, segs, n, home_first ? CUI_ICON_HOUSE : NULL, hp.path_w, A.loc == LOC_FOLDER);
+        cui_path_bar_result pr = dfm_path_bar(ui, segs, n, home_first ? CUI_ICON_HOUSE : NULL, hp.path_w);
         if (n >= 2) dfm_menu.path_sep = cui_get_rect(ui, pb_item_id(ui, n - 2, "sep"));
         cui_rect bar = cui_last_rect(ui);   /* CUI reports the bar's full width, also the part its row cuts off */
         if (bar.w > hp.path_w) bar.w = hp.path_w;
         chrome_nodrag(bar);
-        if (A.loc == LOC_FOLDER) {
-            if (pr.clicked >= 0 && pr.clicked < n - 1) app_navigate(seg_path[pr.clicked]);
-            else if (pr.clicked == n - 1) app_reload();
-            if (pr.submitted) ui_menu_eat_activation();   /* Enter belonged to the path bar; restored focus must not activate a header button */
-            if (pr.submitted && pr.submitted[0]) {
-                enum shell_kind kind = shell_shortcut(pr.submitted);
+        if (pr.submitted) {
+            ui_menu_eat_activation();   /* Enter belonged to the path bar, not the restored focus. */
+            if (pr.submitted[0]) {
+                char folder[FS_PATH_MAX], select[FS_PATH_MAX];
+                enum shell_kind kind = A.loc == LOC_FOLDER && strlen(pr.submitted) < FS_PATH_MAX
+                    ? shell_shortcut(pr.submitted) : SHELL_NONE;
                 if (kind != SHELL_NONE) act_open_terminal(A.path, kind);
-                else if (fs_is_dir(pr.submitted)) app_navigate(pr.submitted);
+                else if (fs_resolve_input(pr.submitted, A.path, folder, select)) act_navigate_reveal(folder, select);
                 else {
-                    char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
+                    char d[DLG_TOAST_DESC_CAP];
                     dlg_path_fit(pr.submitted, d, sizeof d);
-                    ui_toast_s("That folder does not exist", d, CUI_TONE_WARNING, 0);
+                    ui_toast_s("Cannot open this path", d, CUI_TONE_WARNING, 0);
                 }
             }
+        } else if (A.loc == LOC_FOLDER) {
+            if (pr.clicked >= 0 && pr.clicked < n - 1) app_navigate(seg_path[pr.clicked]);
+            else if (pr.clicked == n - 1) app_reload();
             int seg;
             if (path_bar_menu_begin(ui, &seg)) {
                 static char names[24][128];

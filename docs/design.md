@@ -296,10 +296,15 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
 - History is Explorer's: every folder change (double click, sidebar, path bar, typed path, Alt+Up) is one step; the
   same folder again, in any letter case, is none; a new step after Back drops Forward; the first folder of a window
   has no Back.
-- In a folder, Ctrl+L accepts a path or a shell shortcut. `cmd` opens Command Prompt and `pws`, `pwsh` or `powershell`
-  opens PowerShell 7 when installed, falling back to Windows PowerShell. Shortcuts ignore case and surrounding
-  whitespace, start in the open folder and leave the view and history unchanged.
-- Ctrl+F searches below the current folder; typing a letter in the view
+- Ctrl+L or a click on the current breadcrumb or empty bar edits the path. The field starts empty in
+  Recent, Starred, Trash, Just Made and Other Locations. Enter accepts Windows variables such as
+  `%Temp%`, quoted paths, forward slashes and `shell:Downloads`. Relative paths such as `..` start at the
+  displayed folder and require one. A file path opens its parent and selects the file without launching it.
+  Search, Rename and New Folder always take percent signs literally.
+- In a folder, the path bar checks for shell shortcuts before expanding variables. `cmd` opens Command Prompt
+  and `pws`, `pwsh` or `powershell` opens PowerShell 7 when installed, falling back to Windows PowerShell.
+  Shortcuts ignore case and surrounding whitespace, start in the open folder and leave the view and history unchanged.
+- Ctrl+F searches below the current folder. Typing a letter in the view
   starts the search as well (only while the file view has the keyboard: not in the path field, the
   rename or new-folder popover, the search field or an open menu); Esc ends it and returns to the folder.
   Opening search again restores keyboard focus to its field, including after visiting special places.
