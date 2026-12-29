@@ -1009,7 +1009,7 @@ def inside():
         if keyboard_menu:
             for key in (32, 13):
                 a.rclick(*a.cell_xy(0))
-                for _ in range(3):
+                for _ in range(len(a.state()['cascades'][-1]['rows']) + 1):
                     level = a.state()['cascades'][-1]
                     i = level['highlight']
                     if i >= 0 and level['rows'][i]['label'] == 'Delete Permanently':

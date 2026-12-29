@@ -1,6 +1,6 @@
 # Dio File Manager
 
-Dio File Manager is a native Windows file manager in C, built with CMake and MSVC x64 on upstream `yappologistic/CUI`, and ships as a single packed executable under a 299,999-byte working budget with full Persian right-to-left text editing.
+Dio File Manager is a native Windows file manager in C, built with CMake and MSVC x64 on upstream `yappologistic/CUI`, and ships as a single packed executable under a 349,999-byte working budget with full Persian right-to-left text editing.
 Every build, script, and check runs without opening visible console or desktop windows.
 
 ## CUI freshness
@@ -23,7 +23,7 @@ Every build, script, and check runs without opening visible console or desktop w
 ## Executable size budget
 
 - Weigh the packed byte cost in every feature design.
-  Use the working budget `MAX_BYTES=299999` in `CMakeLists.txt`, enforced by `cmake/size_check.cmake`.
+  Use the working budget `MAX_BYTES=349999` in `CMakeLists.txt`, enforced by `cmake/size_check.cmake`.
   Try smaller implementations first. Reuse existing Win32 and CUI primitives, keep `/Gw` so unused data can be stripped,
   and use `tools/subset_lucide.py` when adding icons.
   Keep the packed build and its size check in use. Never raise `MAX_BYTES`, bypass `cmake/pack_exe.cmake`,

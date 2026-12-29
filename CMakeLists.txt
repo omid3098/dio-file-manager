@@ -63,6 +63,9 @@ function(dfm_cui_scroll_source name guard)
     message(FATAL_ERROR "Expected exactly one CUI scroll-blit guard in ${src}")
   endif()
   string(REPLACE "${guard}" "false && ${guard}" small "${code}")
+  if(name STREQUAL "cui_layout")
+    string(REPLACE "CUI_NF_SCROLL_Y | CUI_HIT_SWIPE" "CUI_NF_SCROLL_Y | (unsigned)CUI_HIT_SWIPE" small "${small}")
+  endif()
   if(EXISTS "${dst}")
     file(READ "${dst}" existing)
   endif()
@@ -100,11 +103,11 @@ add_dependencies(dio-file-manager-raw dfm-version)
 target_include_directories(dio-file-manager-raw PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # The file views use the pinned CUI internals for their row layout, popup input and sidebar hit strip.
 # The internal context layout must match the text-shaping build of CUI.
-set_source_files_properties(src/ui_ctxmenu.c src/ui_chrome.c src/ui_list.c src/ui_update.c src/ui_dialog.c src/ui_motion.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
+set_source_files_properties(src/ui_ctxmenu.c src/ui_preview.c src/ui_chrome.c src/ui_list.c src/ui_update.c src/ui_dialog.c src/ui_motion.c PROPERTIES INCLUDE_DIRECTORIES ${cui_SOURCE_DIR}/src
   COMPILE_DEFINITIONS CUI_TEXT_SHAPING)
 target_compile_definitions(dio-file-manager-raw PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(dio-file-manager-raw PRIVATE cui::cui shell32 ole32 oleaut32 uuid shlwapi propsys advapi32 comctl32 dwmapi setupapi cfgmgr32 winhttp bcrypt)
-# Whole-program optimization keeps the app and CUI inside the sub-300 KB budget for both Release and MinSizeRel.
+# Whole-program optimization keeps the app and CUI inside the sub-350 KB budget for both Release and MinSizeRel.
 set(DFM_SHIP "$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>")
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 set_property(TARGET dio-file-manager-raw cui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
@@ -114,6 +117,11 @@ set_property(SOURCE src/main.c src/ui_motion.c APPEND PROPERTY COMPILE_OPTIONS $
 target_compile_options(cui PRIVATE /Gw /Gy /GF /Zc:inline $<${DFM_SHIP}:/Ob0> $<${DFM_SHIP}:/Oi> $<${DFM_SHIP}:/Zi>)
 
 if(MSVC)
+  # Include the guarded internal header before CUI's own quoted includes.
+  target_include_directories(cui PRIVATE "${cui_SOURCE_DIR}/src")
+  target_compile_options(cui PRIVATE "$<$<COMPILE_LANGUAGE:C>:/FI${CMAKE_CURRENT_SOURCE_DIR}/src/dfm_cui_internal.h>")
+  # Only upstream textedit's local IME buffer capacity shadows a parameter.
+  set_property(SOURCE "${cui_SOURCE_DIR}/src/cui_textedit.c" TARGET_DIRECTORY cui APPEND PROPERTY COMPILE_OPTIONS /wd4457)
   # MSBuild already runs the small test projects in parallel. Only split the two large projects.
   set_property(TARGET cui dio-file-manager-raw APPEND PROPERTY COMPILE_OPTIONS /FS)
   set(_dfm_msvc_mp_default "4")
@@ -150,7 +158,7 @@ endif()
 
 set(DFM_STAGE_EXE "${DFM_PACKED_EXE}.stage")
 
-# Pack Release and MinSizeRel executables with explicit dependencies and enforce the sub-300 KB budget.
+# Pack Release and MinSizeRel executables with explicit dependencies and enforce the sub-350 KB budget.
 add_custom_command(
   OUTPUT "${DFM_PACKED_EXE}"
   COMMAND ${CMAKE_COMMAND} -DCONFIG=$<CONFIG> -DPYTHON=${Python3_EXECUTABLE}
@@ -161,7 +169,7 @@ add_custom_command(
           -DSTUB=$<TARGET_FILE:dfm-stub>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/pack_exe.cmake
   COMMAND ${CMAKE_COMMAND} -DEXE=${DFM_STAGE_EXE} -DCONFIG=$<CONFIG>
-          -DMAX_BYTES=299999 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
+          -DMAX_BYTES=349999 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/size_check.cmake
   COMMAND ${CMAKE_COMMAND} -E rename ${DFM_STAGE_EXE} ${DFM_PACKED_EXE}
   DEPENDS dio-file-manager-raw dfm-stub
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_pe.py"

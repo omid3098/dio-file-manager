@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
-#include "cui_internal.h"
+#include "dfm_cui_internal.h"
 
 enum { C_NAME, C_LOC, C_SIZE, C_TIME, C_TYPE, C_STAR };
 enum { DETAILS_ROW_H = 36 };
@@ -117,6 +117,11 @@ typedef struct {
     float press_x, start_w;
     int cursor, anchor;
 } dfm_grid_state;
+
+float ui_list_column_width(int column) {
+    dfm_grid_state *st = cui_state(A.ui, cui_make_id(A.ui, ui_list_id()), sizeof *st);
+    return st->widths[column];
+}
 
 typedef struct {
     cui_id id, sid;
@@ -264,7 +269,7 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
             st->cursor = c;
             reveal = true;
         }
-        if (cui_key_pressed(ui, CUI_KEY_SPACE) && st->cursor >= 0) {
+        if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_SPACE) && st->cursor >= 0) {
             A.sel[st->cursor] = !A.sel[st->cursor];
             st->anchor = st->cursor;
             app_count_selection();
@@ -460,7 +465,8 @@ void ui_list_view(void) {
     if (A.loc == LOC_FRESH && fresh_width != A.content_w) {
         /* Keep manual divider changes until the pane itself changes size. */
         fresh_width = A.content_w;
-        float *widths = cui_state(ui, cui_make_id(ui, id), cs.n * sizeof *widths);
+        dfm_grid_state *state = cui_state(ui, cui_make_id(ui, id), sizeof *state);
+        float *widths = state->widths;
         for (int c = 0; c < cs.n; c++) widths[c] = cs.cols[c].width;
     }
     int cur = 0;

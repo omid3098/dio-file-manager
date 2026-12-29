@@ -57,13 +57,21 @@ const char *fs_ext_of(const char *name) {
 static const struct { const char *ext; uint8_t kind; } kinds[] = {
     {"png", FS_KIND_IMAGE}, {"jpg", FS_KIND_IMAGE}, {"jpeg", FS_KIND_IMAGE}, {"gif", FS_KIND_IMAGE}, {"bmp", FS_KIND_IMAGE},
     {"webp", FS_KIND_IMAGE}, {"svg", FS_KIND_IMAGE}, {"ico", FS_KIND_IMAGE}, {"tif", FS_KIND_IMAGE}, {"heic", FS_KIND_IMAGE},
-    {"mp3", FS_KIND_AUDIO}, {"wav", FS_KIND_AUDIO}, {"flac", FS_KIND_AUDIO}, {"ogg", FS_KIND_AUDIO}, {"m4a", FS_KIND_AUDIO}, {"opus", FS_KIND_AUDIO},
+    {"jfif", FS_KIND_IMAGE}, {"tiff", FS_KIND_IMAGE}, {"avif", FS_KIND_IMAGE}, {"jxl", FS_KIND_IMAGE}, {"heif", FS_KIND_IMAGE},
+    {"dng", FS_KIND_IMAGE}, {"cr2", FS_KIND_IMAGE}, {"cr3", FS_KIND_IMAGE}, {"nef", FS_KIND_IMAGE}, {"arw", FS_KIND_IMAGE},
+    {"mp3", FS_KIND_AUDIO}, {"wav", FS_KIND_AUDIO}, {"flac", FS_KIND_AUDIO}, {"ogg", FS_KIND_AUDIO}, {"m4a", FS_KIND_AUDIO},
+    {"opus", FS_KIND_AUDIO}, {"aac", FS_KIND_AUDIO}, {"wma", FS_KIND_AUDIO}, {"aiff", FS_KIND_AUDIO}, {"aif", FS_KIND_AUDIO},
     {"mp4", FS_KIND_VIDEO}, {"mkv", FS_KIND_VIDEO}, {"avi", FS_KIND_VIDEO}, {"mov", FS_KIND_VIDEO}, {"webm", FS_KIND_VIDEO},
-    {"zip", FS_KIND_ARCHIVE}, {"7z", FS_KIND_ARCHIVE}, {"rar", FS_KIND_ARCHIVE}, {"tar", FS_KIND_ARCHIVE}, {"gz", FS_KIND_ARCHIVE}, {"xz", FS_KIND_ARCHIVE},
+    {"m4v", FS_KIND_VIDEO}, {"wmv", FS_KIND_VIDEO}, {"mpeg", FS_KIND_VIDEO}, {"mpg", FS_KIND_VIDEO}, {"m2ts", FS_KIND_VIDEO},
+    {"zip", FS_KIND_ARCHIVE}, {"jar", FS_KIND_ARCHIVE}, {"apk", FS_KIND_ARCHIVE}, {"whl", FS_KIND_ARCHIVE},
+    {"7z", FS_KIND_ARCHIVE}, {"rar", FS_KIND_ARCHIVE}, {"tar", FS_KIND_ARCHIVE}, {"gz", FS_KIND_ARCHIVE}, {"xz", FS_KIND_ARCHIVE},
     {"pdf", FS_KIND_DOC}, {"doc", FS_KIND_DOC}, {"docx", FS_KIND_DOC}, {"odt", FS_KIND_DOC}, {"ppt", FS_KIND_DOC}, {"pptx", FS_KIND_DOC}, {"epub", FS_KIND_DOC},
-    {"txt", FS_KIND_TEXT}, {"md", FS_KIND_TEXT}, {"log", FS_KIND_TEXT}, {"rtf", FS_KIND_TEXT},
-    {"c", FS_KIND_CODE}, {"h", FS_KIND_CODE}, {"cpp", FS_KIND_CODE}, {"js", FS_KIND_CODE}, {"ts", FS_KIND_CODE}, {"py", FS_KIND_CODE},
-    {"json", FS_KIND_CODE}, {"html", FS_KIND_CODE}, {"css", FS_KIND_CODE}, {"rs", FS_KIND_CODE}, {"go", FS_KIND_CODE}, {"cs", FS_KIND_CODE},
+    {"txt", FS_KIND_TEXT}, {"md", FS_KIND_TEXT}, {"log", FS_KIND_TEXT}, {"rtf", FS_KIND_TEXT}, {"ini", FS_KIND_TEXT}, {"cfg", FS_KIND_TEXT},
+    {"c", FS_KIND_CODE}, {"h", FS_KIND_CODE}, {"cpp", FS_KIND_CODE}, {"hpp", FS_KIND_CODE}, {"js", FS_KIND_CODE}, {"ts", FS_KIND_CODE},
+    {"jsx", FS_KIND_CODE}, {"tsx", FS_KIND_CODE}, {"py", FS_KIND_CODE}, {"json", FS_KIND_CODE}, {"html", FS_KIND_CODE}, {"css", FS_KIND_CODE},
+    {"rs", FS_KIND_CODE}, {"go", FS_KIND_CODE}, {"cs", FS_KIND_CODE}, {"yaml", FS_KIND_CODE}, {"yml", FS_KIND_CODE}, {"toml", FS_KIND_CODE},
+    {"xml", FS_KIND_CODE}, {"sh", FS_KIND_CODE}, {"sql", FS_KIND_CODE}, {"java", FS_KIND_CODE}, {"kt", FS_KIND_CODE}, {"swift", FS_KIND_CODE},
+    {"php", FS_KIND_CODE}, {"rb", FS_KIND_CODE}, {"lua", FS_KIND_CODE}, {"cmake", FS_KIND_CODE},
     {"xls", FS_KIND_SHEET}, {"xlsx", FS_KIND_SHEET}, {"csv", FS_KIND_SHEET}, {"ods", FS_KIND_SHEET},
     {"exe", FS_KIND_EXEC}, {"msi", FS_KIND_EXEC}, {"bat", FS_KIND_EXEC}, {"cmd", FS_KIND_EXEC}, {"ps1", FS_KIND_EXEC},
 };
@@ -275,7 +283,7 @@ static bool incoming_name(const wchar_t *w, wchar_t *final, size_t cap) {
 }
 
 static bool add_entry(fs_list *l, const WIN32_FIND_DATAW *f) {
-    char name[1024];
+    char name[FS_NAME_BYTES];
     wchar_t final[300];
     uint32_t flags = 0;
     if (!(f->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && incoming_name(f->cFileName, final, 300) && fs_w_to_u8(final, name, sizeof name))

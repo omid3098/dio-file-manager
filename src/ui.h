@@ -115,6 +115,7 @@ void app_count_selection(void);
 void app_watch_resume(void);   /* watch the open folder again (a refused eject closed the watch) and list it once */
 void app_reload_quiet(void);   /* relist the folder, keeping selection and scroll; used while a copy writes into it */
 void app_reload_after_job(void);   /* a copy or move ended: the open folder is listed again quietly, once the running listing is done */
+bool app_reload_pending(void);
 void app_set_view(int view);
 void app_set_zoom(int stop);                /* jump to a stop (no glide) */
 void app_set_slider_zoom(float v, bool dragging);
@@ -253,7 +254,7 @@ enum ctx_act {
     CTX_CUT, CTX_COPY, CTX_RENAME, CTX_TRASH,
     CTX_REMOVE_RECENT, CTX_STAR, CTX_ADD_SIDEBAR, CTX_COPY_PATH, CTX_PROPS,
     CTX_SELECT_ALL, CTX_NEW_FOLDER, CTX_PASTE, CTX_TERMINAL, CTX_FRESH_TRASH,
-    CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY
+    CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY, CTX_PREVIEW
 };
 enum ctx_act views_trash_menu(bool ctx_item, bool *keyboard);
 void views_frame(void);
@@ -354,11 +355,29 @@ int ui_thumb_px(float icon);
 void ui_thumb_begin(void);
 bool ui_thumb_lookup(const char *path, uint64_t mtime, int px, ui_thumb *out);
 void ui_thumb_end(void);
+bool ui_warm_thumb(const char *path, uint64_t stamp, ui_art *out);
 void ui_file_icons_set_notify(void (*notify)(void *ctx), void *ctx);
 void ui_file_icons_invalidate(void);
 void ui_file_icons_shutdown(void);
+void ui_preview_icon(int vis_index, ui_art *out);
 ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out);
 void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha);
+
+/* Lightweight preview occupies the whole client area. */
+bool preview_open(void);
+bool preview_image(void);
+void preview_show(void);
+void preview_close(void);
+void preview_rebind(void);
+void preview_keys(int delete_mods);
+void preview_background(bool begin);
+void preview_view(void);
+void preview_snapshot(FILE *f);
+void preview_frame_log(FILE *f, cui_app *app);
+void json_text(FILE *f, const char *s);
+void act_preview_delete(bool forever);
+void act_undo(void);
+void theme_mono(cui_ctx *ui);
 
 /* ui_compare.c: Blink Compare, two selected pictures over each other */
 bool cmp_open(void);
@@ -454,6 +473,7 @@ void ui_toast_snapshot(FILE *f);         /* test state: "toast_rect" (all toasts
 const char *ui_pill_text(void);             /* test state: the pill's text of the last frame */
 
 /* ui_sizes.c: folder sizes (engine: foldersize.c) */
+bool sizes_preview_folder(const char *path);
 void sizes_forget(void);                                      /* the listing was dropped: the next one is asked about again */
 void sizes_frame(void);                                      /* once per frame: ask for the shown folders, one re-sort when all are in */
 void sizes_fill(void);                                        /* before a size sort: the known folder sizes into the entries */
@@ -475,7 +495,7 @@ void ui_tree_snapshot(FILE *f);
 
 /* ui_grid.c, ui_list.c */
 void ui_grid_view(void);
-#define UI_NAME_BYTES 1028   /* a file name is at most 1023 bytes (fs.c add_entry); a label line adds an ellipsis and the end 0 */
+#define UI_NAME_BYTES (FS_NAME_BYTES + 4)   /* room for an ellipsis */
 void ui_fit_name(const char *name, float maxw, float size, char out[UI_NAME_BYTES]);   /* a name cut in the middle to one line of maxw points */
 int ui_grid_label_lines(int idx, char out[][UI_NAME_BYTES]);   /* the lines of an item's grid label as they are drawn (test probe) */
 void ui_column_view(void);

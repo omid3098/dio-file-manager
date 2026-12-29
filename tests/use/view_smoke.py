@@ -201,24 +201,56 @@ def inside():
             time.sleep(.4)
 
 
-    def icons(a):
-        """File-type icons in Details and List keep 3:1 contrast against their row, in this check's theme."""
-        from PIL import Image
+    def icons(a, windows=False):
+        """Check Dio contrast and compare installed icons with independent Shell pixels."""
+        from PIL import Image, ImageChops
+        from app_icons_smoke import shell_icon
+        assert bool(a.state()['file_icons']) == windows
+        references = {}
+        if windows:
+            import ctypes
+            ole = ctypes.WinDLL('ole32')
+            assert ole.CoInitializeEx(None, 2) >= 0
+            try:
+                # Windows returns the same generic document for unassociated
+                # extensions. Dio draws those itself in either mode.
+                unknown = WORK/'tmp'/'unknown.dfmnoassoc'
+                unknown.touch()
+                generic = shell_icon(unknown, 16).tobytes()
+                for name in ICON_FILES:
+                    icon = shell_icon(WORK/'icons'/name, 16)
+                    if icon.tobytes() != generic:
+                        references[name] = icon
+            finally:
+                ole.CoUninitialize()
+            assert references
+            a.until('No Shell icon wakeup', lambda: a.state()['icon_wakes'] > 0)
         kinds = len(ICON_FILES)
         for stop in (0, 1):
             s = set_stop(a, stop)
             assert s['count'] == kinds + 1, s['names']
-            picture(a, f'{a.theme}-icons-{NAMES[stop]}')
-            image = Image.open(str(a.base) + '.png')
-            image.load()
+            mode = 'windows' if windows else 'drawn'
+            picture(a, f'{a.theme}-{mode}-icons-{NAMES[stop]}')
+            with Image.open(str(a.base) + '.png') as capture:
+                image = capture.convert('RGB')
             for i, name in enumerate(s['names']):
                 cx, cy = cell_xy(a, i)
                 x0 = int(cx - 48) if stop == 1 else int(s['row'][0] + ICON_DX)
                 box = (x0, int(cy - 8), x0 + 16, int(cy + 8))
-                bg = image.convert('RGB').getpixel((box[0] - 3, int(cy)))
+                bg = image.getpixel((box[0] - 3, int(cy)))
                 best, strong = icon_contrast(image, box, bg)
-                print(json.dumps({'icon': name, 'view': NAMES[stop], 'theme': a.theme, 'best': round(best, 2), 'pixels_3to1': strong}), flush=True)
+                print(json.dumps({'icon': name, 'view': NAMES[stop], 'theme': a.theme, 'file_icons': int(windows),
+                                  'shell': name in references, 'best': round(best, 2), 'pixels_3to1': strong}), flush=True)
                 need = 60 if stop == 1 else 15   # the old pale List outline reached 3:1 on only 9 to 10 pixels
+                if name in references:
+                    # Measure the installed icon over this exact row, including
+                    # translucent pixels. Allow rounding in the alpha blend.
+                    ref = Image.alpha_composite(Image.new('RGBA', (16, 16), bg), references[name]).convert('RGB')
+                    diff = ImageChops.difference(image.crop(box), ref)
+                    assert max(hi for lo, hi in diff.getextrema()) <= 2, (name, diff.getextrema())
+                    _, available = icon_contrast(ref, (0, 0, 16, 16), bg)
+                    assert strong >= min(need, available), (name, strong, available)
+                    continue
                 assert best >= 3.0 and strong >= need, f'{name} icon in {NAMES[stop]} ({a.theme}): best {best:.2f}:1, {strong} pixels reach 3:1'
             image.close()
 
@@ -371,8 +403,21 @@ def inside():
     check('4-column-order-scroll', WORK/'views', columns)
     check('5-special-search', WORK/'views', special)
     check('7-popup-tooltips', WORK/'views', popup_tooltips, theme='dark')
-    check('8-icon-contrast-dark', WORK/'icons', icons, theme='dark')
-    check('8-icon-contrast-light', WORK/'icons', icons, theme='light')
+    # Keep both the default Shell mode and the fixed Dio palette under test.
+    prefs = WORK/'appdata'/'dio-file-manager'/'view.txt'
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    previous = prefs.read_bytes() if prefs.exists() else None
+    try:
+        for enabled in (1, 0):
+            prefs.write_text(f'view-v2 3.000 3.000 240\nsort 0 0\nfile-icons {enabled}\n', encoding='utf-8')
+            for theme in ('dark', 'light'):
+                label = 'windows' if enabled else 'contrast'
+                check(f'8-icon-{label}-{theme}', WORK/'icons', lambda a: icons(a, bool(enabled)), theme=theme)
+    finally:
+        if previous is None:
+            prefs.unlink(missing_ok=True)
+        else:
+            prefs.write_bytes(previous)
     for stop in range(6):
         check('6-performance-'+NAMES[stop], WORK/'big', lambda a, stop=stop: performance(a,stop))
     (WORK/'view-results.json').write_text(json.dumps(results,indent=2),encoding='utf-8')

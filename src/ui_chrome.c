@@ -4,7 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <cui_internal.h>
+#include "dfm_cui_internal.h"
 #include "ui.h"
 #include "ui_motion.h"
 #include "fresh.h"
@@ -500,6 +500,7 @@ void ui_sidebar_places(void) {
                         cui_canvas_result icon = cui_canvas(ui, "ejecticon", CUI_FILL, CUI_FILL, paint_eject, NULL, 0);
                         if ((clicked || icon.clicked) && !eject.thread) {
                             snprintf(eject.root, sizeof eject.root, "%s", A.drives[i].root);
+                            preview_close();
                             if (A.loc == LOC_FOLDER && !_strnicmp(A.path, eject.root, 3)) watch_close(true);   /* the open folder's watch must not hold the drive */
                             eject.thread = CreateThread(NULL, 0, eject_proc, NULL, 0, NULL);
                             if (!eject.thread) ui_toast_s("Could not eject drive", NULL, CUI_TONE_DANGER, 0);
@@ -1085,7 +1086,7 @@ void ui_content_header(void) {
         }
         if (!hp.bottom) view_options_menu(CUI_PLACE_BOTTOM_END);
         if (hp.menu_here) main_menu(&hp);
-        chrome_window_buttons();
+        if (!preview_open()) chrome_window_buttons();
     }
 }
 
@@ -1444,7 +1445,7 @@ void ui_loading_shapes(float alpha) {
 }
 
 static char pill_buf[400];
-const char *ui_pill_text(void) { return pill_buf; }
+const char *ui_pill_text(void) { return preview_open() ? "" : pill_buf; }
 
 /* ---- the notice and the selection label never meet ----
  * CUI keeps its toasts in the window's bottom-right corner, 16 px from the edges, and the status pill sits in the same corner.
@@ -1470,8 +1471,12 @@ static float toast_stack_h(void) {
     return h;
 }
 
+static void measure_toasts(void);
+
 /* For the checks: where the toasts really are (x, y, w, h of all of them; zeros with none) and where the pill is. */
 void ui_toast_snapshot(FILE *f) {
+    measure_toasts();
+    if (preview_open()) memset(pill_r, 0, sizeof pill_r);
     fprintf(f, ",\"toast_rect\":[%.1f,%.1f,%.1f,%.1f],\"pill_rect\":[%.1f,%.1f,%.1f,%.1f],\"vw\":%.1f,\"vh\":%.1f",
             toast_r[0], toast_r[1], toast_r[2], toast_r[3], pill_r[0], pill_r[1], pill_r[2], pill_r[3], A.ui->vw, A.ui->vh);
 }
@@ -1481,11 +1486,8 @@ static void measure_toasts(void) {
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     bool any = false;
     float W = ui->vw - 32 < 360.0f ? ui->vw - 32 : 360.0f;
-    int vis = 0;
-    for (int i = 0; i < ui->toast_count; i++) if (!ui->toasts[i].dismissed) vis++;
-    float front_h = ui->toast_count ? ui->toasts[ui->toast_count - 1].height : 0;
-    float H = front_h + 10.0f * (float)(vis > 3 ? 2 : (vis > 0 ? vis - 1 : 0));   /* CUI's collapsed stack */
-    float top = ui->vh - TOAST_MARGIN - H;
+    /* CUI positions each toast relative to the bottom of the stack. */
+    float top = ui->vh - TOAST_MARGIN;
     for (int i = 0; i < ui->toast_count; i++) {
         float y = top + ui->toasts[i].y.x, h = ui->toasts[i].height, x = ui->vw - W - TOAST_MARGIN;
         any = true;
@@ -1552,7 +1554,6 @@ void ui_status_pill(void) {
         snprintf(buf, sizeof buf, "Loading\xE2\x80\xA6");
     }
     snprintf(pill_buf, sizeof pill_buf, "%s", buf);
-    measure_toasts();
     /* The pill rests PILL_PAD above the content's bottom edge, which is the window's, or the bottom bar's top line when narrow. */
     float below = app_is_narrow() ? BAR_H : 0.0f, stack = toast_stack_h();
     float want = stack > 0 ? TOAST_MARGIN + stack + TOAST_GAP - below - PILL_PAD : 0.0f;

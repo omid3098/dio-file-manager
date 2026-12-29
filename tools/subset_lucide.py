@@ -20,6 +20,8 @@ CUI_EXTRA_ICONS = (
     'CUI_ICON_CIRCLE_ALERT',
     'CUI_ICON_CIRCLE_CHECK',
     'CUI_ICON_TRIANGLE_ALERT',
+    # Preview transport and zoom controls.
+    'CUI_ICON_PLAY', 'CUI_ICON_PAUSE', 'CUI_ICON_VOLUME_2', 'CUI_ICON_VOLUME_X', 'CUI_ICON_MINUS',
 )
 # Icons drawn at >= 24 px or as 16 px file-type glyphs keep tighter curve precision.
 LARGE_ICONS = {

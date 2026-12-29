@@ -18,6 +18,15 @@ static bool sizes_on(void) {
 
 static bool wanted(void) { return sizes_on() && ((A.zoom != Z_LIST && A.view != VIEW_GRID) || A.sort_key == FS_SORT_SIZE || ui_tree_shown()); }
 
+/* Outside a size-aware listing Preview owns just this one measurement. */
+bool sizes_preview_folder(const char *path) {
+    char parent[FS_PATH_MAX];
+    if (wanted() || !fsz_eligible(path) || !fs_parent(path, parent, sizeof parent)) return false;
+    fsz_view(parent, true);
+    fsz_want(path);
+    return true;
+}
+
 static void join(const char *name, char *out, size_t cap) {
     size_t n = strlen(A.path);
     snprintf(out, cap, "%s%s%s", A.path, n && A.path[n - 1] == '\\' ? "" : "\\", name);

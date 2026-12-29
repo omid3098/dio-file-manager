@@ -13,6 +13,7 @@
 #include <cui/cui_render.h>
 #include "ui.h"
 #include "ui_motion.h"
+#include "preview_helper.h"
 #include "growth.h"
 #include "keymatch.h"
 #include "shell.h"
@@ -30,6 +31,8 @@
 #include "update.h"
 #include "folderview.h"
 #include "views.h"
+#include "imgdec.h"
+#include <dbt.h>
 
 #define WM_DFM_SIZES (WM_APP + 7)   /* the folder-size engine has results: draw a frame */
 #define WM_DFM_WATCH (WM_APP + 8)   /* the folder watch settled a change: draw a frame, which lists the folder again */
@@ -183,6 +186,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         stop_size_move_timer(h);
         break;
     case WM_SIZE:
+        preview_minimize(w == SIZE_MINIMIZED);
         if (A.ui) ui_crash_note(CR_RESIZE, LOWORD(l), HIWORD(l));
         sync_after = w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l);
         if (!sync_after) {
@@ -192,6 +196,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         break;
     case WM_TIMER:
+        if (w == WM_DFM_DECODER) { preview_timeout(); return 0; }
         if (w == TIMER_SIZEMOVE) {
             if (size_move_timer) update_size_move_timer(h, true);
             return 0;
@@ -208,7 +213,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APP_ICON_READY:
         if (test_mode) test_icon_wakes++;
         /* fall through */
-    case WM_DFM_SIZES: case WM_DFM_WATCH: case WM_DFM_SHELLMENU:
+    case WM_DFM_DECODER: case WM_DFM_PREVIEW: case WM_DFM_SIZES: case WM_DFM_WATCH: case WM_DFM_SHELLMENU:
         request_window_redraw(h);
         return 0;
     }
@@ -233,6 +238,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (assoc_notify) { SHChangeNotifyDeregister(assoc_notify); assoc_notify = 0; }
         RemovePropW(h, file_icons_message_name);
     }
+    if (m == WM_DEVICECHANGE && w == DBT_DEVICEQUERYREMOVE) preview_close();
     if (m == WM_DEVICECHANGE && watch_device_event(w, l)) return TRUE;   /* Windows asks to remove the drive: the watch lets go of the folder first */
     if (m == WM_DFM_DRAG) { dnd_run(); return 0; }
     if (m == WM_DFM_TERMINAL) { act_terminal_failed((void *)l); return 0; }
@@ -296,7 +302,7 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (in_size_move) update_size_move_timer(h, false);
     }
     /* Preserve Ctrl at event time, even if it is released before the next frame. */
-    if (m == WM_MOUSEWHEEL && (LOWORD(w) & MK_CONTROL) && A.ui) {
+    if (m == WM_MOUSEWHEEL && ((LOWORD(w) & MK_CONTROL) || (preview_open() && !act_modal_open() && preview_image())) && A.ui) {
         zoom_wheel += (float)(short)HIWORD(w) / WHEEL_DELTA;
         cui_request_redraw(A.ui);
         return 0;
@@ -512,7 +518,7 @@ const char *app_loc_key(void) {
 static void load_entry(const char *entry) {
     bool navigating = entry && (entry[0] == '@' ? A.loc != entry[1] - '0' :
                                 A.loc != LOC_FOLDER || strcmp(A.path, entry) != 0);
-    if (navigating) ui_zoom_leave();
+    if (navigating) { preview_close(); ui_zoom_leave(); }
     cmp_close();   /* every way to another listing (a folder, Back, Forward, a place) ends the comparison */
     ui_band_cancel();
     quiet_cleanup();
@@ -603,6 +609,7 @@ void app_reload(void) {
 /* ---- a quiet reload: the folder shows new files while a copy runs, and the selection and scroll stay ---- */
 
 static fs_list *next_list;
+bool app_reload_pending(void) { return watch_wanted || next_list != NULL; }
 static unsigned long long swap_tick;   /* checks: when the last quiet listing replaced the old one */
 
 static void quiet_cleanup(void) { if (next_list) { fs_list_release(next_list); next_list = NULL; } }
@@ -740,7 +747,7 @@ static bool field_keys;         /* a text field held the keyboard at the end of 
  * new-folder popover, the search field and an open menu keep their letters. */
 static void typed_letters(void) {
     if (!typed_n) return;
-    if (!cmp_open() && !path_key && !cui_wants_keyboard(A.ui) && !A.search_open && !act_modal_open() && !ui_popup_open_any(A.ui) && !ui_growth_open() &&
+    if (!preview_open() && !cmp_open() && !path_key && !cui_wants_keyboard(A.ui) && !A.search_open && !act_modal_open() && !ui_popup_open_any(A.ui) && !ui_growth_open() &&
         A.loc != LOC_OTHER && A.list && A.list_seen) {
         typed[typed_n] = 0;
         fs_w_to_u8(typed, A.search, (int)sizeof A.search);
@@ -765,6 +772,11 @@ static void global_keys(void) {
     A.list_keys = false;
     cui_ctx *ui = A.ui;
     if (act_modal_open() || update_installing()) { nav_n = 0; ui_zoom_keys(); return; }
+    if (preview_open()) {
+        if (nav_n) { nav_n = 0; preview_close(); }
+        else preview_keys(delete_mods);
+        return;
+    }
     mouse_nav();
     if (ui_popup_open_any(ui) || ui_growth_open()) {   /* menus own navigation, activation and typing */
         if (cui_key_pressed(ui, CUI_KEY_F5) && ui_view_options_open()) app_reload();
@@ -799,6 +811,7 @@ static void global_keys(void) {
     if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
         if (A.search_open) app_set_search_open(false); else app_clear_selection();
     }
+    if (!A.sidebar_open && cui_shortcut(ui, 0, CUI_KEY_SPACE)) { preview_show(); return; }
     if (cui_shortcut(ui, 0, CUI_KEY_ENTER) && A.cursor >= 0) app_open_vis(A.cursor);
     if (ui_tree_shown()) ui_tree_keys();
     else if (A.view == VIEW_GRID) ui_grid_keys();
@@ -958,6 +971,7 @@ static void frame(void) {
     sizes_frame();
     fsearch_frame();
     ui_zoom_tick();
+    preview_rebind();
     global_keys();
     cui_vec2 vp = cui_viewport_size(ui);
     sidebar_step(vp.x);
@@ -965,6 +979,11 @@ static void frame(void) {
     A.content_w = vp.x - A.sidebar_px;
     float strip = fsearch_strip_h();   /* the pill's strip above the results */
     A.content_h = vp.y - HEADER_H - (narrow ? BAR_H : 0.0f) - strip;
+    bool overlay = preview_open();
+    if (overlay) {
+        ui_box_begin(ui, CUI_STACK, CUI_FILL, CUI_FILL, 0);
+        preview_background(true);
+    }
     cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_BACKGROUND) {
         if (A.sidebar_docked) ui_sidebar_edge(vp.x, vp.y);   /* first: a press on the line is its, not the file view's band's */
         if (A.sidebar_px > 0.0f) {
@@ -989,14 +1008,20 @@ static void frame(void) {
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(A.content_h), .clip = true) {
                     if (cmp_open()) cmp_view(); else content_body();
                     app_count_selection();
-                    if (!cmp_open()) ui_status_pill();
-                    act_frame();
-                    views_frame();
+                    if (!cmp_open() && !overlay) ui_status_pill();
+                    if (!overlay) { act_frame(); views_frame(); }
                 }
             }
             if (narrow) ui_bottom_bar();
         }
         if (A.sidebar_docked) ui_sidebar_edge_nodrag(vp.y);
+    }
+    if (overlay) {
+        preview_background(false);
+        preview_view();
+        act_frame();
+        views_frame();
+        cui_box_end(ui);
     }
     if (narrow) {
         if (ui_motion_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
@@ -1114,7 +1139,7 @@ void app_toggle_default_fm(void) {
     else ui_toast_s("Windows Explorer is the default again", NULL, CUI_TONE_SUCCESS, 0);
 }
 
-static void json_text(FILE *f, const char *s) {
+void json_text(FILE *f, const char *s) {
     fputc('"', f);
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
@@ -1211,6 +1236,7 @@ static void test_snapshot(const char *base) {
     fsearch_chip_snapshot(f);
     fprintf(f, ",\"type_w\":%.1f", A.view == VIEW_LIST ? ui_list_column_width(3) : 0.0f);   /* the Type column of the folder list */
     cmp_snapshot(f);
+    preview_snapshot(f);
     snap_str(f, "documents", A.places[2]);
     fprintf(f, ",\"place\":%d", app_at_place(2));
     snap_str(f, "drive", A.drive_n ? A.drives[0].root : "");
@@ -1355,6 +1381,7 @@ int main(void) {
     options o;
     dfm_request rq;
     int rrc;
+    if (preview_helper_main(&rrc)) return rrc;
     if (shellmenu_helper_main(&rrc)) return rrc;
     if (resident_main(&rrc)) return rrc;                              /* the Win+E process: no window, no CUI */
     if (defaultfm_cleanup_main(&rrc)) return rrc;                     /* RunOnce after a turn-off: delete the launcher, no window */
@@ -1407,6 +1434,7 @@ int main(void) {
     crash_init(o.update_ready[0] ? CRASH_MODE_UPDATE_SUCCESSOR : o.shot[0] ? CRASH_MODE_SHOT : CRASH_MODE_GUI, test_base);
     if (o.update_ready[0]) crash_test_trigger("startup");
     test_mode = o.test_state[0] != 0;
+    if (test_mode) preview_test_mute();
     shellmenu_test_mode(test_mode);
     if (test_mode) {   /* checks never start another app on the owner's desktop; they read what would open */
         static char opened[FS_PATH_MAX + 16];
@@ -1487,6 +1515,7 @@ int main(void) {
     int frames = 0, rc = 0, ready = 0, ready_search = 0;
     bool searched = false;
     while (cui_app_frame(g_app)) {
+        if (A.frame_log && preview_open()) preview_frame_log(A.frame_log, g_app);
         window_frame(A.ui, o.test_state);
         frames++;
         if (frames == 4) { crash_test_trigger("ui"); crash_test_trigger("worker"); }
@@ -1515,6 +1544,7 @@ int main(void) {
     update_stop();
     defaultfm_quiesce();
     growth_stop();
+    preview_close();
     fsz_stop();
     dnd_shutdown();
     act_shutdown();

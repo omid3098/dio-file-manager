@@ -1,6 +1,6 @@
 #undef NDEBUG
 #include <assert.h>
-#include <cui_internal.h>
+#include "dfm_cui_internal.h"
 #include "ui_motion.h"
 
 static void settled(ui_motion_sample s) {

@@ -77,7 +77,8 @@ def set_test_temp():
 
 class App:
     def __init__(self, name, path, view='grid', theme='light', extra=()):
-        subprocess.run([sys.executable, r'C:\Users\Omid\.agents\tools\gaming.py', 'check'],
+        guard = Path.home() / '.dio-kit/personal/tools/gaming.py'
+        subprocess.run([sys.executable, str(guard if guard.exists() else Path.home() / '.agents/tools/gaming.py'), 'check'],
                        check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         self.started = time.monotonic()
         self.name, self.folder, self.view = name, path, view

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define FS_PATH_MAX 1040
+#define FS_NAME_BYTES 1024   /* UTF-8 display name including the terminator */
 #define FS_WPATH_MAX (FS_PATH_MAX + 16)   /* a wide buffer for a path of FS_PATH_MAX: room for the extended prefix (fs_u8_to_w_long) */
 
 /* False on truncation. Callers that need a file identity must use only a complete path. */

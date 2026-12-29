@@ -1,6 +1,6 @@
 #include <windows.h>
 #include <limits.h>
-#include <cui_internal.h>
+#include "dfm_cui_internal.h"
 #include "ui_motion.h"
 
 ui_motion_sample ui_motion_step(ui_motion *m, uint64_t opening, double now,
@@ -77,7 +77,9 @@ static entrance *new_entrance(int root, int panel, float dx, float dy) {
     return e;
 }
 
-static void popup_built(cui_ctx *ui, int i, double duration, float dx, float dy, float a0) {
+static void popup_built(cui_ctx *ui, double duration, float dx, float dy, float a0) {
+    /* A scrolling menu leaves its scroll container current, inside the popup. */
+    int i = ui->float_roots[ui->float_count - 1];
     cui_id id = ui->nodes[i].id;
     entrance *e = new_entrance(i, i, dx, dy);
     e->layer = id;
@@ -91,7 +93,7 @@ bool ui_motion_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts *o
     float motion = pause_stock(ui);
     bool built = cui_menu_begin(ui, label, opts);
     ui->theme.motion = motion;
-    if (built) popup_built(ui, cui__current(ui), UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
+    if (built) popup_built(ui, UI_MOTION_MENU_S, 0, UI_MOTION_PANEL_DY, UI_MOTION_PANEL_A0);
     return built;
 }
 
@@ -100,7 +102,7 @@ bool ui_motion_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts
     float motion = pause_stock(ui);
     bool built = cui_popover_begin(ui, id, opts);
     ui->theme.motion = motion;
-    if (built) popup_built(ui, cui__current(ui), duration, 0, dy, UI_MOTION_PANEL_A0);
+    if (built) popup_built(ui, duration, 0, dy, UI_MOTION_PANEL_A0);
     return built;
 }
 
@@ -110,7 +112,7 @@ bool ui_motion_popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement,
     float motion = pause_stock(ui);
     bool built = cui__popup_begin(ui, id, anchor, placement, width, pad, gap, menu);
     ui->theme.motion = motion;
-    if (built) popup_built(ui, cui__current(ui), duration, dx, dy, a0);
+    if (built) popup_built(ui, duration, dx, dy, a0);
     return built;
 }
 

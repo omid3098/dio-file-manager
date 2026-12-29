@@ -154,6 +154,7 @@ enum ctx_act views_trash_menu(bool ctx_item, bool *keyboard) {
     cui_ctx *ui = A.ui;
     bool busy = views_task_busy();
     if (ctx_item && A.sel_n > 0) {
+        if (ui_cmi("Preview", CUI_ICON_EYE, "Space", busy || A.sel_n != 1)) act = CTX_PREVIEW;
         if (ui_cmi("Restore", CUI_ICON_UNDO_2, NULL, busy)) act = CTX_TRASH_RESTORE;
         cui_menu_separator(ui);
         enum ctxmenu_pick pick = ui_cmi("Delete Permanently", CUI_ICON_TRASH_2, "Delete", busy);

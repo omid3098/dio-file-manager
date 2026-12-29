@@ -100,6 +100,20 @@ static void fonts_directory(char out[MAX_PATH]) {
 }
 
 /* Slot zero must be text: CUI uses it when a font role has not been set. Only icons are embedded. */
+static cui_font body_face, persian_face;
+void theme_mono(cui_ctx *ui) {
+    static bool mono_loaded;
+    if (mono_loaded) return;
+    mono_loaded = true;
+    char fonts[MAX_PATH];
+    fonts_directory(fonts);
+    const char *names[] = { "CascadiaMono.ttf", "consola.ttf" };
+    cui_font f = load_first(ui, fonts, names, 2);
+    cui_font_set_role(ui, CUI_FONT_MONO, f < 0 ? body_face : f);
+    if (persian_face >= 0) cui_font_add_fallback(ui, CUI_FONT_MONO, persian_face);
+    if (f >= 0) cui_font_add_fallback(ui, CUI_FONT_MONO, body_face);
+}
+
 void theme_load_fonts(cui_ctx *ui) {
     char fonts[MAX_PATH], local[MAX_PATH] = "", local_fonts[MAX_PATH];
     fonts_directory(fonts);
@@ -120,6 +134,7 @@ void theme_load_fonts(cui_ctx *ui) {
     }
     if (fb < 0) fb = load_first(ui, fonts, fa_body, 4);
     if (fm < 0) fm = load_first(ui, fonts, fa_med, 5);
+    body_face = b; persian_face = fb;
     if (fb >= 0) cui_font_add_fallback(ui, CUI_FONT_BODY, fb);
     if (fm >= 0) cui_font_add_fallback(ui, CUI_FONT_MEDIUM, fm);
     cui_font f = cui_font_load_memory(ui, dfm_lucide_ttf, sizeof dfm_lucide_ttf, false);

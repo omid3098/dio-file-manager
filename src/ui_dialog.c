@@ -3,7 +3,7 @@
 #include "dlgtext.h"
 #include <math.h>
 #include <string.h>
-#include "cui_internal.h"
+#include "dfm_cui_internal.h"
 
 /* CUI sizes a text block no narrower than its widest word, and the dialog's title and description share one column:
    one long file name would stretch both past the dialog's edge. So every dialog is built here: words wider than

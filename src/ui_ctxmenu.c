@@ -2,7 +2,7 @@
  * element it opens on, so in the list view and in an empty folder it spanned the whole view. This is the same
  * popup, opened at the pointer with no anchor element, so it is as narrow as the menu in the grid view.
  * The custom cascade uses the pinned CUI popup and input internals. */
-#include <cui_internal.h>
+#include "dfm_cui_internal.h"
 #include <platform/cui_platform.h>
 #include <stdlib.h>
 #include <math.h>
@@ -711,11 +711,6 @@ void ui_columns_reveal(int column) {
 void ui_list_scroll_to(const char *id, float y) {
     cui_scroll_state *st = view_scroll(id);
     st->ty = y < 0 ? 0 : y;
-}
-
-float ui_list_column_width(int column) {
-    float *widths = cui_state(A.ui, cui_make_id(A.ui, ui_list_id()), 32 * sizeof(float));   /* the first member of CUI's grid state */
-    return widths[column];
 }
 
 /* The anchor and item rectangles are in document coordinates, including virtual rows. */

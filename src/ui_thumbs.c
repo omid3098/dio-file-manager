@@ -189,13 +189,20 @@ bool ui_thumb_lookup(const char *path, uint64_t mtime, int px, ui_thumb *out) {
     return true;
 }
 
+bool ui_warm_thumb(const char *path, uint64_t stamp, ui_art *out) {
+    art_ent *e = find_art(&thumb_art, SRC_THUMB, path, stamp, 256, false, NULL);
+    if (!e) return false;
+    fill_art(e, out);
+    return true;
+}
+
 static bool is_per_file_ext(const char *ext) {
     static const char *const pf[] = { "exe", "lnk", "ico", "scr", "cur", "ani", "url" };
     for (int i = 0; i < 7; i++) if (_stricmp(ext, pf[i]) == 0) return true;
     return false;
 }
 
-ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out) {
+static ui_art_kind file_art(int vis_index, float logical_px, bool allow_thumbnail, bool icons, ui_art *out) {
     if (out) memset(out, 0, sizeof *out);
     if (vis_index < 0 || vis_index >= A.vis_n || !A.list) return UI_ART_DRAWN;
     const fs_entry *e = app_item(vis_index);
@@ -212,12 +219,14 @@ ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumb
         } else if (app_path_of(vis_index, path, sizeof path) && path[0]) tpath = path;
         if (tpath) {
             bool is_none = false;
-            if (thumb_lookup_ex(tpath, e->mtime, ui_thumb_px(logical_px), settled, out, &is_none)) return UI_ART_THUMB;
+            /* A covered grid can reuse cached art. Pending Shell thumbnails
+             * must not keep an idle document or paused video redrawing. */
+            if (thumb_lookup_ex(tpath, e->mtime, ui_thumb_px(logical_px), settled && !preview_open(), out, &is_none)) return UI_ART_THUMB;
             if (!is_none) return UI_ART_DRAWN;   /* wait for thumbnail without flashing Shell icon */
         }
     }
 
-    if (!A.show_app_icons) return UI_ART_DRAWN;
+    if (!icons) return UI_ART_DRAWN;
     const char *ext = fs_ext_of(name);
     if (!ext[0]) return UI_ART_DRAWN;
 
@@ -272,6 +281,14 @@ ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumb
     if (r == THUMBS_NONE) im.rgba = NULL;
     return store_art(hit, im.rgba, im.width, im.height, im.native_px, im.low_res != 0, out)
          ? UI_ART_ICON : UI_ART_DRAWN;
+}
+
+ui_art_kind ui_file_art_lookup(int i, float px, bool thumbnails, ui_art *out) {
+    return file_art(i, px, thumbnails, A.show_app_icons, out);
+}
+
+void ui_preview_icon(int i, ui_art *out) {
+    file_art(i, 64, false, true, out);
 }
 
 void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha) {

@@ -1,6 +1,6 @@
 #include "ui.h"
 #include "ui_motion.h"
-#include <cui_internal.h>
+#include "dfm_cui_internal.h"
 #include "update.h"
 #include "dfm-version.h"
 #include "defaultfm.h"

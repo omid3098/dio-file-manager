@@ -77,6 +77,7 @@ void cmp_close(void) {
 void cmp_open_selection(void) {
     int v[2];
     if (!two_selected(v)) return;
+    preview_close();
     cmp_close();
     for (int k = 0; k < 2; k++) {
         side *s = &C.s[k];

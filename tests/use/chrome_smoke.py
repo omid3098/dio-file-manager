@@ -406,6 +406,8 @@ def inside():
                         break
                     U.SetWindowPos(a.hwnd, None, 40, 40, int(cw * c['scale'] + (c['window'][2] - c['window'][0]) - (c['client'][2] - c['client'][0])), 608, 0x14)
                 assert abs(got - cw) <= 1, f'Could not size the client to {cw}: {got}'
+                # The breakpoint animates the sidebar. Measure the final header at this width.
+                a.until('Sidebar did not settle', lambda: a.state()['docked'] if cw >= 683 else not a.state()['sidebar_px'])
                 g = Geo(a)
                 c = g.c
                 btn = c['buttons']

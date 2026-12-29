@@ -323,7 +323,7 @@ static DWORD effect_for(int kind, const char *dest, DWORD keys, DWORD allowed) {
 /* Where the pointer is, after a frame that had the pointer there: the item, the sidebar row or the folder's own background. */
 static void resolve(void) {
     D.kind = K_NONE; D.dest[0] = 0; D.item = -1;
-    if (!act_drop_allowed()) return;
+    if (!act_drop_allowed()) { D.effect = DROPEFFECT_NONE; return; }
     if (D.pt.y >= HEADER_H) {
         for (int i = D.row_n - 1; i >= 0; i--) {
             if (!has(D.row[i].r, D.pt)) continue;
@@ -346,7 +346,7 @@ static void resolve(void) {
 }
 
 static void edge_scroll(void) {
-    if (!has(D.content, D.pt) || A.sidebar_open) { D.scroll_t = 0; return; }
+    if (!act_drop_allowed() || !has(D.content, D.pt) || A.sidebar_open) { D.scroll_t = 0; return; }
     ULONGLONG now = GetTickCount64();
     float dt = D.scroll_t ? (float)(now - D.scroll_t) / 1000.0f : 0.0f;
     D.scroll_t = now;

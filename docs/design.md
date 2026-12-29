@@ -20,11 +20,11 @@ Restart preserves the current place, safely quoted drive roots or spaced paths, 
 Local bootstrap builds label this surface Local update preview and use a separate update-local.txt profile.
 The v0.1.14 target is a shipping build with only the GitHub feed.
 
-The working executable size budget is 299,999 bytes (under 300 KB; see "Size budget").
+The working executable size budget is 349,999 bytes (under 350 KB; see "Size budget").
 MinSizeRel uses whole-program optimization across the app and CUI
 together with in-place W^X PE section compression (`tools/pack_pe.py` + `src/stub/stub.c`).
 Text uses runtime Windows fonts (Segoe UI and Vazirmatn, falling back to Segoe UI). CUI_DEFAULT_FONTS is OFF;
-only a 59-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
+only a 64-glyph subset of the Lucide icon font (`src/lucide_subset.h`, built by `tools/subset_lucide.py`) is embedded.
 
 ## Crash recovery and menus
 
@@ -513,11 +513,40 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   - Dragging near the top or bottom edge of the list or grid (the left or right edge in List) scrolls it, up to 720 px a
     second.
 
+## Preview
+
+Press Space on a file or folder to inspect it in the current window. The item menu also offers Preview.
+Details uses Ctrl+Space to toggle selection. Recent, Starred, search results and Trash support Preview.
+Drive cards, Just Made groups and unfinished copies are excluded.
+
+- Escape, a backdrop click or either mouse navigation button closes Preview immediately.
+  Space closes documents and images and toggles playback on video and audio.
+  Opening and closing preserves a multi-selection. Left and Right select the previous or next item in the
+  displayed order and stop at either end. Ctrl+Home and Ctrl+End jump to the ends.
+- Enter opens the item. Delete moves only the displayed item to Trash and Ctrl+Z undoes the move.
+  Recent disables deletion. Trash shows the original name and offers Restore and Delete Permanently.
+- On images, use the wheel, + or - to zoom, drag to pan, and press 0 to fit. Double-click toggles zoom.
+  P or K pauses and resumes animated GIF and WebP files. Comma and period step through paused frames.
+- SVG opens as a vector image. V switches between the image and XML source. The viewer flags omitted
+  text elements and switches to source when Windows cannot render the SVG.
+- On PDFs, the wheel and Up or Down scroll or turn pages. Page Up and Page Down turn a page.
+  Home and End go to the first and last pages. Ctrl+wheel, + and - zoom from 50% to 400%.
+  Drag to pan, double-click for 150% and press 0 to fit. Locked PDFs open in the default reader.
+- Media plays on open. Space, K or clicking the video toggles playback. J and L or Shift+Left and
+  Shift+Right seek five seconds. Home restarts. Drag the timeline to seek. M toggles mute and
+  Up and Down adjust volume by 10%. Volume and mute last until Preview closes. The transport sits
+  below the content and hides the volume slider below 480 px. Minimizing suspends playback.
+- If a decoder stops responding, Retry starts a fresh helper. File operations continue independently.
+- Text and code show up to 256 KB. Ctrl+C copies the displayed text. ZIP, JAR, APK and WHL previews
+  show up to 500 names with totals for the whole archive. Folders, shortcuts and other files show details.
+- Below 683 px the quick actions and item arrows move to the bottom bar. The filename, position,
+  Preview close button and Windows controls stay at the top.
+
 ## Blink Compare
 
 The job: see exactly what changed between two versions of a picture (a texture, a render, a screenshot). Select exactly two
-pictures and choose "Compare Pictures" in the right-click menu (after Open With; the row appears only for two pictures, so
-never for one, three, a folder, an SVG or a picture and a text file).
+pictures and choose "Compare Pictures" in the right-click menu after Preview. The row appears only for two pictures, so
+never for one, three, a folder, an SVG or a picture and a text file.
 
 - The content pane becomes the compare view; the sidebar and the header stay. A is the older file (by modified time) and B the
   newer. Each name shows above its side with its pixel size, file size and time; below the stage a line says how much larger or
@@ -669,7 +698,7 @@ are +38.8 GB and +73.5 GB. Raw evidence is in the task's `r6-installed-real` fol
 
 ## Size budget
 
-Shipping executables (`Release` and `MinSizeRel`) stay under 300 KB (at most 299,999 bytes).
+Shipping executables (`Release` and `MinSizeRel`) stay under 350 KB (at most 349,999 bytes; revised from 299,999 bytes on 2026-12-29 with maintainer approval when adding full multimedia Preview Mode, with a later optimization pass planned).
 The post-build check fails a shipping build that exceeds this working size budget.
 Try smaller designs first for every feature so size stays an explicit factor in feature work.
 Do not raise `MAX_BYTES` just to make a build pass. When practically no viable smaller implementation

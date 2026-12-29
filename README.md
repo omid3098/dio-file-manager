@@ -1,7 +1,7 @@
 # Dio File Manager
 
 A fast, light and smooth file manager for Windows, written in C and modelled on GNOME Files (Nautilus).
-It is a single executable of under 300 KB.
+It is a single executable of under 350 KB.
 
 ![A 41-second film of Dio File Manager: Win+E default switch, continuous zoom from icons to list with folder sizes, What Grew drive chips, Disk Tree treemap, Just Made grouped files with Undo, Blink Compare for two pictures, and search from either English or Persian keyboard](docs/media/film.webp)
 
@@ -21,7 +21,8 @@ The window follows the Windows light or dark setting.
 
 ## What it does
 
-- Grid view with four icon sizes and a list view (Name, Size, Modified, Type), joined by one continuous zoom slider.
+- **Fast Preview Mode (Space or right-click Preview):** full-window preview with `Left`/`Right` navigation across items and instant dismissal (`Esc`). Supports images (EXIF orientation, transparency checkerboard, zoom/pan, animated GIF and WebP with adjacent prefetch), multi-page PDFs with Persian/RTL rendering and zoom, vector SVGs with XML source toggle (`V`), direct video and audio playback with scrub bar and metadata in a disposable isolated helper process, fast text/code preview (bounded 256 KB read with Persian/RTL), ZIP archive listings without extraction, folder and shortcut summary cards, Trash preview with Restore, and Delete with Undo without locking files.
+- Grid view with four icon sizes and a list view (Name, Size, Modified, Type), joined by one continuous zoom slider, with per-folder view and sort persistence (inherited by subfolders, with Set as Default and Reset).
 - Folder sizes in the list view, measured on background threads so the window never waits.
 - A disk tree (Ctrl+3, or the third toggle in the view menu): the open folder as a treemap, where each file or folder is a rectangle as big as its share, with the biggest folders opened one level down. Use it to see what fills a drive.
 - A sidebar with Recent, Just Made, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Removable drives have an Eject button.
@@ -29,13 +30,16 @@ The window follows the Windows light or dark setting.
 - Just Made: tracks files created on your fixed drives over the last 24 hours, grouped by folder with file count and total size, with one-key Move to Trash and Undo.
 - Copy, move, rename, new folder and Move to Trash with Undo, on worker threads, with a progress ring and a dialog for name conflicts (Replace, Keep Both, Skip).
 - Compare two pictures: select two images and choose Compare Pictures to wipe between A and B with a split handle, hold Space to flip, or blink every half second.
+- Windows app file icons (default on, with a Show App Icons toggle in the main menu), real thumbnails for images, videos and PDFs, and full Persian right-to-left text shaping and editing.
+- Windows shell context menu (`More Options` or `Shift+Right-click`) with cascading submenus (such as 7-Zip and Send to) running in an isolated helper process.
+- Fast entrance animations across menus, popovers, dialogs, the narrow sidebar sheet and search, following Windows' reduced-motion setting with zero idle redraws.
 - Drag files out to other programs and drop files in.
-- Select with a box, with Ctrl and click, or with the keyboard.
+- Select with a box, with Ctrl and click, or with the keyboard (Ctrl+Space toggles selection in Details view).
 - Search inside a folder and everything below it; queries still match when typed on the wrong keyboard layout between English and Persian.
 - Open With, Open in Terminal, Properties, Copy Path, and Open File Location for shortcuts.
 - The folder you are looking at updates by itself when files are added, renamed or removed.
-- Picture thumbnails, and file and folder names in any language.
 - Back and forward with Alt+Left and Alt+Right or the mouse buttons, and a path bar you can type in (Ctrl+L).
+- Built-in verified GitHub release updates with rollback, plus local privacy-safe crash reports.
 - Optional: use it as the program Windows opens folders with, Win+E included. It can be switched off again and restores the previous setting exactly.
 
 ## Install and start
@@ -68,7 +72,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config MinSizeRel --target dio-file-manager -j 8
 ```
 
-The build fails if the executable grows to 300,000 bytes or more. You can already run it from `build\MinSizeRel\dio-file-manager.exe`.
+The build fails if the executable grows to 350,000 bytes or more. You can already run it from `build\MinSizeRel\dio-file-manager.exe`.
 
 To install it for your Windows user (no administrator rights needed), copy it to a folder of your own and add a Start menu entry:
 

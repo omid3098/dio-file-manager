@@ -57,7 +57,7 @@ static struct {
     int pop_frames;
     int pop_serial;                /* counts the boxes opened: each one has a field of its own, see name_popover */
     char name[300], orig[300], target[FS_PATH_MAX];
-    int sel_a, sel_b;              /* byte range selected when the popover opens */
+    int select_cp;                 /* initial selection, in Unicode code points */
 
     bool delete_open, delete_focus;
     char delete_title[300];
@@ -235,8 +235,8 @@ static void job_done(file_job *j) {
     /* a move (a drop on a folder, Recent, Starred or a search result too) takes its items from where the window may be showing them */
     bool left_view = kind == OPS_MOVE && A.loc != LOC_OTHER && (A.loc != LOC_FOLDER || A.searching || same_dir(j->src, A.path));
     if ((strcmp(j->dir, A.path) == 0 || ((kind == OPS_COPY || kind == OPS_MOVE) && A.loc == LOC_FOLDER && shows_receiving(j)) || left_view) && A.loc != LOC_OTHER) {
-        if (A.searching && (kind == OPS_TRASH || kind == OPS_MOVE)) fsearch_refresh();
-        else if ((kind == OPS_COPY || kind == OPS_MOVE) && A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) != FS_FAILED) app_reload_after_job();   /* the open folder stays as it is while it takes the new list */
+        if (A.searching && (kind == OPS_TRASH || kind == OPS_MOVE || kind == OPS_DELETE)) fsearch_refresh();
+        else if ((kind == OPS_COPY || kind == OPS_MOVE || preview_open()) && A.loc == LOC_FOLDER && !A.searching && A.list && fs_list_state(A.list) != FS_FAILED) app_reload_after_job();   /* the open folder stays as it is while it takes the new list */
         else app_reload();
     }
     views_refresh_trash_count(A.hwnd);
@@ -279,7 +279,7 @@ bool act_drop_files(char **paths, size_t n, const char *dest, bool move) {
     return ok;
 }
 
-bool act_drop_allowed(void) { update_status u; update_get(&u); return u.state != UP_APPLYING && !act_modal_open() && !views_modal_open(); }
+bool act_drop_allowed(void) { update_status u; update_get(&u); return u.state != UP_APPLYING && !preview_open() && !act_modal_open() && !views_modal_open(); }
 
 static DWORD WINAPI remove_recent_proc(LPVOID unused) {
     crash_thread_init();
@@ -467,11 +467,13 @@ static void properties(bool item) {
     report(shell_properties(hwnd(), p), "Could not show properties", p);
 }
 
-static void begin_popover(int pop, const char *name, const char *target, int sel_a, int sel_b) {
+static void begin_popover(int pop, const char *name, const char *target, int stem_bytes) {
     snprintf(G.name, sizeof G.name, "%s", name);
     snprintf(G.orig, sizeof G.orig, "%s", pop == POP_RENAME ? name : "");
     snprintf(G.target, sizeof G.target, "%s", target);
-    G.sel_a = sel_a; G.sel_b = sel_b;
+    G.select_cp = 0;
+    for (int i = 0; i < stem_bytes && G.name[i]; ++i)
+        if ((G.name[i] & 0xc0) != 0x80) ++G.select_cp;
     G.want_pop = pop;
     ui_crash_note(CR_POPUP, (uint16_t)pop, 0);
 }
@@ -486,12 +488,12 @@ void act_rename(void) {
     int len = (int)strlen(nm), stem = len;
     const char *dot = strrchr(nm, '.');
     if (!(app_item(i)->flags & FS_DIR) && dot && dot != nm) stem = (int)(dot - nm);
-    begin_popover(POP_RENAME, nm, p, 0, stem);
+    begin_popover(POP_RENAME, nm, p, stem);
 }
 
 void act_new_folder(void) {
     if (!in_folder()) return;
-    begin_popover(POP_NEWDIR, "Untitled Folder", A.path, 0, 15);
+    begin_popover(POP_NEWDIR, "Untitled Folder", A.path, sizeof "Untitled Folder" - 1);
 }
 
 /* Starting a process can take a second or more on a busy computer (security scans, a slow disk or network folder).
@@ -545,6 +547,15 @@ bool act_modal_open(void) {
 
 bool act_delete_prompt_open(void) { return G.delete_open || views_delete_prompt_open(); }
 
+void act_preview_delete(bool forever) {
+    if (forever) ask_delete_forever();
+    else do_trash(true);
+}
+
+void act_undo(void) {
+    if (G.undo_toast1 > 0) { cui_toast_dismiss(A.ui, G.undo_toast1 - 1); G.undo_toast1 = 0; start_undo(); }
+}
+
 void act_keys(int delete_mods) {
     update_status u; update_get(&u); if (u.state == UP_APPLYING) return;
     cui_ctx *ui = A.ui;
@@ -562,7 +573,7 @@ void act_keys(int delete_mods) {
     }
     if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) properties(A.sel_n > 0);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_D) && !cui_wants_keyboard(ui) && A.loc == LOC_FOLDER && !A.searching) app_sidebar_add(A.path);   /* GNOME's Add to Bookmarks */
-    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z) && G.undo_toast1 > 0) { cui_toast_dismiss(ui, G.undo_toast1 - 1); G.undo_toast1 = 0; start_undo(); }
+    if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z)) act_undo();
 }
 
 /* Call at the start of each frame: a new right click has no item until a view claims it. */
@@ -587,6 +598,7 @@ static enum ctx_act menu_items(bool *keyboard) {
         bool one = A.sel_n == 1;
         if (ui_cmi("Open", CUI_ICON_FOLDER_OPEN, "Enter", false)) act = CTX_OPEN;
         if (ui_cmi("Open With\xE2\x80\xA6", CUI_ICON_EXTERNAL_LINK, NULL, !one)) act = CTX_OPEN_WITH;
+        if (ui_cmi("Preview", CUI_ICON_EYE, "Space", !one || (app_item(first_selected())->flags & FS_INCOMING))) act = CTX_PREVIEW;
         if (cmp_can_open() && ui_cmi("Compare Pictures", CUI_ICON_LAYERS, NULL, false)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
         if (lnk_item_shown() && ui_cmi("Open File Location", CUI_ICON_ARROW_UP_RIGHT, NULL, false)) act = CTX_OPEN_FILE_LOC;
         if (virt && ui_cmi("Open Item Location", CUI_ICON_MAP_PIN, NULL, !one)) act = CTX_OPEN_ITEM_LOC;
@@ -633,7 +645,7 @@ static void context_menu(void) {
     cui_vec2 m = cui_mouse_pos(ui), vp = cui_viewport_size(ui);
     float x0 = A.sidebar_px, y0 = 46.0f + fsearch_strip_h();   /* below the header and the pill strip */
     bool in_header = A.view == VIEW_LIST && !ui_tree_shown() && A.vis_n > 0 && m.y < y0 + 40.0f;
-    bool open_here = !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
+    bool open_here = !preview_open() && !act_modal_open() && !update_installing() && cui_mouse_clicked(ui, CUI_MOUSE_RIGHT) && A.loc != LOC_OTHER && !G.delete_open && !G.conflict_open &&
                      !A.sidebar_open && m.x >= x0 && m.x < vp.x && m.y >= y0 && m.y < vp.y && !in_header;
     if (open_here) {
         ui_crash_note(CR_CTX_OPEN, 0, 0); G.ctx_item = A.ctx_item; G.shell_gen = A.nav_gen;
@@ -664,6 +676,7 @@ static void context_menu(void) {
         case CTX_FRESH_TRASH: act_trash_groups(); break;
         case CTX_SELECT_ALL: app_select_all(); break;
         case CTX_OPEN_WITH: open_with(); break;
+        case CTX_PREVIEW: preview_show(); break;
         case CTX_COMPARE: cmp_open_selection(); break;
         case CTX_OPEN_FILE_LOC: open_file_location(); break;
         case CTX_OPEN_ITEM_LOC: views_open_location(); break;
@@ -729,10 +742,7 @@ static void name_popover(void) {
              * after it is last drawn. A box opened again soon after one closed found the old state and never took the keyboard.
              * A new id for each box makes each one a first sight. */
             cui_push_id_int(ui, G.pop_serial);
-            if (G.pop_frames == 1) {   /* the field has its first frame behind it: select the part to replace */
-                int *s = cui_state(ui, cui_make_id(ui, "popname"), 2 * sizeof(int));
-                s[0] = G.sel_b; s[1] = G.sel_a;
-            }
+            if (G.pop_frames == 1) cui_input_selection(ui, 0, G.select_cp);
             const char *err = name_problem();
             int f = cui_input(ui, "popname", G.name, sizeof G.name, .width = CUI_FILL, .autofocus = true, .error = err);
             cui_pop_id(ui);
