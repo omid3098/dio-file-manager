@@ -308,4 +308,5 @@ void ui_other_locations(void) {
             }
         }
     }
+    ui_row_menu(false, hover_drive >= 0 ? &A.drives[hover_drive] : NULL);
 }

@@ -257,9 +257,7 @@ def inside():
             raise AssertionError('Sandbox Recent item missing')
         a.rclick(*a.cell_xy(i))
         assert a.snap('remove-recent-menu')['ctx']
-        for _ in range(5):
-            a.key(40)
-        a.key(13)
+        a.menu_choose('Remove from Recent')
         a.until('Recent entry did not disappear', lambda: a.state()['count'] == 1)
         assert (SAND / 'kept.txt').read_text() == 'Keep this real file'
         assert sorted(p.name for p in (SAND / 'recent').iterdir()) == ['other.lnk'], 'Remove only matching Recent shortcuts'
@@ -274,7 +272,8 @@ def inside():
         a.until('Ejected row did not disappear', lambda: len(a.state()['drives']) == 2)
         assert Path(os.environ['DFM_TEST_EJECT_LOG']).read_text().splitlines() == ['Y:\\'], 'Wrong drive passed to eject'
         assert [d['root'] for d in a.state()['drives']] == [f'{letter}:\\' for letter in 'CD']
-        a.click(90, 488)  # Other Locations moves up after the removable row disappears.
+        other = next(r for r in a.state()['sbrows'] if r['key'] == 'other')
+        a.click(*center(other['r']))
         assert a.state()["loc"] == 4, "Other Locations did not open"
         assert len(a.state()['drives']) == 2, 'Ejected sandbox drive reappeared'
 

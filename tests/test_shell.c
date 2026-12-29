@@ -21,6 +21,18 @@ static BOOL real_associations;
 static DWORD reparse_tag;
 static DWORD follow_error;
 static unsigned alias_tags;
+static const wchar_t *expected_exe, *expected_cwd;
+static unsigned launches;
+
+BOOL WINAPI shell_test_process(LPCWSTR exe, LPWSTR cmd, LPSECURITY_ATTRIBUTES process, LPSECURITY_ATTRIBUTES thread,
+                               BOOL inherit, DWORD flags, LPVOID env, LPCWSTR cwd, LPSTARTUPINFOW si, LPPROCESS_INFORMATION pi) {
+    CHECK(!cmd && !process && !thread && !inherit && !env && si && pi);
+    CHECK(flags == CREATE_NEW_CONSOLE && !_wcsicmp(cwd, expected_cwd));
+    CHECK(exe && !_wcsicmp(exe, expected_exe));
+    launches++;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;  /* Never start a real console. Also check the error returned to the worker. */
+}
 
 /* Windows 11 probe results. Developer and CI machines can have different registered apps. */
 static const struct { const wchar_t *leaf; ASSOCSTR handler; } types[] = {
@@ -249,6 +261,46 @@ static void check_aliases(const wchar_t *folder, const wchar_t *fixture) {
     puts("SKIP real alias: no App Execution Alias in WindowsApps");
 }
 
+static void check_shells(const wchar_t *folder, const char *path) {
+    CHECK(shell_shortcut("cmd") == SHELL_CMD && shell_shortcut(" \tCmD \r\n") == SHELL_CMD);
+    CHECK(shell_shortcut("pws") == SHELL_POWERSHELL && shell_shortcut(" PwSh ") == SHELL_POWERSHELL);
+    CHECK(shell_shortcut("powershell") == SHELL_POWERSHELL && shell_shortcut("\tPOWERshell ") == SHELL_POWERSHELL);
+    CHECK(!shell_shortcut("") && !shell_shortcut("   ") && !shell_shortcut("cmd.exe") && !shell_shortcut("cmd /c echo"));
+    CHECK(!shell_shortcut("C:\\cmd") && !shell_shortcut("cmd\\sub") && !shell_shortcut("pws1") && !shell_shortcut("power"));
+
+    wchar_t system[MAX_PATH];
+    CHECK(GetSystemDirectoryW(system, MAX_PATH));
+    wchar_t *cmd = dfm_join(system, L"cmd.exe"), *legacy = dfm_join(system, L"WindowsPowerShell\\v1.0\\powershell.exe");
+    wchar_t *pwsh = dfm_join(folder, L"pwsh.exe");
+    CHECK(cmd && legacy && pwsh);
+    expected_cwd = folder;
+    SetEnvironmentVariableW(L"DFM_TEST_TERMINAL", NULL);
+    CHECK(SetEnvironmentVariableW(L"COMSPEC", L"C:\\Custom Shell\\command.exe"));
+    expected_exe = L"C:\\Custom Shell\\command.exe";
+    CHECK(shell_terminal(path, SHELL_CMD) == E_ACCESSDENIED);
+    CHECK(SetEnvironmentVariableW(L"COMSPEC", NULL));
+    expected_exe = cmd;
+    CHECK(shell_terminal(path, SHELL_CMD) == E_ACCESSDENIED);
+    CHECK(SetEnvironmentVariableW(L"PATH", folder) && SetEnvironmentVariableW(L"ProgramFiles", folder));
+    wchar_t *ps = dfm_join(folder, L"PowerShell"), *v7 = dfm_join(folder, L"PowerShell\\7");
+    wchar_t *installed = dfm_join(folder, L"PowerShell\\7\\pwsh.exe");
+    CHECK(ps && v7 && installed && CreateDirectoryW(ps, NULL) && CreateDirectoryW(v7, NULL));
+    touch(installed);
+    touch(pwsh);
+    expected_exe = pwsh;
+    CHECK(shell_terminal(path, SHELL_POWERSHELL) == E_ACCESSDENIED);
+    CHECK(DeleteFileW(pwsh));
+    expected_exe = installed;
+    CHECK(shell_terminal(path, SHELL_POWERSHELL) == E_ACCESSDENIED);
+    CHECK(DeleteFileW(installed) && RemoveDirectoryW(v7) && RemoveDirectoryW(ps));
+    free(installed); free(v7); free(ps);
+    expected_exe = legacy;
+    CHECK(shell_terminal(path, SHELL_POWERSHELL) == E_ACCESSDENIED);
+    CHECK(launches == 5);
+    free(pwsh); free(legacy); free(cmd);
+    puts("PASS exact address shortcuts, COMSPEC, system cmd, pwsh and Windows PowerShell, working directory and failure");
+}
+
 int main(void) {
     wchar_t *root = dfm_wide(DFM_TEST_WORK), folder[MAX_PATH], name[64];
     CHECK(root);
@@ -317,6 +369,7 @@ int main(void) {
 
     wchar_t *files[] = {unknown, extensionless, link, broken, txt};
     for (size_t i = 0; i < _countof(files); i++) { CHECK(DeleteFileW(files[i])); free(files[i]); }
+    check_shells(folder, directory);
     CHECK(RemoveDirectoryW(folder));
     free(missing); free(path); free(absent); free(directory);
     OleUninitialize();

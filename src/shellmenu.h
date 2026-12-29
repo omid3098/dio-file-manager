@@ -8,7 +8,7 @@
 enum { SM_ROWS = 128, SM_ICON = 32, SM_FRAME_MAX = 1024 * 1024, SM_MAGIC = 0x314d5344,
        SM_QUERY = 1, SM_EXPAND, SM_CLOSE, SM_INVOKE, SM_REPLY,
        SM_SEPARATOR = 1, SM_DISABLED = 2, SM_CHECKED = 4, SM_RADIO = 8, SM_DEFAULT = 16,
-       SM_EXTENDED = 1, SM_SHIFT = 2, SM_CTRL = 4 };
+       SM_EXTENDED = 1, SM_SHIFT = 2, SM_CTRL = 4, SM_TERMINAL = 8, SM_EJECT = 16 };
 typedef struct sm_frame {
     uint32_t magic, bytes, op, helper, session, token, count, flags;
     int32_t x, y;
@@ -28,7 +28,7 @@ typedef struct sm_result {
 } sm_result;
 
 void shellmenu_clean(const wchar_t *src, char *label, size_t cap, char *shortcut, size_t sc_cap);
-unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, bool background);
+unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, unsigned flags);
 bool shellmenu_frame_valid(const sm_frame *f, bool reply);
 bool shellmenu_query_valid(const sm_frame *f);
 void shellmenu_pixels(unsigned char *bgra, unsigned count);

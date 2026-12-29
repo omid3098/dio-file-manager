@@ -123,11 +123,18 @@ def inside():
         a.until('Esc did not close the menu', lambda: not a.state()['ctx'])
         a.rclick(x, y)
         assert a.state()['ctx'], 'Item menu did not open again'
-        # Open, Open With, Cut, Copy, then Rename: the first Down lands on the first row.
-        for _ in range(6):
+        menu = a.state()['cascades'][-1]
+        for _ in menu['rows']:
             a.key(40)
-        a.key(38)   # Up goes back one row: Rename again
-        a.snap('menu-keys-down')
+            menu = a.state()['cascades'][-1]
+            if menu['highlight'] >= 0 and menu['rows'][menu['highlight']]['label'] == 'Rename…':
+                break
+        else:
+            raise AssertionError('Down did not reach Rename')
+        a.key(40)
+        assert a.state()['cascades'][-1]['highlight'] != menu['highlight'], 'Down did not move past Rename'
+        a.key(38)
+        assert a.snap('menu-keys-down')['cascades'][-1]['highlight'] == menu['highlight'], 'Up did not return to Rename'
         a.key(13)
         a.until('Down and Enter did not choose Rename', lambda: a.state()['act'] & 1)
         assert not a.state()['ctx'], 'Menu stayed open after Enter'

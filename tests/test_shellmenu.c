@@ -39,7 +39,15 @@ static void filtering(void) {
     assert(rows[n-1].flags != SM_SEPARATOR);
     row(0,"Open",L"open",0,0,61); assert(shellmenu_filter(rows,1,false,false) == 1 && rows[0].cmd == 61);
     row(0,"Terminal",L"{9F156763-7844-4DC4-B2B1-901F640F5155}",0,0,77);
-    assert(shellmenu_filter(rows,1,true,true) == 0);
+    assert(shellmenu_filter(rows,1,true,SM_TERMINAL) == 0);
+    row(0,"Open",L"open",0,0,1); row(1,"Properties",L"properties",0,0,2);
+    row(2,"Copy as path",L"copyaspath",0,0,3); row(3,"Terminal",L"OpenInTerminal",0,0,4);
+    row(4,"Format...",L"format",0,0,5);
+    assert(shellmenu_filter(rows,5,true,SM_TERMINAL) == 1 && rows[0].cmd == 5);
+    row(0,"Terminal",L"OpenInTerminal",0,0,4);
+    assert(shellmenu_filter(rows,1,true,0) == 1 && shellmenu_filter(rows,1,false,SM_TERMINAL) == 1);
+    row(0,"Eject",L"eject",0,0,6);
+    assert(shellmenu_filter(rows,1,true,SM_TERMINAL) == 1 && shellmenu_filter(rows,1,true,SM_EJECT) == 0);
     puts("PASS root-only verbs, submenu preservation, GUID pairs, distinct verbs, separators, command IDs");
 }
 static void protocol(void) {
@@ -64,6 +72,23 @@ static sm_result *answer(void) {
     ULONGLONG until = GetTickCount64()+6000; sm_result *r;
     while (!(r=shellmenu_take()) && GetTickCount64() < until) Sleep(5);
     assert(r); return r;
+}
+static void drive_root(void) {
+    const char *path = "C:\\";
+    assert(!_putenv_s("DFM_TEST_SHELL_MENU",""));
+    uint32_t id = shellmenu_open(NULL,path,&path,1,SM_TERMINAL,(POINT){0,0});
+    assert(id);
+    sm_result *r = answer();
+    assert(r->session == id && !r->failed && r->count);
+    for (unsigned i = 0; i < r->count; i++) {
+        const sm_row *item = &r->rows[i];
+        if (item->submenu || (item->flags & SM_SEPARATOR)) continue;
+        assert(_wcsicmp(item->verb,L"open") && _wcsicmp(item->verb,L"properties") &&
+               _wcsicmp(item->verb,L"copyaspath") && _wcsicmp(item->verb,L"openinterminal") &&
+               _wcsicmp(item->verb,L"{9F156763-7844-4DC4-B2B1-901F640F5155}"));
+    }
+    printf("PASS real C:\\ item returned %u Windows menu rows without duplicate verbs\n", r->count);
+    free(r); shellmenu_close(); shellmenu_shutdown();
 }
 static void isolation(const char *mode, bool fail) {
     _putenv_s("DFM_TEST_SHELL_MENU",mode);
@@ -249,6 +274,7 @@ int main(int argc, char **argv) {
     char appdata[MAX_PATH], crash[MAX_PATH];assert(GetTempPathA(MAX_PATH,appdata));
     snprintf(crash,sizeof crash,"%sno-crash-%lu",appdata,GetCurrentProcessId());assert(CreateDirectoryA(crash,NULL));_putenv_s("APPDATA",crash);
     strncat(crash,"\\dio-file-manager\\last-crash.txt",sizeof crash-strlen(crash)-1);
+    drive_root();
     isolation("fixture",false); isolation("crash",true); isolation("hang",true); lifetime();
     char tmp[MAX_PATH],log[MAX_PATH];assert(GetTempPathA(MAX_PATH,tmp));
     snprintf(log,sizeof log,"%sparent-exit-%lu.txt",tmp,GetCurrentProcessId());parent_exit(log);

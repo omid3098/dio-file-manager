@@ -10,7 +10,9 @@ HRESULT shell_open(HWND owner, const char *path);
 /* When an unassociated shortcut target is returned, the caller frees it. */
 HRESULT shell_open_no_fallback(HWND owner, const char *path, char **target);
 HRESULT shell_open_with(HWND owner, const char *path);
-HRESULT shell_terminal(const char *folder);
+enum shell_kind { SHELL_NONE, SHELL_TERMINAL, SHELL_CMD, SHELL_POWERSHELL };
+enum shell_kind shell_shortcut(const char *text);
+HRESULT shell_terminal(const char *folder, enum shell_kind kind);
 HRESULT shell_properties(HWND owner, const char *path);
 HRESULT shell_copy_path(HWND owner, const char *path);
 #endif

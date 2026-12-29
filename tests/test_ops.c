@@ -382,6 +382,7 @@ static void unrecyclable(void) {
 }
 static void cross_volume(void) {
     wchar_t drives[512], *p; wchar_t our_root[MAX_PATH]; int ran = 0;
+    if (GetEnvironmentVariableW(L"DFM_TEST_SINGLE_VOLUME", NULL, 0)) { puts("SKIP cross-volume move: sandbox limited to DFM_TEST_WORK"); return; }
     CHECK(GetVolumePathNameW(L"E:\\w\\dio-file-manager", our_root, MAX_PATH)); CHECK(GetLogicalDriveStringsW(512, drives));
     for(p=drives;*p;p+=wcslen(p)+1) if(GetDriveTypeW(p)==DRIVE_FIXED && _wcsicmp(p, our_root)) {
         wchar_t dest[MAX_PATH]; char *u; const char *src[] = {ROOT "\\cross-volume.txt"};
@@ -436,6 +437,7 @@ static void long_one(const char *from, const char *to, const char *label) {
 static void long_paths(void) {
     wchar_t drives[512], *p, our_root[MAX_PATH]; int ran = 0;
     long_one(ROOT "\\longpaths", ROOT "\\longpaths", "one drive");
+    if (GetEnvironmentVariableW(L"DFM_TEST_SINGLE_VOLUME", NULL, 0)) { puts("SKIP long paths across drives: sandbox limited to DFM_TEST_WORK"); return; }
     CHECK(GetVolumePathNameW(L"E:\\w\\dio-file-manager", our_root, MAX_PATH)); CHECK(GetLogicalDriveStringsW(512, drives));
     for (p = drives; *p; p += wcslen(p) + 1) if (GetDriveTypeW(p) == DRIVE_FIXED && _wcsicmp(p, our_root)) {
         wchar_t dest[MAX_PATH]; char *u;

@@ -976,6 +976,7 @@ static void frame(void) {
     cui_vec2 vp = cui_viewport_size(ui);
     sidebar_step(vp.x);
     bool narrow = A.sidebar_gone;
+    if (!narrow) A.sidebar_open = false;
     A.content_w = vp.x - A.sidebar_px;
     float strip = fsearch_strip_h();   /* the pill's strip above the results */
     A.content_h = vp.y - HEADER_H - (narrow ? BAR_H : 0.0f) - strip;
@@ -1035,6 +1036,7 @@ static void frame(void) {
     ui_tree_after_frame();
     dnd_frame_end();
     field_keys = cui_wants_keyboard(ui) || path_key;
+    ui_popups_reap(ui);
     ui_popup_tooltips(ui);
     /* Navigation and the folder watch can start listings after poll_list() and
      * poll_next(). Keep waking until the UI has consumed each worker's result. */

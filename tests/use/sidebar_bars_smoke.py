@@ -167,6 +167,10 @@ def inside():
     def narrow(a, n):
         a.click(26, 23)   # the sidebar button opens the sheet
         time.sleep(.8)
+        # Scroll the removable drive clear of the fixed version footer before measuring all five bars.
+        a.msg(0x200, 0, a.point(100, 450))
+        a.msg(0x20A, (0x10000 - 120) << 16)
+        time.sleep(.4)
         img = image(a)
         bars = find_bars(img, x_probe=78, y_from=300, x_right=300)   # the sheet's labels start at x=76; the sheet is the sidebar's 240 px, so the 25% fill of the USB drive ends near x=100
         assert len(bars) == 5, f'{n}: the sheet shows {len(bars)} bars: {[b[0] for b in bars]}'

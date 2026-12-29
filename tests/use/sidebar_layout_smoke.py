@@ -50,13 +50,15 @@ def drag(a, x0, x1, y=300, steps=8):
     a.msg(0x202, 0, a.point(x1, y)); time.sleep(.15)
 
 
-def saved_width():
+def saved_width(expected=None):
     """The third number of view.txt, once the writer has run (300 ms after the last change, at once on exit)."""
     for _ in range(40):
-        if SETTINGS.exists():
+        try:
             parts = SETTINGS.read_text(encoding='utf-8').split()
-            if len(parts) >= 4:
-                return int(parts[3])
+        except (FileNotFoundError, PermissionError):  # view.txt may be in the middle of atomic replacement
+            parts = []
+        if len(parts) >= 4 and (expected is None or int(parts[3]) == expected):
+            return int(parts[3])
         time.sleep(.05)
     return None
 
@@ -116,7 +118,7 @@ def inside():
         time.sleep(.2)
         s = a.state()
         assert s['sidebar_w'] == 240 and s['sidebar_px'] == 240, f'Double click resets: {s["sidebar_px"]}/{s["sidebar_w"]}'
-        assert saved_width() == 240
+        assert saved_width(expected=240) == 240, 'The reset width was not saved'
 
     def content_minimum(a):
         s = a.state()

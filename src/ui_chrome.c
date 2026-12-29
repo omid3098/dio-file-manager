@@ -118,32 +118,20 @@ void ui_sidebar_rows_snapshot(FILE *f) {
 static bool in_rect(cui_rect r, cui_vec2 m) { return m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h; }
 
 /* `over`: the pointer is on what was clicked. For a row that is cui_last_hovered: CUI's hit test is clipped by the list and its layer, a row's unbounded rectangle is not. */
-static bool sb_right_click(bool over) {
+static bool row_right_click(bool over) {
     return over && cui_mouse_clicked(A.ui, CUI_MOUSE_RIGHT) && !act_modal_open() && !ui_popup_open_any(A.ui);
 }
 
 /* After a row: a right click on it opens the menu for it. A row with no key (Other Locations) only offers Show Hidden Places. */
-static DFM_NOINLINE void row_rclick(const char *key, bool added) {
+static DFM_NOINLINE bool row_rclick(const char *key, bool added) {
     cui_rect r = cui_last_rect(A.ui);
     if (srow_n < 96) { snprintf(srow[srow_n].key, sizeof srow[0].key, "%s", key[0] ? key : "other"); srow[srow_n].dim = false; srow[srow_n++].r = r; }
-    if (!sb_right_click(cui_last_hovered(A.ui))) return;
+    if (!row_right_click(cui_last_hovered(A.ui))) return false;
     sbm.hit = true;
     sbm.added = added;
     snprintf(sbm.key, sizeof sbm.key, "%s", key);
     sbm.open_here = key[0] || sidebar_any_hidden();
-}
-
-static void row_menu(void) {
-    cui_ctx *ui = A.ui;
-    memset(&smenu_remove, 0, sizeof smenu_remove); memset(&smenu_show, 0, sizeof smenu_show);
-    if (!ctxmenu_begin(ui, "sbmenu", sbm.open_here)) return;
-    bool remove = sbm.key[0] && ui_cmi("Remove from Sidebar", CUI_ICON_X, NULL, false);
-    if (sbm.key[0]) smenu_remove = ctxmenu_last_rect();
-    bool show = sidebar_any_hidden() && ui_cmi("Show Hidden Places", CUI_ICON_EYE, NULL, false);
-    if (sidebar_any_hidden()) smenu_show = ctxmenu_last_rect();
-    ctxmenu_end(ui);
-    if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
-    if (show && !restore_hidden_rows()) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
+    return true;
 }
 
 /* ---- the header's width budget ----
@@ -370,6 +358,64 @@ static DWORD WINAPI eject_proc(LPVOID unused) {
     return 0;
 }
 
+static void eject_drive(const char *root) {
+    if (eject.thread) return;
+    memcpy(eject.root, root, sizeof eject.root);
+    preview_close();
+    bool watching = A.loc == LOC_FOLDER && !_strnicmp(A.path, root, 3);
+    if (watching) watch_close(true);
+    eject.thread = CreateThread(NULL, 0, eject_proc, NULL, 0, NULL);
+    if (!eject.thread) {
+        if (watching) app_watch_resume();
+        ui_toast_s("Could not eject drive", NULL, CUI_TONE_DANGER, 0);
+    } else cui_request_wakeup(A.ui, .05f);
+}
+
+void ui_row_menu(bool sidebar, const fs_drive *drive) {
+    cui_ctx *ui = A.ui;
+    static char root[4];   /* Snapshot the root, never an index into a changing drive list. */
+    bool open_here = sidebar ? sbm.open_here : row_right_click(drive && !A.sidebar_open);
+    if (sidebar) smenu_remove = smenu_show = (cui_rect){0};
+    if (open_here) {
+        root[0] = 0;
+        if (drive) {
+            memcpy(root, drive->root, sizeof root);
+            const char *path = root;
+            ctxmenu_shell_start(path, &path, 1, SM_TERMINAL | (drive->type == DRIVE_REMOVABLE ? SM_EJECT : 0));
+        }
+    }
+    if (!ctxmenu_begin(ui, sidebar ? "sbmenu" : "drivemenu", open_here)) return;
+    enum ctx_act act = CTX_NONE;
+    bool remove = false, show = false;
+    if (root[0]) {
+        int i = 0;
+        while (i < A.drive_n && strcmp(A.drives[i].root, root)) i++;
+        if (i == A.drive_n) { ctxmenu_end(ui); ui_popups_close_all(ui); return; }
+        if (ui_cmi("Open", CUI_ICON_FOLDER_OPEN, NULL, false)) act = CTX_OPEN;
+        if (ui_cmi("Open in Terminal", CUI_ICON_TERMINAL, NULL, false)) act = CTX_TERMINAL;
+        if (A.drives[i].type == DRIVE_REMOVABLE && ui_cmi("Eject", NULL, NULL, eject.thread != NULL)) act = CTX_EJECT;
+        cui_menu_separator(ui);
+        if (ui_cmi("Copy Path", CUI_ICON_LINK, NULL, false)) act = CTX_COPY_PATH;
+        ctxmenu_shell_more();
+        if (ui_cmi("Properties", CUI_ICON_INFO, NULL, false)) act = CTX_PROPS;
+        if (sidebar) cui_menu_separator(ui);
+    }
+    if (sidebar && sbm.key[0]) {
+        remove = ui_cmi("Remove from Sidebar", CUI_ICON_X, NULL, false);
+        smenu_remove = ctxmenu_last_rect();
+    }
+    if (sidebar && sidebar_any_hidden()) {
+        show = ui_cmi("Show Hidden Places", CUI_ICON_EYE, NULL, false);
+        smenu_show = ctxmenu_last_rect();
+    }
+    ctxmenu_end(ui);
+    if (act == CTX_OPEN) app_navigate(root);
+    else if (act == CTX_EJECT) eject_drive(root);
+    else if (act) act_path(act, root);
+    if (remove && !(sbm.added ? sidebar_remove(sbm.key) : sidebar_hide(sbm.key))) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
+    if (show && !restore_hidden_rows()) ui_toast_s("Could not save the sidebar", NULL, CUI_TONE_DANGER, 0);
+}
+
 void ui_sidebar_shutdown(void) {
     if (eject.thread) { WaitForSingleObject(eject.thread, INFINITE); CloseHandle(eject.thread); eject.thread = NULL; }
 }
@@ -392,13 +438,9 @@ static DFM_NOINLINE bool place_item(const char *key, const char *label, const ch
     return true;
 }
 
-void ui_sidebar_places(void) {
+/* Other Locations also ejects with the narrow sidebar closed. */
+void ui_eject_frame(void) {
     cui_ctx *ui = A.ui;
-    /* The sheet body must reserve the footer's height; only its places list scrolls. */
-    if (app_is_narrow()) {
-        ui->nodes[cui__current(ui)].flags &= ~CUI_NF_SCROLL_Y;
-        ui->nodes[cui__current(ui)].gap = 0;   /* the places list supplies its own inset above the footer */
-    }
     if (eject.thread) {
         cui_request_wakeup(ui, .05f);
         if (InterlockedCompareExchange(&eject.done, 0, 0)) {
@@ -416,6 +458,16 @@ void ui_sidebar_places(void) {
         }
     }
     memset(eject.buttons, 0, sizeof eject.buttons);
+}
+
+void ui_sidebar_places(void) {
+    cui_ctx *ui = A.ui;
+    const fs_drive *clicked_drive = NULL;
+    /* The sheet body must reserve the footer's height; only its places list scrolls. */
+    if (app_is_narrow()) {
+        ui->nodes[cui__current(ui)].flags &= ~CUI_NF_SCROLL_Y;
+        ui->nodes[cui__current(ui)].gap = 0;   /* the places list supplies its own inset above the footer */
+    }
     cui_rect pane = cui_get_rect(ui, cui_make_id(ui, "places-scroll"));   /* last frame's */
     float name_w = (pane.w > 0 ? pane.w : 240.0f) - 70.0f;   /* the label's room: the pane less its padding, the row's, the icon and the gap */
     char key[8];
@@ -480,7 +532,7 @@ void ui_sidebar_places(void) {
                         else snprintf(dlabel, sizeof dlabel, "%s", A.drives[i].name);
                     }
                     if (place_row(chip_w > 0 ? dlabel : A.drives[i].name, CUI_ICON_SERVER, here)) app_navigate(A.drives[i].root);
-                    row_rclick(key, false);
+                    if (row_rclick(key, false)) clicked_drive = &A.drives[i];
                     dnd_row(A.drives[i].root);
                     if (A.drives[i].total) {   /* how full the drive is: a thin bar under the label, in the Other Locations colours */
                         char tip[64];
@@ -498,13 +550,7 @@ void ui_sidebar_places(void) {
                         bool clicked = ui_ibtn(ui, "", "Eject Drive", NULL, false, eject.thread != NULL, (cui_color){0});
                         eject.buttons[i] = cui_last_rect(ui);
                         cui_canvas_result icon = cui_canvas(ui, "ejecticon", CUI_FILL, CUI_FILL, paint_eject, NULL, 0);
-                        if ((clicked || icon.clicked) && !eject.thread) {
-                            snprintf(eject.root, sizeof eject.root, "%s", A.drives[i].root);
-                            preview_close();
-                            if (A.loc == LOC_FOLDER && !_strnicmp(A.path, eject.root, 3)) watch_close(true);   /* the open folder's watch must not hold the drive */
-                            eject.thread = CreateThread(NULL, 0, eject_proc, NULL, 0, NULL);
-                            if (!eject.thread) ui_toast_s("Could not eject drive", NULL, CUI_TONE_DANGER, 0);
-                        }
+                        if (clicked || icon.clicked) eject_drive(A.drives[i].root);
                     }
 
                 }
@@ -516,8 +562,8 @@ void ui_sidebar_places(void) {
     }
     version_rect = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
     ui_update_footer();
-    if (!sbm.hit && sidebar_any_hidden() && sb_right_click(in_rect(pane, cui_mouse_pos(ui)))) { sbm.hit = sbm.open_here = true; sbm.key[0] = 0; }   /* empty space in the pane */
-    row_menu();
+    if (!sbm.hit && sidebar_any_hidden() && row_right_click(in_rect(pane, cui_mouse_pos(ui)))) { sbm.hit = sbm.open_here = true; sbm.key[0] = 0; }   /* empty space in the pane */
+    ui_row_menu(true, clicked_drive);
 }
 
 /* ---- content header ---- */
@@ -1052,7 +1098,9 @@ void ui_content_header(void) {
             else if (pr.clicked == n - 1) app_reload();
             if (pr.submitted) ui_menu_eat_activation();   /* Enter belonged to the path bar; restored focus must not activate a header button */
             if (pr.submitted && pr.submitted[0]) {
-                if (fs_is_dir(pr.submitted)) app_navigate(pr.submitted);
+                enum shell_kind kind = shell_shortcut(pr.submitted);
+                if (kind != SHELL_NONE) act_open_terminal(A.path, kind);
+                else if (fs_is_dir(pr.submitted)) app_navigate(pr.submitted);
                 else {
                     char d[DLG_TOAST_DESC_CAP];   /* CUI keeps 255 bytes of a description */
                     dlg_path_fit(pr.submitted, d, sizeof d);

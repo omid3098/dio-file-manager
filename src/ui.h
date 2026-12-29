@@ -6,6 +6,7 @@
 #include "fs.h"
 #include "crash.h"
 #include "shellmenu.h"
+#include "shell.h"
 #include <stdio.h>
 
 #ifdef _MSC_VER
@@ -166,6 +167,7 @@ void ui_popup_snapshot(FILE *f);
 bool ui_popup_open_any(cui_ctx *ui);
 bool ui_toast_alive(cui_ctx *ui, int id);
 void ui_popups_close_all(cui_ctx *ui);
+void ui_popups_reap(cui_ctx *ui);
 bool app_path_of(int vis_index, char *out, size_t cap);
 void app_toggle_file_icons(void);
 bool app_is_narrow(void);
@@ -225,12 +227,12 @@ int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur);
 void ui_snap_rect(FILE *f, const char *key, cui_rect r);
 cui_rect ctxmenu_last_rect(void);
 #define ctxmenu_item(ui, label, ...) ctxmenu_item_ex((ui), (label), &(cui_menu_item_opts){__VA_ARGS__})
-void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags, POINT point);
+void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags);
 void ctxmenu_shell_items(bool direct);
 void ctxmenu_shell_more(void);
 void act_rename(void);
 void act_new_folder(void);
-void act_open_terminal(void);               /* starts the terminal on a worker: the window never waits for a process start */
+void act_open_terminal(const char *path, enum shell_kind kind);
 #define WM_DFM_TERMINAL (WM_APP + 20)       /* posted by that worker when the start failed (lParam: the job): the window shows the toast */
 void act_terminal_failed(void *job);        /* the window's thread, for WM_DFM_TERMINAL: queue the failure; the next frame shows the toast */
 bool act_modal_open(void);
@@ -254,8 +256,9 @@ enum ctx_act {
     CTX_CUT, CTX_COPY, CTX_RENAME, CTX_TRASH,
     CTX_REMOVE_RECENT, CTX_STAR, CTX_ADD_SIDEBAR, CTX_COPY_PATH, CTX_PROPS,
     CTX_SELECT_ALL, CTX_NEW_FOLDER, CTX_PASTE, CTX_TERMINAL, CTX_FRESH_TRASH,
-    CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY, CTX_PREVIEW
+    CTX_TRASH_RESTORE, CTX_TRASH_DELETE, CTX_TRASH_EMPTY, CTX_PREVIEW, CTX_EJECT
 };
+void act_path(enum ctx_act act, const char *path);
 enum ctx_act views_trash_menu(bool ctx_item, bool *keyboard);
 void views_frame(void);
 bool views_modal_open(void);
@@ -433,6 +436,8 @@ int ui_toast_s(const char *title, const char *desc, cui_tone tone, float dur);
 void ui_toast_hr(const char *title, uint32_t code, const char *path);
 void ui_sidebar_header(void);
 void ui_sidebar_places(void);
+void ui_row_menu(bool sidebar, const fs_drive *drive);
+void ui_eject_frame(void);
 void drive_usage_text(const fs_drive *d, char *out, size_t cap);   /* ui_views.c: the sidebar tooltip of a drive */
 
 void ui_sidebar_slide_begin(float shown, float full, float height);   /* inside a clipped row `shown` wide: the sidebar's own `full` width, moved left so only `shown` of it shows */

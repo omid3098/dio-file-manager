@@ -25,7 +25,7 @@ The window follows the Windows light or dark setting.
 - Grid view with four icon sizes and a list view (Name, Size, Modified, Type), joined by one continuous zoom slider, with per-folder view and sort persistence (inherited by subfolders, with Set as Default and Reset).
 - Folder sizes in the list view, measured on background threads so the window never waits.
 - A disk tree (Ctrl+3, or the third toggle in the view menu): the open folder as a treemap, where each file or folder is a rectangle as big as its share, with the biggest folders opened one level down. Use it to see what fills a drive.
-- A sidebar with Recent, Just Made, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Removable drives have an Eject button.
+- A sidebar with Recent, Just Made, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Right-click a drive here or in Other Locations to open it, open a terminal, copy its path, see Windows options and properties, or eject a removable drive.
 - Drive growth chips ("What grew"): fixed drives that grew by at least 100 MB show a `+GB` chip and a lighter segment on the bar; clicking it lists which folders grew over the past week.
 - Just Made: tracks files created on your fixed drives over the last 24 hours, grouped by folder with file count and total size, with one-key Move to Trash and Undo.
 - Copy, move, rename, new folder and Move to Trash with Undo, on worker threads, with a progress ring and a dialog for name conflicts (Replace, Keep Both, Skip).
@@ -36,9 +36,9 @@ The window follows the Windows light or dark setting.
 - Drag files out to other programs and drop files in.
 - Select with a box, with Ctrl and click, or with the keyboard (Ctrl+Space toggles selection in Details view).
 - Search inside a folder and everything below it; queries still match when typed on the wrong keyboard layout between English and Persian.
-- Open With, Open in Terminal, Properties, Copy Path, and Open File Location for shortcuts.
+- Right-click a folder or the folder background for Open in Terminal. Other actions include Open With, Properties, Copy Path, and Open File Location for shortcuts.
 - The folder you are looking at updates by itself when files are added, renamed or removed.
-- Back and forward with Alt+Left and Alt+Right or the mouse buttons, and a path bar you can type in (Ctrl+L).
+- Back and forward with Alt+Left and Alt+Right or the mouse buttons. In a folder, press Ctrl+L and enter a path, or type `cmd` for Command Prompt or `pws` for PowerShell in that folder.
 - Built-in verified GitHub release updates with rollback, plus local privacy-safe crash reports.
 - Optional: use it as the program Windows opens folders with, Win+E included. It can be switched off again and restores the previous setting exactly.
 

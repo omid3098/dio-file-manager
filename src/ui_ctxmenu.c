@@ -91,10 +91,12 @@ static bool cascade_begin(cui_ctx *ui, int d, cui_id id) {
     cascade_depth = d;
     cascade_level *l = cascade + d;
     l->id = id; l->count = 0; l->icons = true; l->rect = cui_get_rect(ui, id);
-    ui->nodes[cui__current(ui)].max_h = CUI_MIN(420, ui->vh - 16);
+    /* A folder's 13 actions and three separators fit with Properties visible on a tall window. */
+    float height = CUI_MIN(d ? 420.0f : 456.0f, ui->vh - 16);
+    ui->nodes[cui__current(ui)].max_h = height;
     cui_box box = {.width = CUI_FILL, .height = CUI_FIT};
     int scroll = cui__scroll_begin_ex(ui, cascade_scroll(d), &box, false);
-    ui->nodes[scroll].max_h = CUI_MIN(408, ui->vh - 28); l->view = cui_get_rect(ui, cascade_scroll(d));
+    ui->nodes[scroll].max_h = height - 12; l->view = cui_get_rect(ui, cascade_scroll(d));
     return true;
 }
 static bool in_triangle(cui_vec2 p, cui_vec2 a, cui_vec2 b, cui_vec2 c) {
@@ -234,7 +236,14 @@ static void shell_clear(void) {
     if (shell_session) shellmenu_close(); shell_session = 0;
     for (int i = 0; i <= CASCADE_MAX; i++) shell_free_level(shell_levels + i);
 }
-void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags, POINT point) {
+void ctxmenu_shell_start(const char *folder, const char *const *paths, size_t count, unsigned flags) {
+    cui_vec2 m = cui_mouse_pos(A.ui);
+    float dpi = cui_dpi_scale(A.ui);
+    POINT point = {(LONG)(m.x * dpi), (LONG)(m.y * dpi)};
+    ClientToScreen((HWND)A.hwnd, &point);
+    unsigned mods = cui_key_mods(A.ui);
+    if (mods & CUI_MOD_SHIFT) flags |= SM_SHIFT;
+    if (mods & CUI_MOD_CTRL) flags |= SM_CTRL;
     shell_clear(); shell_session = shellmenu_open((HWND)A.hwnd, folder, paths, count, flags, point);
     shell_levels[0].requested = cui_time(A.ui); shell_levels[0].tries = 1;
 }
@@ -442,8 +451,20 @@ void ui_location_tooltip(cui_ctx *ui, cui_id id, const char *path, cui_rect labe
     cui__float_end(ui);
 }
 
-/* Close every open CUI popup (the one call main.c needs, so cui__ calls stay in this file). */
 void ui_popups_close_all(cui_ctx *ui) { cui__close_all_popups(ui); }
+
+/* Navigation or a resize can remove the scope that normally dismisses a popup.
+ * A popup opened after its draw site still needs its first frame. */
+void ui_popups_reap(cui_ctx *ui) {
+    for (int i = 0; i < ui->popup_count; i++) {
+        cui_popup *p = &ui->popups[i];
+        if (p->open && p->last_frame != ui->frame && p->opened_frame != ui->frame) {
+            p->open = false;
+            p->s = (cui_spring){0};
+            cui_request_redraw(ui);   /* menu_frame_begin releases the shell session. */
+        }
+    }
+}
 
 /* Any menu, popover, path-bar menu or view-options popup is open: one check over every CUI popup. */
 bool ui_popup_open_any(cui_ctx *ui) {
@@ -587,7 +608,8 @@ bool ctxmenu_begin(cui_ctx *ui, const char *id, bool open_here) {
         cascade_close(ui, 1);
         memset(cascade, 0, sizeof cascade);
         for (int d = 0; d <= CASCADE_MAX; d++) cascade[d].highlight = cascade[d].hovered = -1;
-        cascade[0].pointer_ready = true;
+        /* A popup clamped to the window can open under the pointer. Wait for movement before hovering. */
+        cascade[0].opened_mouse = cui_mouse_pos(ui);
         cascade[0].dir = 1;
         cui_scroll_state *st = cui_state(ui, cascade_scroll(0), sizeof *st); memset(st, 0, sizeof *st);
         cui__popup_set(ui, pid, true);

@@ -296,7 +296,10 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
 - History is Explorer's: every folder change (double click, sidebar, path bar, typed path, Alt+Up) is one step; the
   same folder again, in any letter case, is none; a new step after Back drops Forward; the first folder of a window
   has no Back.
-- Ctrl+L types a path; Ctrl+F searches below the current folder; typing a letter in the view
+- In a folder, Ctrl+L accepts a path or a shell shortcut. `cmd` opens Command Prompt and `pws`, `pwsh` or `powershell`
+  opens PowerShell 7 when installed, falling back to Windows PowerShell. Shortcuts ignore case and surrounding
+  whitespace, start in the open folder and leave the view and history unchanged.
+- Ctrl+F searches below the current folder; typing a letter in the view
   starts the search as well (only while the file view has the keyboard: not in the path field, the
   rename or new-folder popover, the search field or an open menu); Esc ends it and returns to the folder.
   Opening search again restores keyboard focus to its field, including after visiting special places.
@@ -333,12 +336,13 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
 - Delete moves to the Recycle Bin and shows a toast "“name” moved to Trash" with Undo.
   Shift+Delete deletes for ever after a confirm dialog.
 - Right click on an item: Open, Open With…, Cut, Copy, Rename, Move to Trash, Star, Copy Path,
-  More Options, Properties. Folders also offer Add to Sidebar. On the background: New Folder, Paste,
+  More Options, Properties. A single folder also offers Add to Sidebar and Open in Terminal, including
+  in search results, Recent and Starred. On the background: New Folder, Paste,
   Select All, Open in Terminal, More Options, Properties. More Options opens the installed Windows
   shell extensions, including 7-Zip, Send to, and (on a folder background) New. Standard commands
   already provided by Dio are removed only from root leaf entries; submenu contents retain their original commands.
-  More Options is available in real folders and on one real item in Recent, Starred or search, and hidden in Trash,
-  Just Made and Other Locations. Shift + right click opens these extensions directly with extended commands,
+  More Options is available in real folders, on drive rows and on one real item in Recent, Starred or search.
+  Trash and Just Made omit it. Shift + right click on a file or folder opens these extensions directly with extended commands,
   selecting an unselected item first in Grid, List, Details and Tree.
   Shell extensions use Halo cascading menus, with a 120 ms hover dwell and 250 ms diagonal grace.
   Arrows skip disabled rows; Right or Enter opens a submenu, Left or Esc returns one level.
@@ -399,6 +403,9 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   above 90% used; no legend). Its readout sits on the name line: used/total in the unit of the drive's total (TB from
   1 TB, GB from 1 GB, else MB; on hover the used size and share). The name gives way to it with an ellipsis. A drive
   with a meter is 64 px tall. Clicking a row, the meter included, opens the drive.
+  Right-click a drive here or in the sidebar for Open, Open in Terminal, Eject (removable drives only),
+  Copy Path, More Options and Properties. These actions target the drive root. The sidebar also keeps
+  Remove from Sidebar and, when needed, Show Hidden Places.
 - A file that is still being copied into the shown folder is listed under its final name, dimmed, with
   "Copying..." in the size column (list) and no thumbnail. The copy writes to a hidden temporary name
   `.<name>.dfm-copy-<pid>-<n>.tmp`; the listing shows such a file only while the copying process is alive and

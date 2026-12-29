@@ -6,11 +6,15 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef DFM_SHELL_TEST
+BOOL WINAPI shell_test_process(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL,
+                               DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
+#define CreateProcessW shell_test_process
 BOOL WINAPI shell_test_execute(SHELLEXECUTEINFOW *info);
 HRESULT WINAPI shell_test_chooser(HWND owner, const OPENASINFO *info);
 DWORD WINAPI shell_test_attributes(LPCWSTR path);
@@ -201,35 +205,72 @@ HRESULT shell_open_with(HWND owner, const char *path) {
     info.pcszFile = w; info.oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_EXEC;
     hr = SHOpenWithDialog(owner, &info); free(w); return quiet_cancel(hr);
 }
-HRESULT shell_terminal(const char *folder) {
-    wchar_t *w = dfm_wide(folder), *cmd, *terminal_dir, wt[MAX_PATH], comspec[32768];
+enum shell_kind shell_shortcut(const char *text) {
+    while (isspace((unsigned char)*text)) text++;
+    size_t n = strlen(text);
+    while (n && isspace((unsigned char)text[n - 1])) n--;
+    if (n == 3 && !_strnicmp(text, "cmd", n)) return SHELL_CMD;
+    if ((n == 3 && !_strnicmp(text, "pws", n)) || (n == 4 && !_strnicmp(text, "pwsh", n)) ||
+        (n == 10 && !_strnicmp(text, "powershell", n))) return SHELL_POWERSHELL;
+    return SHELL_NONE;
+}
+
+static void console_path(enum shell_kind kind, wchar_t exe[32768]) {
+    DWORD n;
+    if (kind == SHELL_POWERSHELL) {
+        /* Explicit PATH avoids implicitly searching the folder Dio was started from. */
+        wchar_t path[32768];
+        n = GetEnvironmentVariableW(L"PATH", path, 32768);
+        if (n && n < 32768) {
+            n = SearchPathW(path, L"pwsh.exe", NULL, 32768, exe, NULL);
+            if (n && n < 32768) return;
+        }
+        n = ExpandEnvironmentStringsW(L"%ProgramFiles%\\PowerShell\\7\\pwsh.exe", exe, 32768);
+        if (n && n <= 32768 && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) return;
+    } else {
+        n = GetEnvironmentVariableW(L"COMSPEC", exe, 32768);
+        if (n && n < 32768) return;
+    }
+    if (!GetSystemDirectoryW(exe, 32768)) { *exe = 0; return; }
+    wcscat_s(exe, 32768, kind == SHELL_POWERSHELL ? L"\\WindowsPowerShell\\v1.0\\powershell.exe" : L"\\cmd.exe");
+}
+
+HRESULT shell_terminal(const char *folder, enum shell_kind kind) {
+    wchar_t *w = dfm_wide(folder), exe[32768];
     STARTUPINFOW si = {sizeof(si)}; PROCESS_INFORMATION pi = {0};
-    BOOL ok; size_t n;
+    BOOL ok = FALSE;
+    HRESULT hr;
     if (!w) return HRESULT_FROM_WIN32(GetLastError());
     if (GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) { free(w); return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND); }
-    n = wcslen(w) + MAX_PATH + 32; cmd = malloc(n * sizeof(wchar_t));
-    terminal_dir = dfm_join(w, L".");
-    if (!cmd || !terminal_dir) { free(cmd); free(terminal_dir); free(w); return E_OUTOFMEMORY; }
-    _snwprintf_s(cmd, n, _TRUNCATE, L"-d \"%s\"", terminal_dir);
     { wchar_t ms[16];   /* test mode: rehearse a slow process start, as on a busy computer */
       DWORD got = GetEnvironmentVariableW(L"DFM_TEST_TERMINAL_DELAY_MS", ms, 16);
       if (got && got < 16) Sleep((DWORD)_wtoi(ms)); }
-    HRESULT test = test_launch(L"DFM_TEST_TERMINAL", cmd, w);
-    if (test != S_FALSE) { free(cmd); free(terminal_dir); free(w); return test; }
-    if (SearchPathW(NULL, L"wt.exe", NULL, MAX_PATH, wt, NULL)) {
-        /* The launcher is hidden. Windows Terminal creates the requested GUI. */
-        _snwprintf_s(cmd, n, _TRUNCATE, L"\"%s\" -d \"%s\"", wt, terminal_dir);
-        ok = CreateProcessW(wt, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, w, &si, &pi);
-    } else ok = FALSE;
-    if (!ok) {
-        DWORD len = GetEnvironmentVariableW(L"COMSPEC", comspec, 32768);
-        if (!len || len >= 32768) wcscpy_s(comspec, 32768, L"C:\\Windows\\System32\\cmd.exe");
-        /* A visible console is the requested terminal, never a helper console. */
-        ok = CreateProcessW(comspec, NULL, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, w, &si, &pi);
+    if (kind == SHELL_TERMINAL) {
+        size_t n = wcslen(w) + MAX_PATH + 32;
+        wchar_t *cmd = malloc(n * sizeof(wchar_t)), *dir = dfm_join(w, L".");
+        if (!cmd || !dir) { free(cmd); free(dir); free(w); return E_OUTOFMEMORY; }
+        _snwprintf_s(cmd, n, _TRUNCATE, L"-d \"%s\"", dir);
+        hr = test_launch(L"DFM_TEST_TERMINAL", cmd, w);
+        if (hr == S_FALSE && !test_log) {
+            DWORD len = SearchPathW(NULL, L"wt.exe", NULL, MAX_PATH, exe, NULL);
+            if (len && len < MAX_PATH) {
+                _snwprintf_s(cmd, n, _TRUNCATE, L"\"%s\" -d \"%s\"", exe, dir);
+                ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, w, &si, &pi);
+            }
+        }
+        free(cmd); free(dir);
+    } else {
+        console_path(kind, exe);
+        hr = test_launch(L"DFM_TEST_TERMINAL", PathFindFileNameW(exe), w);
     }
-    { DWORD error = GetLastError(); free(cmd); free(terminal_dir); free(w);
-      if (!ok) return HRESULT_FROM_WIN32(error); }
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return S_OK;
+    if (hr == S_FALSE && !ok && !logged("terminal", folder)) {
+        if (kind == SHELL_TERMINAL) console_path(SHELL_CMD, exe);
+        ok = CreateProcessW(exe, NULL, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, w, &si, &pi);
+        if (!ok) hr = HRESULT_FROM_WIN32(GetLastError());
+    }
+    if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    free(w);
+    return FAILED(hr) ? hr : S_OK;
 }
 HRESULT shell_copy_path(HWND owner, const char *path) {
     wchar_t *w = dfm_wide(path); HGLOBAL data; void *p; DWORD error = 0;

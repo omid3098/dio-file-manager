@@ -451,20 +451,17 @@ static void lnk_poll(void) {
     shortcut_release(j);
 }
 
-static void copy_path(void) {
-    int i = first_selected();
-    char p[FS_PATH_MAX];
-    if (i < 0) return;
-    app_path_of(i, p, sizeof p);
-    report(shell_copy_path(hwnd(), p), "Could not copy the path", p);
+void act_path(enum ctx_act act, const char *path) {
+    if (act == CTX_TERMINAL) act_open_terminal(path, SHELL_TERMINAL);
+    if (act == CTX_COPY_PATH) report(shell_copy_path(hwnd(), path), "Could not copy the path", path);
+    if (act == CTX_PROPS) report(shell_properties(hwnd(), path), "Could not show properties", path);
 }
 
-static void properties(bool item) {
+static void listing_path_action(enum ctx_act act, bool item) {
     int i = item ? first_selected() : -1;
     char p[FS_PATH_MAX];
-    if (item && i < 0) return;
-    if (item) app_path_of(i, p, sizeof p); else snprintf(p, sizeof p, "%s", A.path);
-    report(shell_properties(hwnd(), p), "Could not show properties", p);
+    if (item && (i < 0 || !app_path_of(i, p, sizeof p))) return;
+    act_path(act, item ? p : A.path);
 }
 
 static void begin_popover(int pop, const char *name, const char *target, int stem_bytes) {
@@ -498,13 +495,13 @@ void act_new_folder(void) {
 
 /* Starting a process can take a second or more on a busy computer (security scans, a slow disk or network folder).
  * It runs on a worker, so the window answers the whole time; only a failure comes back, as a message. */
-typedef struct terminal_job { char path[FS_PATH_MAX]; HRESULT hr; HWND window; struct terminal_job *next; } terminal_job;
+typedef struct terminal_job { char path[FS_PATH_MAX]; enum shell_kind kind; HRESULT hr; HWND window; struct terminal_job *next; } terminal_job;
 static terminal_job *terminal_failed;   /* failures the window has received, shown by the next frame (window thread only) */
 
 static DWORD WINAPI terminal_worker(void *p) {
     crash_thread_init();
     terminal_job *j = p;
-    j->hr = shell_terminal(j->path);
+    j->hr = shell_terminal(j->path, j->kind);
     if (!FAILED(j->hr) || !PostMessageW(j->window, WM_DFM_TERMINAL, 0, (LPARAM)j)) free(j);   /* no window to tell: nothing to show */
     return 0;
 }
@@ -526,16 +523,16 @@ static void terminal_report_failures(void) {
     }
 }
 
-void act_open_terminal(void) {
+void act_open_terminal(const char *path, enum shell_kind kind) {
     terminal_job *j;
     HANDLE thread;
-    if (A.loc != LOC_FOLDER) return;
     j = calloc(1, sizeof *j);
-    if (!j) { report(E_OUTOFMEMORY, "Could not open the terminal", A.path); return; }
-    snprintf(j->path, sizeof j->path, "%s", A.path);
+    if (!j) { report(E_OUTOFMEMORY, "Could not open the terminal", path); return; }
+    snprintf(j->path, sizeof j->path, "%s", path);
+    j->kind = kind;
     j->window = hwnd();
     thread = CreateThread(NULL, 0, terminal_worker, j, 0, NULL);
-    if (!thread) { HRESULT hr = HRESULT_FROM_WIN32(GetLastError()); free(j); report(hr, "Could not open the terminal", A.path); return; }
+    if (!thread) { HRESULT hr = HRESULT_FROM_WIN32(GetLastError()); free(j); report(hr, "Could not open the terminal", path); return; }
     CloseHandle(thread);
 }
 
@@ -571,14 +568,20 @@ void act_keys(int delete_mods) {
         else if (delete_mods == 0) do_trash(true);
         if (act_modal_open()) return;
     }
-    if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) properties(A.sel_n > 0);
+    if (cui_shortcut(ui, CUI_MOD_ALT, CUI_KEY_ENTER)) listing_path_action(CTX_PROPS, A.sel_n > 0);
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_D) && !cui_wants_keyboard(ui) && A.loc == LOC_FOLDER && !A.searching) app_sidebar_add(A.path);   /* GNOME's Add to Bookmarks */
     if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_Z)) act_undo();
 }
 
 /* Call at the start of each frame: a new right click has no item until a view claims it. */
 void act_pre_frame(void) {
+    ui_eject_frame();
     if (cui_mouse_clicked(A.ui, CUI_MOUSE_RIGHT)) A.ctx_item = false;
+}
+
+static int selected_folder(void) {
+    int i = A.sel_n == 1 ? first_selected() : -1;
+    return i >= 0 && (app_item(i)->flags & FS_DIR) ? i : -1;
 }
 
 static enum ctx_act menu_items(bool *keyboard) {
@@ -596,7 +599,9 @@ static enum ctx_act menu_items(bool *keyboard) {
     bool virt = A.loc != LOC_FOLDER || A.searching;   /* Recent, Starred or search results: items from many folders */
     if (G.ctx_item && A.sel_n > 0) {
         bool one = A.sel_n == 1;
+        int sel0 = selected_folder();
         if (ui_cmi("Open", CUI_ICON_FOLDER_OPEN, "Enter", false)) act = CTX_OPEN;
+        if (sel0 >= 0 && ui_cmi("Open in Terminal", CUI_ICON_TERMINAL, NULL, false)) act = CTX_TERMINAL;
         if (ui_cmi("Open With\xE2\x80\xA6", CUI_ICON_EXTERNAL_LINK, NULL, !one)) act = CTX_OPEN_WITH;
         if (ui_cmi("Preview", CUI_ICON_EYE, "Space", !one || (app_item(first_selected())->flags & FS_INCOMING))) act = CTX_PREVIEW;
         if (cmp_can_open() && ui_cmi("Compare Pictures", CUI_ICON_LAYERS, NULL, false)) act = CTX_COMPARE;   /* only with exactly two pictures selected */
@@ -611,8 +616,7 @@ static enum ctx_act menu_items(bool *keyboard) {
         if (A.loc == LOC_RECENT && ui_cmi("Remove from Recent", CUI_ICON_X, NULL, false)) act = CTX_REMOVE_RECENT;
         cui_menu_separator(ui);
         if (ui_cmi(app_selection_all_starred() ? "Unstar" : "Star", CUI_ICON_STAR, NULL, false)) act = CTX_STAR;
-        int sel0 = one ? first_selected() : -1;
-        if (sel0 >= 0 && (app_item(sel0)->flags & FS_DIR)) {
+        if (sel0 >= 0) {
             char fp[FS_PATH_MAX];
             app_path_of(sel0, fp, sizeof fp);
             if (!app_sidebar_has(fp) && ui_cmi("Add to Sidebar", CUI_ICON_BOOKMARK, NULL, false)) act = CTX_ADD_SIDEBAR;
@@ -656,11 +660,8 @@ static void context_menu(void) {
             (G.ctx_item ? (n > 0 && (!virt || A.sel_n == 1)) : !virt);
         G.shell_direct = G.shell_allowed && (cui_key_mods(ui) & CUI_MOD_SHIFT);
         if (G.shell_allowed) {
-            POINT point = {(LONG)(m.x * cui_dpi_scale(ui)), (LONG)(m.y * cui_dpi_scale(ui))}; ClientToScreen(hwnd(), &point);
-            unsigned mods = cui_key_mods(ui), flags = G.shell_direct ? SM_EXTENDED : 0;
-            if (mods & CUI_MOD_SHIFT) flags |= SM_SHIFT;
-            if (mods & CUI_MOD_CTRL) flags |= SM_CTRL;
-            ctxmenu_shell_start(A.path, (const char *const *)paths, n, flags, point);
+            unsigned flags = G.shell_direct ? SM_EXTENDED : (n == 1 && selected_folder() >= 0 ? SM_TERMINAL : 0);
+            ctxmenu_shell_start(A.path, (const char *const *)paths, n, flags);
         }
         free_paths(paths, n);
     }
@@ -687,11 +688,9 @@ static void context_menu(void) {
         case CTX_REMOVE_RECENT: remove_recent(); break;
         case CTX_STAR: app_star_toggle_selection(); break;
         case CTX_ADD_SIDEBAR: { int i = first_selected(); char p[FS_PATH_MAX]; if (i >= 0) { app_path_of(i, p, sizeof p); app_sidebar_add(p); } break; }
-        case CTX_COPY_PATH: copy_path(); break;
-        case CTX_PROPS: properties(G.ctx_item); break;
+        case CTX_COPY_PATH: case CTX_PROPS: case CTX_TERMINAL: listing_path_action(act, G.ctx_item); break;
         case CTX_NEW_FOLDER: act_new_folder(); break;
         case CTX_PASTE: do_paste(); break;
-        case CTX_TERMINAL: act_open_terminal(); break;
         case CTX_TRASH_RESTORE: views_restore_selection(); break;
         case CTX_TRASH_DELETE: views_ask_delete(keyboard); break;
         case CTX_TRASH_EMPTY: views_ask_empty(); break;

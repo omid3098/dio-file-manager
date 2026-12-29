@@ -30,7 +30,7 @@ static bool guid_verb(const wchar_t *s) {
     return s[0] == L'{' && wcslen(s) == 38 && SUCCEEDED(CLSIDFromString(s, &g));
 }
 
-unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, bool background) {
+unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, unsigned flags) {
     static const wchar_t *const verbs[] = {L"open",L"opennewprocess",L"opennewwindow",L"explore",L"openas",L"cut",L"copy",L"paste",L"delete",L"rename",L"properties",L"copyaspath",L"pintohome",L"pintohomefile"};
     unsigned n = 0;
     for (unsigned i = 0; i < count; i++) {
@@ -39,7 +39,8 @@ unsigned shellmenu_filter(sm_row *rows, unsigned count, bool root, bool backgrou
         if (!(r->flags & SM_SEPARATOR) && !r->label[0]) continue;
         if (root && !r->submenu) {
             for (unsigned j = 0; j < sizeof verbs / sizeof *verbs; j++) if (!_wcsicmp(r->verb, verbs[j])) drop = true;
-            if (background && (!_wcsicmp(r->verb, L"openinterminal") || !_wcsicmp(r->verb, L"{9F156763-7844-4DC4-B2B1-901F640F5155}"))) drop = true;
+            if ((flags & SM_TERMINAL) && (!_wcsicmp(r->verb, L"openinterminal") || !_wcsicmp(r->verb, L"{9F156763-7844-4DC4-B2B1-901F640F5155}"))) drop = true;
+            if ((flags & SM_EJECT) && !_wcsicmp(r->verb, L"eject")) drop = true;
         }
         if (!r->submenu && !(r->flags & SM_SEPARATOR)) for (unsigned j = 0; j < count; j++) {
             sm_row *other = rows + j;
@@ -386,7 +387,7 @@ static unsigned enumerate(HMENU menu, sm_row *rows) {
         if (r->cmd && helper.cm) IContextMenu_GetCommandString(helper.cm, r->cmd - 1, GCS_VERBW, NULL, (LPSTR)r->verb, 127);
         r->verb[127] = 0; bitmap(r, mi.hbmpItem); n++;
     }
-    return shellmenu_filter(rows, n, menu == helper.root, helper.folder[0] && (helper.flags & 0x100));
+    return shellmenu_filter(rows, n, menu == helper.root, helper.flags);
 }
 
 static HRESULT query_shell(const sm_frame *f) {
@@ -489,7 +490,7 @@ static void request_run(sm_frame *f) {
     if (f->op == SM_CLOSE) { if (f->session == helper.session) { if (helper.fixture) fixture_log("close"); session_end(); } check_exit(); return; }
     HRESULT hr = S_OK;
     if (f->op == SM_QUERY) {
-        session_end(); helper.session = f->session; helper.flags = f->flags | (!f->count ? 0x100u : 0);
+        session_end(); helper.session = f->session; helper.flags = f->flags | (!f->count ? SM_TERMINAL : 0);
         helper.point = (POINT){f->x, f->y}; SetWindowPos(helper.hwnd, NULL, f->x, f->y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER);
         KillTimer(helper.hwnd, 1);
         const char *mode = helper.test ? getenv("DFM_TEST_SHELL_MENU") : NULL;
