@@ -136,9 +136,8 @@ def inside():
                 U.DestroyWindow(helpers.pop())
         print(json.dumps(results[-1]), flush=True)
 
-    def bottom_bar(a):
+    def bottom_bar(c):
         """The bottom bar's controls left to right: Back, Forward, view options (empty when there is no bar)."""
-        c = a.state()['chrome']
         h = (c['client'][3] - c['client'][1]) / c['scale']
         return sorted((r for r in c['nodrag'] if r[1] >= h - 46 and r[1] > 46 and r[2] <= 72), key=lambda r: r[0])
 
@@ -163,7 +162,7 @@ def inside():
     def history_clicks(a, tag):
         """Back and Forward in the bottom bar take real clicks: Back leaves folder B for A, Forward returns."""
         g = Geo(a)
-        bar = bottom_bar(a)
+        bar = bottom_bar(g.c)
         assert len(bar) == 3, f'{tag}: bottom bar {bar}'
         back, fwd = bar[0], bar[1]
         assert back[2] >= 28 and fwd[2] >= 28, f'{tag}: Back or Forward has no hit area {back} {fwd}'
@@ -428,7 +427,7 @@ def inside():
                     want = HTMAXBUTTON if i == 1 else HTCLIENT
                     assert h == want, f'{theme} {cw} px: the {names[i]} button answers hit-test {h}, not {want}'
                 counts[cw] = len(others)
-                bar = bottom_bar(a)
+                bar = bottom_bar(c)
                 if cw < 683:
                     assert len(bar) == 3, f'{theme} {cw} px: the bottom bar should hold Back, Forward and view options: {bar}'
                     assert all(r[0] >= 0 and r[0] + r[2] <= cw + 0.5 for r in bar), f'{theme} {cw} px: bottom bar control outside the window {bar}'
@@ -563,7 +562,9 @@ def inside():
                 assert abs(view[3] - 210) < 1, f'The 683 px menu is not held to the window (210 px): it would not need to scroll {view}'
             if os.environ.get('DFM_CHROME_PICTURES') and cw == 360:
                 shutil.copyfile(str(a.base) + '.png', Path(os.environ['DFM_CHROME_PICTURES']) / f'menu-{theme}-360x280-keyboard-last.png')
-            for n in range(7):
+            rows = base.FOLDER_MENU_ROWS + (cw >= 683)
+            assert len(a.state()['menu_rows']) == rows
+            for n in range(rows - 1):
                 step(0x26, f'Up {n + 2}')
             for n in range(12):
                 step(0x28, f'Down {n + 1}')   # passes the end and wraps to the top
@@ -573,7 +574,7 @@ def inside():
             time.sleep(.6)
             # Show Hidden Files follows the three theme rows. The wide menu also puts Search first.
             hidden_row = 3 + (cw >= 683)
-            for n in range(5):  # Wrap from the bottom, including Show App Icons.
+            for n in range(rows - hidden_row):
                 step(0x26, f'Up {n + 1} on a freshly opened menu')
             assert a.state()['menu_index'] == hidden_row
             a.key(13)
@@ -594,7 +595,7 @@ def inside():
         the mouse wheel and with the keyboard, and the keyboard's highlighted row stays on screen."""
         set_client(a, 360, 280)
         g = Geo(a)
-        bar = bottom_bar(a)
+        bar = bottom_bar(g.c)
         assert len(bar) == 3, f'bottom bar {bar}'
 
         def open_menu():
@@ -658,7 +659,7 @@ def inside():
             time.sleep(.4)
             s = a.snap()
             h = client_h(s)
-            bar = bottom_bar(a)
+            bar = bottom_bar(s['chrome'])
             assert len(bar) == 3, f'{what}: bottom bar {bar}'
             for r in bar:
                 assert r[1] >= 0 and r[1] + r[3] <= h + 0.5, f'{what} folder at 360x280: bottom-bar button {r} reaches below the {h:.1f} px window'
@@ -682,7 +683,7 @@ def inside():
         a.click(*g.mid(hdr[3]))
         a.until('The main menu did not open', lambda: a.state()['popups'] >= 1)
         time.sleep(.4)
-        assert len(a.state()['menu_rows']) == 8, f"The 360 px main menu should hold Show App Icons and Check for Updates: {a.state()['menu_rows']}"
+        assert len(a.state()['menu_rows']) == base.FOLDER_MENU_ROWS, f"Unexpected 360 px folder menu: {a.state()['menu_rows']}"
 
     def menu_switch(a, theme):
         """The main menu holds the default file manager switch inside the window, in the sidebar (1280 px) and in the narrow header menu (360 px)."""
@@ -759,7 +760,7 @@ def inside():
         a.key(49, (17,)); a.until('Ctrl+1 did not switch to the grid', lambda: a.state()['zoom'] >= 2)
         set_client(a, 600, 700)
         if os.environ.get('DFM_CHROME_PICTURES'):
-            a.click(*g.mid(bottom_bar(a)[2]))
+            a.click(*g.mid(bottom_bar(a.state()['chrome'])[2]))
             time.sleep(.5)
             a.snap()
             shutil.copyfile(str(a.base) + '.png', Path(os.environ['DFM_CHROME_PICTURES']) / f'view-menu-narrow-{theme}-600.png')

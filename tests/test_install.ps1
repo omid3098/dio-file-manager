@@ -1,5 +1,5 @@
 # Local installer checks. The pipe test launches a windowless GUI fixture.
-param([switch]$PipeChild, [string]$NativeProbe)
+param([switch]$PipeChild, [string]$NativeProbe, [int]$LoopbackPort, [string]$PackedExe)
 
 $ErrorActionPreference = 'Stop'
 $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
@@ -25,9 +25,24 @@ function Assert($condition, $message) {
     if (-not $condition) { throw $message }
 }
 
+$assetUrl = 'https://github.com/omid3098/dio-file-manager/releases/download/v1.2.3/dio-file-manager.exe'
+function Invoke-RestMethod {
+    param([switch]$UseBasicParsing, $Uri, $Headers, $UserAgent)
+    Assert ($Uri -ceq 'https://api.github.com/repos/omid3098/dio-file-manager/releases/latest') "Unexpected API $Uri"
+    Assert ($Headers.Accept -eq 'application/vnd.github+json' -and $UserAgent) 'Missing GitHub API headers'
+    if ($LoopbackPort) {
+        return Microsoft.PowerShell.Utility\Invoke-RestMethod -UseBasicParsing -Uri "http://127.0.0.1:$LoopbackPort/$case" -Headers $Headers -UserAgent $UserAgent
+    }
+    $image = if ($PipeChild) { $env:DFM_PIPE_FIXTURE } elseif ($case -eq 'startup-error') { $crashFixture } else { $fixture }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = 'sha256:' + [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($image))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    return @{ assets = @(@{ name = 'dio-file-manager.exe'; digest = $digest; browser_download_url = $assetUrl }) }
+}
+
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $OutFile)
-    Assert ($Uri -eq 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe') "Unexpected download $Uri"
+    Assert ($Uri -ceq $assetUrl) "Unexpected download $Uri"
     if ($PipeChild) {
         if ($env:DFM_OVERLAP_WAIT_FILE) {
             for ($w = 0; $w -lt 200 -and -not [IO.File]::Exists($env:DFM_OVERLAP_WAIT_FILE); $w++) {
@@ -39,6 +54,9 @@ function Invoke-WebRequest {
     }
     Assert ($OutFile.StartsWith($work + [IO.Path]::DirectorySeparatorChar)) "Unexpected destination $OutFile"
     $downloadPaths.Add($OutFile)
+    if ($LoopbackPort) {
+        return Microsoft.PowerShell.Utility\Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$LoopbackPort/asset" -OutFile $OutFile
+    }
     if ($case -in 'invalid-download', 'interrupted-invalid') {
         [IO.File]::WriteAllText($OutFile, 'not an executable')
         return
@@ -238,6 +256,15 @@ function Check-Install($case, $expected, [switch]$Existing) {
         Assert ("$failure" -like '*exited during startup (exit code 1)*') "$case returned $failure"
         Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($exe)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($fixture))) 'The working executable was not restored after startup failure'
         Assert (-not $record.ShortcutSaved) 'A failed install published a shortcut'
+    } elseif ($case -in 'mismatch', 'no-digest', 'bad-digest', 'bad-url', 'duplicate') {
+        $message = switch ($case) {
+            'mismatch' { '*SHA-256*mismatch*' }
+            'bad-url' { '*URL*' }
+            'duplicate' { '*asset*' }
+            default { '*SHA-256*digest*' }
+        }
+        Assert ("$failure" -like $message) "$case returned $failure"
+        Assert ([IO.File]::ReadAllText($exe) -eq 'old bytes' -and -not $record.ShortcutSaved) 'Unverified update changed the installation'
     } elseif ($case -eq 'download-error') {
         Assert ("$failure" -like '*injected download failure*') "$case returned $failure"
         Assert (-not [IO.File]::Exists($exe)) 'The partial download was installed'
@@ -456,6 +483,14 @@ function Check-OverlappingInstall {
 
 Set-Alias -Name 'Start-Process' -Value Invoke-AppMock
 try {
+    if ($LoopbackPort) {
+        $fixture = $PackedExe
+        Check-Install matching 'open' -Existing
+        foreach ($name in 'mismatch', 'no-digest', 'bad-digest', 'bad-url', 'duplicate') {
+            Check-Install $name '' -Existing
+        }
+        return
+    }
     Build-Fixtures
     Check-Install fresh 'open'
     Check-Install fresh-again 'open'

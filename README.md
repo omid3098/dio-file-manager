@@ -54,7 +54,7 @@ Install and open Dio File Manager on this Windows PC. In PowerShell, run:
 irm https://github.com/omid3098/dio-file-manager/releases/latest/download/install.ps1 | iex
 ```
 
-**Yourself, in PowerShell.** Run the same line. It installs or updates the app for your user, adds it to the Start menu and opens it. Updates keep your current default file manager setting. [install.ps1](install.ps1) is the script it runs.
+**Yourself, in PowerShell.** Run the same line. [install.ps1](install.ps1) checks the download against the SHA-256 digest published with the GitHub release before installing or replacing the app. It adds Dio File Manager to your Start menu and opens it. Updates keep your current default file manager setting.
 
 **By hand.** Download `dio-file-manager.exe` from the [latest release](https://github.com/omid3098/dio-file-manager/releases/latest), put it in a folder of your own and run it. Windows may warn you the first time you open an unsigned release.
 
@@ -89,7 +89,12 @@ $shortcut.IconLocation = "$exe,0"
 $shortcut.Save()
 ```
 
-Then open **Dio File Manager** from the Start menu. It opens your Home folder in grid view.
+Then open **Dio File Manager** from the Start menu. New windows open in Home by default.
+To start somewhere else, open a folder and choose **Main Menu → Start in This Folder**.
+Choose the checked item again to return to Home. An explicit destination always takes priority.
+
+The version at the bottom of the sidebar changes to **Update** with the new version number when a release is available.
+After the download is verified, the teal **Restart to update** button opens the restart dialog.
 
 To update while a window is open, rename the running `dio-file-manager.exe` to `dio-file-manager.old.exe`, then copy the new one to the normal path.
 

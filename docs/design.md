@@ -4,7 +4,9 @@
 
 Updates use the existing version footer and Main Menu. Idle chrome has no banner or spinner.
 The footer keeps its 32 px height and muted 12 px version; clicking it opens the update dialog.
-An available release replaces the long local-build identity with “Update” and an accent version badge.
+An available release shows an inset 28 px bar with a static accent dot, **Update** and a solid 20 px version pill.
+After verification the bar and dot turn teal and **Restart to update** replaces the label and pill.
+The entire 32 px row remains clickable in both the docked sidebar and the sheet.
 A 6 px accent dot on the existing Main Menu button carries this signal when the sidebar is hidden.
 The last menu row reads Check for Updates, Update to vX.Y.Z, or Restart to Update. Check always
 fetches again, including after Skip Version. The footer and dot remain visible for a staged ready update.
@@ -263,7 +265,8 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   240 px again. The content pane keeps at least 440 px: in a window where the saved width would leave it less, the sidebar is drawn
   narrower (the window is 683 px wide at least when the sidebar shows, so 243 px of sidebar is always possible) and the saved
   width does not change; while dragging, the line stops where the content reaches 440 px. A press on the strip never starts a
-  rubber band in the file view or drags the window. The narrow-window sheet uses the saved width, at most 85% of the window.
+  rubber band in the file view or drags the window. The narrow-window sheet uses the saved width, with a minimum
+  of 228 px to leave 180 px inside the sheet padding and a maximum of 85% of the window.
 - **Narrow window (< 683 px, GNOME Files 47: max-width 682sp):** the sidebar slides out to the left over 150 ms (ease-out) while the
   content widens, and slides back in the same way when the window grows past 683 px (so a drag across the line shows a quick slide, not
   a one-frame jump). A crossing back during the slide turns round from where the sidebar is, over the part of the 150 ms that is left.
@@ -420,9 +423,14 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   and when the job ends. The selection, cursor and anchor are read when the new listing replaces the old one
   and kept by name (sorted, binary search); scroll stays. A file name longer than 200 UTF-16 units is copied
   under a temp name without it, so such a file is not shown while it copies (a deliberate limit).
+- **Main Menu → Start in This Folder** appears in a folder outside search results. Each window reads the
+  checkmark when the menu opens. Selecting the row saves the literal UTF-8 path atomically in
+  `%APPDATA%\dio-file-manager\start.txt`. Selecting it again in the same folder clears it. A failed save
+  shows a danger toast. New windows use Home if the folder is missing. Explicit paths, places and Explorer
+  folder requests take precedence.
 - Main menu, **Use as Default File Manager** (check mark when on, like Show Hidden Files): makes this app the file
   manager Windows opens for folders, for the current user only, with no administrator rights. Folders opened
-  by other programs and Win+E open here at the right place: a folder, a drive, This PC, Trash, Recent, Home (Win+E),
+  by other programs and Win+E open here at the right place: a folder, a drive, This PC, Trash, Recent, the start folder (Win+E),
   a `shell:` place that is a real folder (for example `shell:Downloads`) and `explorer /select,<file>`
   (the folder opens with the file selected). Anything it cannot show (Control Panel, `ms-settings:`, a missing
   folder, an unknown `shell:` or `::{CLSID}` place) goes to Windows Explorer, once per 2 seconds at most so a
@@ -733,6 +741,10 @@ message delay of the window below 50 ms.
 
 ## Window: the header is the title bar
 
+- **Reopening.** The last window to close saves its normal size, position and maximized state in
+  `%APPDATA%\dio-file-manager\window.txt`. Closing a minimized window preserves how it would restore.
+  If a visible normal Dio window already occupies that spot, the next one opens 32 pixels down and
+  right. Windows chooses the default placement if the saved or shifted window no longer fits the work area.
 - **Drag and resize.** Empty header space is the caption: drag moves the window, double click
   maximizes or restores, right click opens the system menu, Alt+Space too. Every header control
   (menu, back, forward, path bar or search field, search, view options, the job ring)

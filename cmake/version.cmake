@@ -32,6 +32,24 @@ else()
   endif()
 endif()
 set(header "#define DFM_VERSION \"${version}\"\n")
+# Keep the local +commit suffix in ProductVersion only. VERSIONINFO takes four WORDs.
+if(version MATCHES "^v([0-9]+)\\.([0-9]+)\\.([0-9]+)( |$)")
+  set(major "${CMAKE_MATCH_1}")
+  set(minor "${CMAKE_MATCH_2}")
+  set(patch "${CMAKE_MATCH_3}")
+  if(major GREATER 65535 OR minor GREATER 65535 OR patch GREATER 65535)
+    message(FATAL_ERROR "Version exceeds Windows VERSIONINFO limits: ${version}")
+  endif()
+else()
+  set(major 0)
+  set(minor 0)
+  set(patch 0)
+endif()
+string(APPEND header
+  "#define DFM_VERSION_MAJOR ${major}\n"
+  "#define DFM_VERSION_MINOR ${minor}\n"
+  "#define DFM_VERSION_PATCH ${patch}\n"
+  "#define DFM_VERSION_DOTTED \"${major}.${minor}.${patch}.0\"\n")
 if(EXISTS "${OUTPUT}")
   file(READ "${OUTPUT}" previous)
 else()

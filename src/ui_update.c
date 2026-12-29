@@ -35,19 +35,47 @@ void ui_update_dot(void) {
         ui_anchor_passthrough(A.ui);
     }
 }
+static void paint_footer_dot(cui_ctx *ui, cui_rect r, void *user) {
+    bool ready = *(const bool *)user;
+    cui_color tone = cui_color_of(ui, ready ? CUI_COLOR_SUCCESS : CUI_COLOR_ACCENT);
+    cui_vec2 center = { r.x + r.w * 0.5f, r.y + r.h * 0.5f };
+    cui_draw_circle(ui, center, 5, cui_alpha(tone, A.dark ? 0.26f : ready ? 0.20f : 0.22f));
+    cui_draw_circle(ui, center, 3, tone);
+}
+
 void ui_update_footer(void) {
     cui_ctx *ui = A.ui; update_get(&S);
-    footer = cui_get_rect(ui, cui_make_id(ui, "version-footer"));
-    cui_vec2 m = cui_mouse_pos(ui);
-    bool cue = S.attention || S.state == UP_READY;
-    bool hover = ui->mouse_inside && ui->hot_layer == ui->current_layer && !act_modal_open() && !ui_popup_open_any(ui) && m.x >= footer.x && m.y >= footer.y && m.x < footer.x + footer.w && m.y < footer.y + footer.h;
-    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32), .pad_x = 16, .align = CUI_ALIGN_CENTER, .gap = 8, .bg = hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
-        /* Local identities are longer; while an offer exists the release tag carries the version. */
-        ui_txt(ui, cue ? "Update" : DFM_VERSION, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, true);
-        if (cue) {
-            cui_spacer(ui);
-            cui_row(ui, .pad_x = 8, .pad_y = 2, .radius = 999, .bg = CUI_COLOR_ACCENT_SUBTLE, .align = CUI_ALIGN_CENTER)
-                ui_txt(ui, S.release.tag, CUI_FONT_MEDIUM, 11, CUI_COLOR_ACCENT, true);
+    cui_id id = cui_make_id(ui, "version-footer");
+    footer = cui_get_rect(ui, id);
+    bool ready = S.state == UP_READY, cue = S.attention || ready;
+    bool hover = ui->hot == id && !act_modal_open() && !ui_popup_open_any(ui);
+    if (hover) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui_row(ui, .id = "version-footer", .width = CUI_FILL, .height = CUI_PX(32),
+            .pad_x = cue ? 8 : 16, .pad_bottom = cue ? 4 : 0, .align = CUI_ALIGN_CENTER, .gap = 8,
+            .bg = !cue && hover ? CUI_COLOR_HOVER : CUI_TRANSPARENT) {
+        /* Let CUI hit-test the full slot, including inside the sidebar sheet. */
+        cui__mark_interactive(ui, cui__current(ui), 0);
+        if (!cue) {
+            ui_txt(ui, DFM_VERSION, CUI_FONT_BODY, 12, CUI_COLOR_TEXT_MUTED, true);
+        } else {
+            cui_color tone = cui_color_of(ui, ready ? CUI_COLOR_SUCCESS : CUI_COLOR_ACCENT);
+            float bg = ready ? (A.dark ? (hover ? 0.22f : 0.14f) : (hover ? 0.15f : 0.08f))
+                             : (A.dark ? (hover ? 0.24f : 0.16f) : (hover ? 0.18f : 0.12f));
+            float border = ready ? (A.dark ? (hover ? 0.58f : 0.38f) : (hover ? 0.56f : 0.36f))
+                                 : (A.dark ? (hover ? 0.56f : 0.36f) : (hover ? 0.54f : 0.34f));
+            cui_row(ui, .width = CUI_FILL, .height = CUI_PX(28), .pad_left = 12, .pad_right = ready ? 12 : 4,
+                    .align = CUI_ALIGN_CENTER, .gap = 8, .radius = 8, .bg = cui_alpha(tone, bg),
+                    .border = 1, .border_color = cui_alpha(tone, border)) {
+                cui_canvas(ui, "update-footer-dot", CUI_PX(12), CUI_PX(12), paint_footer_dot, &ready, sizeof ready);
+                ui_anchor_passthrough(ui);
+                ui_txt(ui, ready ? "Restart to update" : "Update", CUI_FONT_MEDIUM, 13, CUI_COLOR_FOREGROUND, true);
+                if (!ready) {
+                    cui_spacer(ui);
+                    cui_row(ui, .height = CUI_PX(20), .pad_x = 8, .radius = 999, .align = CUI_ALIGN_CENTER,
+                            .bg = hover ? CUI_COLOR_ACCENT_STRONG : CUI_COLOR_ACCENT)
+                        ui_txt(ui, S.release.tag, CUI_FONT_MEDIUM, 12, CUI_COLOR_ACCENT_FOREGROUND, true);
+                }
+            }
         }
     }
     if (hover && cui_mouse_clicked(ui, CUI_MOUSE_LEFT)) ui_update_open();

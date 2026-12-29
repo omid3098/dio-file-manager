@@ -104,11 +104,25 @@ target_compile_options(dfm-defaultfm-tests PRIVATE /utf-8)
 target_link_libraries(dfm-defaultfm-tests PRIVATE winhttp bcrypt user32 shell32 ole32 oleaut32 uuid shlwapi advapi32)
 add_test(NAME dfm-defaultfm COMMAND dfm-defaultfm-tests ${DFM_PACKED_EXE})
 
-add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c)
+add_executable(dfm-folderview-tests test_folderview.c ../src/folderview.c ../src/profile.c)
 target_include_directories(dfm-folderview-tests PRIVATE ../src)
 target_compile_definitions(dfm-folderview-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
 target_compile_options(dfm-folderview-tests PRIVATE /W4 /WX /utf-8)
 add_test(NAME dfm-folderview COMMAND dfm-folderview-tests)
+
+add_executable(dfm-winplace-tests test_winplace.c ../src/profile.c)
+target_include_directories(dfm-winplace-tests PRIVATE ../src)
+target_compile_definitions(dfm-winplace-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX "DFM_TEST_WORK=\"${DFM_TEST_NATIVE}\"")
+target_compile_options(dfm-winplace-tests PRIVATE /W4 /WX /utf-8)
+target_link_libraries(dfm-winplace-tests PRIVATE cui::cui user32)
+add_test(NAME dfm-winplace COMMAND dfm-winplace-tests)
+
+add_executable(dfm-start-tests test_start.c ../src/profile.c)
+target_include_directories(dfm-start-tests PRIVATE ../src)
+target_compile_definitions(dfm-start-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX "DFM_TEST_WORK=L\"${DFM_TEST_NATIVE}\"")
+target_compile_options(dfm-start-tests PRIVATE /W4 /WX /utf-8)
+target_link_libraries(dfm-start-tests PRIVATE cui::cui)
+add_test(NAME dfm-start COMMAND dfm-start-tests)
 
 add_executable(dfm-crash-tests test_crash.c test_theme.c ../src/crash.c)
 add_dependencies(dfm-crash-tests dfm-version dio-file-manager)
@@ -121,10 +135,15 @@ add_test(NAME dfm-crash COMMAND dfm-crash-tests ${DFM_PACKED_EXE})
 # Console check, no window: the use checks must never move or hold the real pointer (see tests/README.md).
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_FOUND)
+  if(DFM_POWERSHELL)
+    add_test(NAME dfm-install-digest COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_install_digest.py
+      "${DFM_POWERSHELL}" ${DFM_PACKED_EXE})
+  endif()
   add_test(NAME dfm-pointer-safe COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_pointer_safe.py)
   add_test(NAME dfm-smoke-state COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_smoke_state.py)
   add_test(NAME dfm-actions-affinity COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_actions_affinity.py)
-  add_test(NAME dfm-version COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_version.py)
+  add_test(NAME dfm-version COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_version.py
+    ${DFM_PACKED_EXE} ${CMAKE_BINARY_DIR}/dfm-version.h)
   set_tests_properties(dfm-version PROPERTIES ENVIRONMENT "DFM_TEST_WORK=${DFM_TEST_WORK}")
 endif()
 

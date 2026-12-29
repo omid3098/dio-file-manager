@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "folderview.h"
+#include "profile.h"
 
 enum {
     FV_MAX = 512,
@@ -419,16 +420,6 @@ static fv_resolved resolve_locked(const wchar_t *w, int wlen, bool touch_lru) {
 
 /* ---- disk I/O with cross-process merge on one debounced background writer thread ---- */
 
-static bool settings_path(wchar_t *path, size_t cap, const wchar_t *name) {
-    wchar_t root[FS_PATH_MAX];
-    DWORD n = GetEnvironmentVariableW(L"APPDATA", root, FS_PATH_MAX);
-    if (!n || n >= FS_PATH_MAX) return false;
-    swprintf_s(path, cap, L"%s\\dio-file-manager", root);
-    CreateDirectoryW(path, NULL);
-    swprintf_s(path, cap, L"%s\\dio-file-manager\\%s", root, name);
-    return true;
-}
-
 static HANDLE io_mutex_lock(void) {
     wchar_t root[FS_PATH_MAX];
     DWORD n = GetEnvironmentVariableW(L"APPDATA", root, FS_PATH_MAX);
@@ -457,24 +448,12 @@ static void io_mutex_unlock(HANDLE mx) {
     CloseHandle(mx);
 }
 
-static bool write_text_atomic(const wchar_t *file_name, const wchar_t *tmp_name, const char *buf, size_t len) {
-    wchar_t path[FS_PATH_MAX], tmp[FS_PATH_MAX];
-    if (!settings_path(path, FS_PATH_MAX, file_name) || !settings_path(tmp, FS_PATH_MAX, tmp_name)) return false;
-    FILE *f = _wfopen(tmp, L"wb");
-    if (!f) return false;
-    bool ok = (len == 0 || fwrite(buf, 1, len, f) == len);
-    if (fclose(f)) ok = false;
-    if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    if (!ok) DeleteFileW(tmp);
-    return ok;
-}
-
 static void read_view_file(fv_state *st, int *sb, bool *icons) {
     *st = (fv_state){ (float)FV_Z_MEDIUM, (float)FV_Z_MEDIUM, FS_SORT_NAME, false };
     *sb = FV_SB_DEFAULT;
     *icons = true;
     wchar_t path[FS_PATH_MAX];
-    if (!settings_path(path, FS_PATH_MAX, L"view.txt")) return;
+    if (!profile_path(path, L"view.txt")) return;
     FILE *f = _wfopen(path, L"rb");
     if (!f) return;
     char line[256];
@@ -510,7 +489,7 @@ static void read_view_file(fv_state *st, int *sb, bool *icons) {
 static void tab_load_file(fv_table *t) {
     tab_clear(t);
     wchar_t path[FS_PATH_MAX];
-    if (!settings_path(path, FS_PATH_MAX, L"folder-views.txt")) return;
+    if (!profile_path(path, L"folder-views.txt")) return;
     FILE *f = _wfopen(path, L"rb");
     if (!f) return;
     char line[FS_PATH_MAX * 3 + 96];
@@ -649,10 +628,6 @@ static bool apply_deltas(fv_table *t, const fv_delta_list *dl) {
 static unsigned __stdcall writer_proc(void *unused) {
     crash_thread_init();
     (void)unused;
-    unsigned long pid = (unsigned long)GetCurrentProcessId();
-    wchar_t view_tmp[64], fold_tmp[64];
-    swprintf_s(view_tmp, 64, L"view.%lu.tmp", pid);
-    swprintf_s(fold_tmp, 64, L"folder-views.%lu.tmp", pid);
 
     for (;;) {
         WaitForSingleObject(g_writer.wake, INFINITE);
@@ -717,7 +692,7 @@ static unsigned __stdcall writer_proc(void *unused) {
                 bool vok = false;
                 for (int t = 0; t < 4 && !vok; t++) {
                     if (t) Sleep(40);
-                    vok = write_text_atomic(L"view.txt", view_tmp, view_buf, view_len);
+                    vok = profile_write(L"view.txt", view_buf, view_len);
                 }
                 if (!vok) ok = false;
                 else if ((dirty & DIRTY_ICONS) && icons_saved) icons_saved(snap_icons);
@@ -736,7 +711,7 @@ static unsigned __stdcall writer_proc(void *unused) {
                     bool fok = false;
                     for (int t = 0; t < 4 && !fok; t++) {
                         if (t) Sleep(40);
-                        fok = write_text_atomic(L"folder-views.txt", fold_tmp, fold_buf, fold_len);
+                        fok = profile_write(L"folder-views.txt", fold_buf, fold_len);
                     }
                     free(fold_buf);
                     if (!fok) ok = false;

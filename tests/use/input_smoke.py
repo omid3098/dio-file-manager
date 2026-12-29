@@ -19,6 +19,8 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ.get('DFM_USE_WORK', ROOT / '.agent-work/use-checks' / Path(__file__).stem))
 EXE = Path(os.environ.get('DFM_EXE', ROOT / 'build/MinSizeRel/dio-file-manager.exe'))
+# Three themes, hidden files, app icons, keyboard matching, start folder, default manager, updates.
+FOLDER_MENU_ROWS = 9
 sys.pycache_prefix = str(WORK/'tmp/pycache')
 from clipboard_guard import clipboard_test_lock, preserved_clipboard  # shared by every clipboard check
 from smoke_snapshot import clear_requests, read_snapshot
@@ -85,7 +87,8 @@ class App:
         self.theme = theme
         self.base = WORK / name
         clear_requests(self.base)
-        self.proc = subprocess.Popen([str(EXE), '--path', str(path), '--view', view,
+        location = [] if path is None else ['--path', str(path)]
+        self.proc = subprocess.Popen([str(EXE), *location, '--view', view,
                                       '--test-state', str(self.base), '--theme', theme, *extra],
                                      cwd=ROOT, env=dict(os.environ, APPDATA=str(WORK/'appdata')),
                                      creationflags=subprocess.CREATE_NO_WINDOW)

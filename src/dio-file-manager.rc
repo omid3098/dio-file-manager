@@ -1,3 +1,35 @@
 #include <winuser.h>
+#include <winver.h>
+#include "dfm-version.h"
+
 1 ICON "dio-file-manager.ico"
 1 24 "dio-file-manager.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION DFM_VERSION_MAJOR,DFM_VERSION_MINOR,DFM_VERSION_PATCH,0
+ PRODUCTVERSION DFM_VERSION_MAJOR,DFM_VERSION_MINOR,DFM_VERSION_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Omid Saadat"
+            VALUE "FileDescription", "Dio File Manager"
+            VALUE "FileVersion", DFM_VERSION_DOTTED
+            VALUE "InternalName", "dio-file-manager"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Omid Saadat. MIT License."
+            VALUE "OriginalFilename", "dio-file-manager.exe"
+            VALUE "ProductName", "Dio File Manager"
+            VALUE "ProductVersion", DFM_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

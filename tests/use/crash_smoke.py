@@ -34,7 +34,8 @@ def sibling_menus(folder):
     a = base.App('recent-location', folder, extra=('--loc','recent'))
     try:
         assert a.state()['names'] == ['inside.txt']
-        a.rclick(*a.cell_xy(0)); menu_pick(a,3)
+        a.rclick(*a.cell_xy(0)); assert a.state()['ctx']
+        a.menu_choose('Open Item Location')
         a.until('Recent location did not open', lambda: Path(a.state()['path']) == target.parent and a.state()['selection'] == [target.name])
     finally: a.close()
     a = base.App('search-location', folder)
@@ -42,7 +43,8 @@ def sibling_menus(folder):
         a.key(ord('F'),(17,))
         for ch in 'inside': a.msg(0x102,ord(ch))
         a.until('Search result missing', lambda: a.state()['searching'] and a.state()['names'] == [target.name], 12)
-        a.rclick(*a.cell_xy(0)); menu_pick(a,3)
+        a.rclick(*a.cell_xy(0)); assert a.state()['ctx']
+        a.menu_choose('Open Item Location')
         a.until('Search location did not open', lambda: Path(a.state()['path']) == target.parent and a.state()['selection'] == [target.name] and not a.state()['searching'])
     finally: a.close()
     a = base.App('star-unstar', folder)
@@ -91,7 +93,9 @@ def sibling_menus(folder):
             a.key(39)
         else: raise AssertionError('Own Trash fixture missing after background menu')
         x,y = a.cell_xy(a.state()['cursor'])
-        a.rclick(x,y); a.click(x+40,y+18)
+        a.rclick(x,y)
+        restore = next(row for row in a.state()['cascades'][-1]['rows'] if row['label'] == 'Restore')
+        a.click(*centre(restore['r']))
         a.until('Trash item menu did not restore', victim.exists, 10)
         a.close(); a = base.App('sidebar-remove',folder)
         a.key(ord('D'),(17,))
@@ -193,7 +197,7 @@ def recovery_claim(path, saved, folder):
         b = base.App('claim-second',folder)
         try:
             assert not b.state()['crash']['available'] and not b.state()['crash']['toast']
-            main_menu(b); assert len(b.state()['menu_rows']) == 7
+            main_menu(b); assert len(b.state()['menu_rows']) == base.FOLDER_MENU_ROWS
             assert not path.with_name(f'last-crash-view.{b.proc.pid}.txt').exists()
         finally: b.close()
         assert claimed.read_bytes() == saved and a.state()['crash']['available']
@@ -320,7 +324,7 @@ def recovery():
     a = base.App('silent-second-launch',canary)
     try:
         assert not a.state()['crash']['available'] and not a.state()['crash']['toast']
-        main_menu(a); assert len(a.state()['menu_rows']) == 7
+        main_menu(a); assert len(a.state()['menu_rows']) == base.FOLDER_MENU_ROWS
     finally: a.close()
     blocked = WORK/'unwritable-profile'; blocked.mkdir(exist_ok=True)
     (blocked/'dio-file-manager').write_text('directory deliberately blocked')

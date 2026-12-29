@@ -30,6 +30,8 @@
 #include "fresh.h"
 #include "update.h"
 #include "folderview.h"
+#include "winplace.h"
+#include "profile.h"
 #include "views.h"
 #include "imgdec.h"
 #include <dbt.h>
@@ -1025,7 +1027,9 @@ static void frame(void) {
         cui_box_end(ui);
     }
     if (narrow) {
-        if (ui_motion_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf((float)A.sidebar_w, 0.85f * vp.x) })) {
+        /* The sheet adds 24 px of padding on each side of the places and footer. */
+        float width = fmaxf((float)A.sidebar_w, SIDEBAR_W_MIN + 2 * 24);
+        if (ui_motion_sheet_begin(ui, "Dio File Manager", &A.sidebar_open, &(cui_sheet_opts){ .side = CUI_SIDE_LEFT, .size = fminf(width, 0.85f * vp.x) })) {
             ui_sidebar_places();
             ui_motion_sheet_end(ui, A.sidebar_open);
         }
@@ -1061,6 +1065,7 @@ typedef struct options {
     int loc;                       /* 0 folder, else LOC_* for --loc */
     float zoomv;                   /* --zoom 0..5, the continuous view size; -1 keeps the saved one */
     int view, theme, w, h;
+    bool explicit_size, explicit_location;
     bool tree;
     bool inactive;                 /* pictures: draw the window as if another window had the focus */
     int act;                       /* 0 none, 1 item menu, 2 background menu, 3 rename popover, 4 new-folder popover, 5 and 6 the same two menus in the list view */
@@ -1076,7 +1081,6 @@ static void parse_args(options *o) {
     static const struct { const wchar_t *flag; size_t off, cap; } str_opts[] = {
         { L"--shot", offsetof(options, shot), sizeof o->shot },
         { L"--test-state", offsetof(options, test_state), sizeof o->test_state },
-        { L"--path", offsetof(options, path), sizeof o->path },
         { L"--select", offsetof(options, select), sizeof o->select },
         { L"--search", offsetof(options, search), sizeof o->search },
     };
@@ -1088,7 +1092,12 @@ static void parse_args(options *o) {
         }
         if (matched) continue;
         if (!wcscmp(a, L"--update-ready") && more) wcsncpy_s(o->update_ready, 128, argv[++i], _TRUNCATE);
+        else if (!wcscmp(a, L"--path") && more) {
+            o->explicit_location = true;
+            arg_u8(argv[++i], o->path, sizeof o->path);
+        }
         else if (!wcscmp(a, L"--loc") && more) {
+            o->explicit_location = true;
             static const wchar_t locs[][8] = { L"recent", L"starred", L"trash", L"other", L"fresh" };
             const wchar_t *v = argv[++i];
             o->loc = 0;
@@ -1106,12 +1115,15 @@ static void parse_args(options *o) {
         else if (!wcscmp(a, L"--inactive")) o->inactive = true;
         else if (!wcscmp(a, L"--zoom") && more) o->zoomv = (float)_wtof(argv[++i]);
         else if (!wcscmp(a, L"--theme") && more) { ++i; o->theme = !wcscmp(argv[i], L"dark") ? 2 : !wcscmp(argv[i], L"light") ? 1 : 0; }
-        else if (!wcscmp(a, L"--size") && more) { ++i; int w, h; if (swscanf_s(argv[i], L"%dx%d", &w, &h) == 2) { o->w = w; o->h = h; } }
+        else if (!wcscmp(a, L"--size") && more) { ++i; int w, h; if (swscanf_s(argv[i], L"%dx%d", &w, &h) == 2) { o->w = w; o->h = h; o->explicit_size = true; } }
         else if (!wcscmp(a, L"--default-fm")) {
             o->default_fm_cli = true;
             if (more && wcsncmp(argv[i + 1], L"--", 2)) arg_u8(argv[++i], o->default_fm, sizeof o->default_fm);
         }
-        else if (!wcscmp(a, L"--take-window") && more) o->take_window = wcstoull(argv[++i], NULL, 16);
+        else if (!wcscmp(a, L"--take-window") && more) {
+            o->explicit_location = true;
+            o->take_window = wcstoull(argv[++i], NULL, 16);
+        }
         else if (wcsncmp(a, L"--", 2) && o->req_n < 8) o->req[o->req_n++] = _wcsdup(a);
     }
 }
@@ -1453,7 +1465,12 @@ int main(void) {
     memset(&pre, 0, sizeof pre);
     HANDLE preload_th = CreateThread(NULL, 0, gui_preload_proc, &pre, 0, NULL);
     bool shot = o.shot[0] != 0;
-    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h, .min_width = 360, .min_height = 280,
+    bool remember = !shot && !o.explicit_size && (!test_mode || getenv("DFM_TEST_WINPLACE"));
+    cui_window_placement placement;
+    bool restored = remember && winplace_restore(&placement, file_icons_message_name);
+    g_app = cui_app_create(&(cui_app_desc){ .title = "Dio File Manager", .width = o.w, .height = o.h,
+                                            .min_width = WINPLACE_MIN_WIDTH, .min_height = WINPLACE_MIN_HEIGHT,
+                                            .placement = restored ? &placement : NULL,
                                             .custom_title_bar = true, .hidden = true, .continuous = shot });   /* pace input redraws at the display's refresh rate */
     if (preload_th) { WaitForSingleObject(preload_th, INFINITE); CloseHandle(preload_th); }
     else gui_preload_proc(&pre);
@@ -1498,7 +1515,9 @@ int main(void) {
     theme_load_fonts(A.ui);
     app_set_theme(o.theme);
     const char *start = rq.kind == REQ_FOLDER ? rq.path : A.places[0];
-    if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
+    if (rq.kind == REQ_HOME && !o.explicit_location && profile_load_start(o.path) && fs_is_dir(o.path))
+        start = o.path;
+    else if (!start[0] || !fs_is_dir(start)) start = A.drive_n ? A.drives[0].root : "C:\\";
     if (!o.update_ready[0]) defaultfm_sync();
     update_start(hwnd, shot, test_mode, o.update_ready);
     if (!shot && !o.update_ready[0]) ui_crash_arm();
@@ -1514,7 +1533,11 @@ int main(void) {
         sb_log = fopen(flog, "w");
     }
     ui_window_callback(g_app, window_frame, o.test_state);
-    if (!shot) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); if (o.take_window) bring_front(hwnd); }
+    if (!shot) {
+        ShowWindow(hwnd, restored && placement.state == CUI_WINDOW_MAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+        UpdateWindow(hwnd);
+        if (o.take_window) bring_front(hwnd);
+    }
 
     int frames = 0, rc = 0, ready = 0, ready_search = 0;
     bool searched = false;
@@ -1545,6 +1568,7 @@ int main(void) {
         }
         if (shot && frames > 600) { rc = 3; break; }
     }
+    if (remember && cui_app_placement(g_app, &placement)) winplace_save(&placement);
     update_stop();
     defaultfm_quiesce();
     growth_stop();

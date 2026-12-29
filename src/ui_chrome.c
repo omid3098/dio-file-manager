@@ -12,18 +12,12 @@
 #include "watch.h"
 #include "sidebar.h"
 #include "folderview.h"
+#include "profile.h"
 #include "dfm-version.h"
 
 static const char *const PLACE_LABEL[7] = { "Home", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
 static const char *const PLACE_ICON[7] = { CUI_ICON_HOUSE, CUI_ICON_MONITOR, CUI_ICON_FILE_TEXT, CUI_ICON_DOWNLOAD,
                                            CUI_ICON_MUSIC, CUI_ICON_IMAGE, CUI_ICON_VIDEO };
-
-static bool same_path(const char *a, const char *b) {
-    size_t la = strlen(a), lb = strlen(b);
-    while (la > 3 && a[la - 1] == '\\') la--;
-    while (lb > 3 && b[lb - 1] == '\\') lb--;
-    return la == lb && _strnicmp(a, b, la) == 0;
-}
 
 bool app_at_place(int which) { return A.loc == LOC_FOLDER && A.places[which][0] && same_path(A.path, A.places[which]); }
 
@@ -144,7 +138,7 @@ static DFM_NOINLINE bool row_rclick(const char *key, bool added) {
 enum { PATH_PREF = 144, PATH_MIN = 116, PATH_FLOOR = 40, DRAG_MIN = 32, ICON_BTN_W = 36, VIEW_BTN_W = 66 };   /* VIEW_BTN_W: the icon, the chevron and the button padding */
 
 /* The "Use as Default File Manager" item lives in the main menu. Its rectangles are kept for real-input checks. */
-static struct { bool on, was_open; cui_rect button, item, kb_item, path_sep; } dfm_menu;
+static struct { bool on, was_open, start_here; cui_rect button, item, kb_item, path_sep; } dfm_menu;
 
 void ui_default_fm_snapshot(FILE *f) {
     fprintf(f, ",\"default_fm\":%d", app_default_fm());
@@ -196,7 +190,12 @@ static void main_menu(const header_plan *hp) {
         dfm_menu.button = cui_last_rect(ui);
         if (menu_open) {
             ui->nodes[trigger].bg = CUI_C(ui, ACTIVE);
-            if (!dfm_menu.was_open) dfm_menu.on = app_default_fm();   /* read again each time the menu opens */
+            bool folder = A.loc == LOC_FOLDER && !A.searching;
+            if (!dfm_menu.was_open) {   /* Another window may have changed either setting. */
+                char start[FS_PATH_MAX];
+                dfm_menu.on = app_default_fm();
+                dfm_menu.start_here = folder && profile_load_start(start) && same_path(start, A.path);
+            }
             /* The menu grows when actions move into it: it scrolls where the window is too short for it, and follows the keyboard. */
             menu_rows_begin("menu-scroll");
             cui_column(ui, .id = "menu-scroll", .width = CUI_FILL, .max_height = cui_viewport_size(ui).y - HEADER_H - 24, .scroll_y = true) {
@@ -214,7 +213,7 @@ static void main_menu(const header_plan *hp) {
                 if (mrow(ui, "Match Across Keyboards", CUI_ICON_KEYBOARD, fsearch_cross(), NULL)) action = 6;
                 dfm_menu.kb_item = cui_get_rect(ui, cui_make_id(ui, "Match Across Keyboards"));
                 cui_menu_separator(ui);
-                /* the blank shortcut keeps room for the switch */
+                if (folder && mrow(ui, "Start in This Folder", CUI_ICON_MAP_PIN, dfm_menu.start_here, NULL)) action = 11;
                 if (mrow(ui, "Use as Default File Manager", CUI_ICON_FOLDER_OPEN, dfm_menu.on, NULL)) action = 7;
                 cui_menu_separator(ui);
                 if (ui_crash_available() && mrow(ui, "Crash Report\xE2\x80\xA6", CUI_ICON_FILE_TEXT, false, NULL)) action = 9;
@@ -236,6 +235,10 @@ static void main_menu(const header_plan *hp) {
     case 8: ui_update_open(); break;
     case 9: ui_crash_open(); break;
     case 10: app_toggle_file_icons(); break;
+    case 11:
+        if (!profile_save_start(dfm_menu.start_here ? "" : A.path))
+            ui_toast_s("Could not save the start folder", NULL, CUI_TONE_DANGER, 0);
+        break;
     }
 }
 

@@ -28,6 +28,11 @@ missing staging and a locked executable, dead/live owner interrupted recovery an
 Each malformed PE fixture has its own correct SHA-256 so the header check is exercised independently.
 All fixtures live under DFM_TEST_WORK.
 
+`dfm-install-digest` serves release metadata and the packed binary on loopback. Only the test
+redirects the PowerShell requests and replaces the shortcut and launch operations.
+`dfm-version` reads the packed executable's version strings through Windows and exercises the
+generated header across local commits, tags, dirty trees and workflow builds.
+
 The explicit `dfm-update-tests.exe --live` check makes a read-only request to GitHub's real latest-release API,
 downloads its actual executable through WinHTTP's restricted redirect path, and verifies its digest and x64 GUI headers.
 It is separate from CTest so ordinary runs do not depend on network availability or GitHub's rate limit.
@@ -395,9 +400,22 @@ A program that holds the clipboard open for 450 ms in a loop (a stand-in for a s
 for 700 ms during Ctrl+C and again during Ctrl+V: the copy lands, the paste starts and the name conflict dialog opens. It posts the
 keys and does not wait for the window, because the app is meant to wait; `App.msg` gives up on a window after 500 ms.
 
+## Start folder
+
+`dfm-start` covers UTF-8 paths, case and trailing separators, invalid files, clearing and failed atomic replacement.
+Run `python -B tests/use/start_folder_smoke.py` with `DFM_EXE` and `DFM_USE_WORK` set as for the input checks.
+It reads the rendered checkmark in two windows, opens a long Persian path, exercises explicit and shell destinations,
+and verifies the missing-folder fallback, failed-save toast and return to Home.
+
 ## Header as title bar
 
-`tests/use/chrome_smoke.py` has 14 checks on the private desktop: hit testing (caption, sidebar,
+`tests/use/winplace_smoke.py` uses the private desktop and an isolated profile to check normal and
+maximized restarts, closing while minimized, a second window offset by 32 pixels and fixed-size
+overrides. It opts into placement with `DFM_TEST_WINPLACE=1` alongside `--test-state`. Set `DFM_EXE`
+and `DFM_USE_WORK` as for the input checks. The `restored-*.png` files capture both themes.
+`dfm-winplace` covers profile corruption, atomic replacement, monitor bounds and cascade limits.
+
+`tests/use/chrome_smoke.py` checks the header on the private desktop, including hit testing (caption, sidebar,
 buttons, every header control, all eight resize edges, the top strip), the window following moves (`SetWindowPos` steps between `WM_ENTERSIZEMOVE` and `WM_EXITSIZEMOVE`; a mouse drag cannot start on a private desktop, so the caption is
 proved by the hit test; the system Move loop is never started because it moves the real pointer, also from a hidden desktop, so these checks no longer prove that Windows' own move loop runs for this window), double click maximize and restore (maximized client equals the work area),
 the three buttons (real click, the posted non-client hover, press and click of the maximize button),
@@ -472,7 +490,7 @@ the hover tooltip of each drive reads "199.5 GB of 238.2 GB used (84%)", and the
 
 ## Sidebar checks
 
-`tests/use/sidebar_layout_smoke.py` has 15 checks on the private desktop: the width by dragging the line (below 180, above 400), the saved
+`tests/use/sidebar_layout_smoke.py` has 16 checks on the private desktop, covering the width by dragging the line (below 180, above 400), the saved
 width after a restart, the double-click reset, the content minimum, the 150 ms slide across 683 px both ways (timed from the app's own sidebar frames, 150 to 170 ms, with no picture or state dump while it slides), a slowed slide that turns
 round part way, a Win+Left style jump, animations off, a 360x280 window, and pictures (whole windows in light and dark, frame strips
 of a slowed slide) under `<work>/pictures/`. It writes the saved width into its own `appdata` copy of `view.txt`; it never touches the

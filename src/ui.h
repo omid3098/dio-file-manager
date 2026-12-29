@@ -178,6 +178,14 @@ bool app_sidebar_has(const char *path);    /* the folder already has a sidebar r
 void app_sidebar_add(const char *path);    /* Add to Sidebar: adds the folder as a row, or says it is there already */
 bool app_at_place(int which);              /* is the sidebar place 0..6 (Home..Videos) the current folder */
 
+/* Navigation paths are already absolute. Keep the separator of a drive root. */
+static inline bool same_path(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    while (la > 3 && a[la - 1] == '\\') la--;
+    while (lb > 3 && b[lb - 1] == '\\') lb--;
+    return la == lb && _strnicmp(a, b, la) == 0;
+}
+
 /* ui_actions.c */
 char **act_selected_paths(size_t *n);       /* the selection's real paths (items still copying left out); free with act_free_paths */
 void act_free_paths(char **p, size_t n);

@@ -11,7 +11,7 @@
     $ProgressPreference = 'SilentlyContinue'   # the progress bar slows the download in Windows PowerShell 5.1
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $url = 'https://github.com/omid3098/dio-file-manager/releases/latest/download/dio-file-manager.exe'
+    $api = 'https://api.github.com/repos/omid3098/dio-file-manager/releases/latest'
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\Dio File Manager'
     $exe = [IO.Path]::GetFullPath((Join-Path $dir 'dio-file-manager.exe'))
     $id = [Guid]::NewGuid().ToString('N')
@@ -80,7 +80,7 @@
     function Get-DfmHash($path) {
         $sha = [Security.Cryptography.SHA256]::Create()
         $stream = [IO.File]::OpenRead($path)
-        try { [BitConverter]::ToString($sha.ComputeHash($stream)) }
+        try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
         finally { $stream.Dispose(); $sha.Dispose() }
     }
 
@@ -98,9 +98,22 @@
         $downloadError = $null
         $newHash = $null
         try {
+            # Bind the URL and digest to one release even if another is published during the install.
+            $release = Invoke-RestMethod -UseBasicParsing -Uri $api -UserAgent 'DioFileManager-Installer' -Headers @{ Accept = 'application/vnd.github+json' }
+            $assets = @($release.assets | Where-Object { $_.name -ceq 'dio-file-manager.exe' })
+            if ($assets.Count -ne 1) { throw 'Expected one dio-file-manager.exe asset in the latest release.' }
+            $url = $assets[0].browser_download_url
+            if ($url -isnot [string] -or $url -cnotmatch '\Ahttps://github\.com/omid3098/dio-file-manager/releases/download/v[0-9]+\.[0-9]+\.[0-9]+/dio-file-manager\.exe\z') {
+                throw 'Unexpected release download URL for Dio File Manager.'
+            }
+            $digest = $assets[0].digest
+            if ($digest -isnot [string] -or $digest -cnotmatch '\Asha256:[0-9a-fA-F]{64}\z') {
+                throw 'The release has no valid SHA-256 digest for dio-file-manager.exe.'
+            }
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
             Assert-DfmExecutable $new
             $newHash = Get-DfmHash $new
+            if ($newHash -ne $digest.Substring(7)) { throw 'SHA-256 mismatch. The downloaded executable was rejected.' }
         } catch { $downloadError = $_ }
 
         # Match the shipped C-locale hash over UTF-16 code units.

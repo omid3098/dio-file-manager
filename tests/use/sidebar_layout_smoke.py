@@ -250,7 +250,9 @@ def inside():
         s = a.state()
         assert s['narrow'] and s['sidebar_px'] == 0, 'Narrow at start'
         a.click(24, 23); time.sleep(.5)
-        assert a.snap('tiny-sheet')['overlay'], 'The sheet opens in a 360 x 280 window'
+        s = a.snap('tiny-sheet-minimum' if s['sidebar_w'] == 180 else 'tiny-sheet')
+        assert s['overlay'], 'The sheet opens in a 360 x 280 window'
+        assert s['version_rect'][2] >= 180 and s['version_rect'][3] == 32, s['version_rect']
 
     def pictures(a):
         PICS.mkdir(parents=True, exist_ok=True)
@@ -295,6 +297,7 @@ def inside():
     check('7-snap-jump', snap_jump, width=240)
     check('8-animations-off', instant, env={'DFM_TEST_ANIMATIONS': 'off'}, width=240)
     check('9-tiny-window', tiny, size='360x280', width=400)
+    check('9b-tiny-minimum', tiny, size='360x280', width=180)
     check('10-pictures-light', pictures, 'light', width=240)
     check('11-pictures-dark', pictures, 'dark', width=240)
     for n, inward, theme in ((12, False, 'light'), (13, True, 'dark')):
