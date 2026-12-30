@@ -98,12 +98,15 @@ void sizes_frame(void) {
             join(fs_name(A.list, i), p, sizeof p);
             fsz_want(p);
         }
+        A.sel_dirty = true;
     }
     if (!req_done && fsz_open() == 0) {   /* all in: one re-sort, the selection and the scroll kept */
         req_done = true;
+        A.sel_dirty = true;
         if (A.sort_key == FS_SORT_SIZE) app_resort_keep();
     }
 }
 
 bool sizes_settled(void) { return !wanted() || req_list != A.list || fsz_open() == 0 || getenv("DFM_TEST_FSZ_DELAY_MS"); }
 int sizes_open(void) { return fsz_open(); }
+unsigned sizes_version(void) { return fsz_version(); }

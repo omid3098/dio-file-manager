@@ -549,6 +549,10 @@ def inside():
         a.cell(1,(17,)); assert a.state()['selected'] == 2, 'Ctrl click add'
         a.cell(1,(17,)); assert a.state()['selected'] == 1, 'Ctrl click remove'
         a.cell(3,(16,)); assert a.state()['selected'] == 3, 'Shift range from anchor 1'
+        a.cell(2,(16,)); assert a.state()['selected'] == 2, 'Shift click contracts from the same anchor'
+        a.key(39,(16,)); assert a.state()['selected'] == 3, 'Shift Right extends from the same anchor'
+        a.key(39,(16,)); assert a.state()['selected'] == 4, 'Repeated Shift Right keeps the anchor'
+        a.key(37,(16,)); assert a.state()['selected'] == 3, 'Shift Left contracts the range'
         a.key(39)
         s = a.state()
         assert s['cursor'] == 4 and s['selected'] == 1, 'Right arrow'

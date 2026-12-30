@@ -45,6 +45,11 @@
 static void sizes_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_SIZES, 0, 0); }
 static void watch_notify(void) { if (A.hwnd) PostMessageW((HWND)A.hwnd, WM_DFM_WATCH, 0, 0); }
 static void icons_notify(void *ctx) { if (ctx) PostMessageW((HWND)ctx, WM_APP_ICON_READY, 0, 0); }
+static volatile LONG thumb_wake_pending;
+static void thumbs_notify(void *ctx) {
+    if (ctx && InterlockedExchange(&thumb_wake_pending, 1) == 0)
+        PostMessageW((HWND)ctx, WM_DFM_THUMBS, 0, 0);
+}
 
 app_t A;
 static cui_app *g_app;
@@ -222,6 +227,10 @@ static LRESULT CALLBACK test_input_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_DFM_UPDATE:
         if (w == 1) { defaultfm_sync(); ui_crash_arm(); }
+        request_window_redraw(h);
+        return 0;
+    case WM_DFM_THUMBS:
+        InterlockedExchange(&thumb_wake_pending, 0);
         request_window_redraw(h);
         return 0;
     case WM_APP_ICON_READY:
@@ -403,31 +412,88 @@ void app_set_search_open(bool open) {
 
 /* ---- selection ---- */
 
+static unsigned sel_fsz_ver;
+static int sel_dir_n;
+static uint64_t sel_file_bytes;
+
+static void sel_reset_meta(void) {
+    A.sel_n = 0; A.sel_only_idx = -1; A.sel_bytes = 0; A.sel_pending = false; A.sel_dirty = false;
+    sel_dir_n = 0; sel_file_bytes = 0;
+}
+
 void app_count_selection(void) {
-    A.sel_n = 0; A.sel_bytes = 0; A.sel_pending = false;
-    for (int i = 0; i < A.vis_n; i++)
-        if (A.sel[i]) { A.sel_n++; if (!(app_item(i)->flags & FS_DIR)) A.sel_bytes += app_item(i)->size; }
-    if (A.sel_n) { uint64_t db; sizes_selection(&db, &A.sel_pending); A.sel_bytes += db; }
+    sel_reset_meta();
+    for (int i = 0; i < A.vis_n; i++) {
+        if (!A.sel[i]) continue;
+        A.sel_only_idx = A.sel_n == 0 ? i : -1;
+        A.sel_n++;
+        const fs_entry *e = app_item(i);
+        if (e->flags & FS_DIR) sel_dir_n++;
+        else sel_file_bytes += e->size;
+    }
+    A.sel_bytes = sel_file_bytes;
+    if (sel_dir_n > 0) {
+        uint64_t db = 0;
+        sizes_selection(&db, &A.sel_pending);
+        A.sel_bytes += db;
+    }
+    sel_fsz_ver = sizes_version();
+}
+
+static void sel_clear_items(void) {
+    if (A.sel && A.vis_n) {
+        if (A.sel_n == 1 && A.sel_only_idx >= 0 && A.sel_only_idx < A.vis_n && A.sel[A.sel_only_idx])
+            A.sel[A.sel_only_idx] = false;
+        else if (A.sel_n > 0)
+            memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
+    }
+    sel_reset_meta();
 }
 
 void app_clear_selection(void) {
-    if (A.sel && A.vis_n) memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
-    A.sel_n = 0; A.sel_bytes = 0; A.cursor = -1; A.anchor = -1;
+    sel_clear_items();
+    A.cursor = -1; A.anchor = -1;
+}
+
+void app_sel_set(int idx, bool on) {
+    if (idx < 0 || idx >= A.vis_n || A.sel[idx] == on) return;
+    A.sel[idx] = on;
+    const fs_entry *e = app_item(idx);
+    bool dir = (e->flags & FS_DIR) != 0;
+    if (on) {
+        A.sel_only_idx = A.sel_n == 0 ? idx : -1;
+        A.sel_n++;
+        if (dir) sel_dir_n++;
+        else sel_file_bytes += e->size;
+    } else {
+        if (A.sel_n > 0) A.sel_n--;
+        if (A.sel_n == 0 || A.sel_only_idx == idx) A.sel_only_idx = -1;
+        if (dir) { if (sel_dir_n > 0) sel_dir_n--; }
+        else sel_file_bytes -= e->size;
+    }
+    if (sel_dir_n > 0) {
+        A.sel_dirty = true;
+    } else {
+        A.sel_bytes = sel_file_bytes;
+        A.sel_pending = false;
+        A.sel_dirty = false;
+    }
 }
 
 void app_select_only(int idx) {
     if (idx < 0 || idx >= A.vis_n) return;
-    memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
-    A.sel[idx] = true;
+    if (A.sel_n == 1 && A.sel[idx]) { A.cursor = idx; A.anchor = idx; return; }
+    app_clear_selection();
+    app_sel_set(idx, true);
     A.cursor = idx; A.anchor = idx;
-    app_count_selection();
+    if (A.sel_dirty) app_count_selection();
 }
 
 void app_select_range(int from, int to) {
     if (from > to) { int t = from; from = to; to = t; }
-    memset(A.sel, 0, (size_t)A.vis_n * sizeof *A.sel);
-    for (int i = from; i <= to && i < A.vis_n; i++) if (i >= 0) A.sel[i] = true;
-    app_count_selection();
+    sel_clear_items();  /* Repeated Shift gestures extend from the original anchor. */
+    for (int i = from; i <= to && i < A.vis_n; i++) if (i >= 0) app_sel_set(i, true);
+    if (A.sel_dirty) app_count_selection();
 }
 
 void app_select_all(void) {
@@ -484,7 +550,7 @@ void app_rebuild_view(void) {
         fsearch_filter_alt(alt_n);
     } else fsearch_filter_alt(0);
     if (A.sel) memset(A.sel, 0, (size_t)(A.vis_cap) * sizeof *A.sel);
-    A.sel_n = 0; A.sel_bytes = 0; A.cursor = -1; A.anchor = -1;
+    sel_reset_meta(); A.cursor = -1; A.anchor = -1;
     snprintf(A.search_applied, sizeof A.search_applied, "%s", A.search);
     A.reset_scroll = true;
 }
@@ -548,7 +614,7 @@ static void load_entry(const char *entry) {
     sizes_forget();
     A.last_click_idx = -1;
     A.load_t = cui_time(A.ui); A.skel_shown = false; A.skel_frames = 0;
-    A.list_seen = false; A.vis_n = 0; A.sel_n = 0; A.cursor = A.anchor = -1; A.reset_scroll = true; A.reveal1 = 0;
+    A.list_seen = false; A.vis_n = 0; sel_reset_meta(); A.cursor = A.anchor = -1; A.reset_scroll = true; A.reveal1 = 0;
     A.search[0] = 0; A.search_open = false; A.sidebar_open = false;
     if (navigating) {
         if (entry[0] == '@') {
@@ -1031,7 +1097,7 @@ static void frame(void) {
                 fsearch_chip();
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(A.content_h), .clip = true) {
                     if (cmp_open()) cmp_view(); else content_body();
-                    app_count_selection();
+                    if (A.sel_dirty || (sel_dir_n > 0 && (sizes_version() != sel_fsz_ver || (A.sel_pending && sizes_open() == 0)))) app_count_selection();
                     if (!cmp_open() && !overlay) ui_status_pill();
                     if (!overlay) { act_frame(); views_frame(); }
                 }
@@ -1289,6 +1355,7 @@ static void test_snapshot(const char *base) {
     ui_growth_snapshot(f);
     menu_snapshot(f);
     chrome_snapshot(f);
+    ui_thumbs_snapshot(f);
     fprintf(f, ",\"minimizations\":%u", test_minimizations);
     fprintf(f, "}"); fclose(f);
     DeleteFileA(request);
@@ -1508,6 +1575,7 @@ int main(void) {
     const SHChangeNotifyEntry changes = { NULL, TRUE };
     assoc_notify = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel, SHCNE_ASSOCCHANGED, WM_DFM_ASSOC_CHANGED, 1, &changes);
     ui_file_icons_set_notify(icons_notify, A.hwnd);
+    ui_thumbs_set_notify(thumbs_notify, A.hwnd);
     dnd_init(A.hwnd, test_mode);
     fsz_start(sizes_notify);
     if (test_mode) {   /* a check never walks the owner's drives: only the folders it names */

@@ -271,9 +271,8 @@ static void dfm_grid_begin(cui_ctx *ui, dfm_grid *g, const char *id_str, const c
             reveal = true;
         }
         if (cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_SPACE) && st->cursor >= 0) {
-            A.sel[st->cursor] = !A.sel[st->cursor];
+            app_sel_set(st->cursor, !A.sel[st->cursor]);
             st->anchor = st->cursor;
-            app_count_selection();
         }
     }
     if (reveal && st->cursor >= 0) {
@@ -374,9 +373,8 @@ static bool dfm_grid_row(cui_ctx *ui, dfm_grid *g, int row) {
             if (st->anchor < 0) st->anchor = row;
             app_select_range(st->anchor, row);
         } else if (ui->mods & CUI_MOD_PRIMARY) {
-            A.sel[row] = !A.sel[row];
+            app_sel_set(row, !A.sel[row]);
             st->anchor = row;
-            app_count_selection();
         } else {
             app_select_only(row);
             st->anchor = row;

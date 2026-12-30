@@ -136,7 +136,9 @@ the Halo palette). CUI's own rules (`docs/design.md` in CUI) hold where this pag
   or a Lucide type icon; image, video and PDF files show a thumbnail (aspect kept, rounded corners, soft shadow) once it
   is read, only for the cells in view, with the page icon until then. The icon stops use 32, 64,
   96 and 144 px icons (values in between interpolate); Medium (64 px, value 3) is the default. Small puts the name beside the icon.
-  Thumbnail requests match the displayed edge, including the display scale.
+  Thumbnail requests bucket the displayed physical edge (64/128/256/384 px) so zoom nudges reuse cached art;
+  images (including render formats `.exr`, `.tga`, `.psd`, `.hdr`, `.dds`, `.qoi`, `.jp2`, `.ppm` via WIC or installed Shell handlers) decode in parallel across viewport-first workers with short scroll-direction lookahead and zero background full-folder indexing when idle (`< 0.1%` CPU).
+  Decoded thumbnails are cached in compressed RAM and in an automatic self-pruning persistent LRU disk cache (`<= 512 MB`) strictly under `%LOCALAPPDATA%\dio-file-manager\thumbcache\` (never inside user folders).
 - **App file icons (default on):** associated files show the icon of the app Windows uses to open them across
   Grid, List (16 px) and Details (16 px). Folders use Dio's filled accent icon in Grid and List and its
   outline icon in Details. Unassociated or extensionless files keep Dio's built-in page/type icon.

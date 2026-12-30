@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "ui.h"
+#include "thumbs.h"
 
 #define GPAD 16.0f
 #define NAME_SIZE 13.0f
@@ -187,9 +188,9 @@ cui_rect ui_grid_item_rect(int i, float width) {
     return glide_rect(i, A.cols, (width - 2 * GPAD) / (float)A.cols, A.cell_h);
 }
 
-static row_data make_data(int idx) {
+static row_data make_data(int idx, int thumb_prio) {
     row_data d = { idx };
-    if (idx < A.vis_n) d.kind = ui_file_art_lookup(idx, icon_size(), true, &d.art);
+    if (idx < A.vis_n) d.kind = ui_file_art_lookup_prio(idx, icon_size(), true, thumb_prio, &d.art);
     return d;
 }
 
@@ -543,7 +544,7 @@ static void select_click(int idx, int mods) {
         if (A.anchor < 0) A.anchor = idx;
         app_select_range(A.anchor, idx);
     } else if (mods & CUI_MOD_CTRL) {
-        A.sel[idx] = !A.sel[idx];
+        app_sel_set(idx, !A.sel[idx]);
         A.anchor = idx;
     } else {
         app_select_only(idx);
@@ -609,9 +610,9 @@ static int glide_input(void) {
     return item_input(hit, hit >= 0, G.hot_click, hit_r);
 }
 
-static int build_cell(int idx) {
+static int build_cell(int idx, int thumb_prio) {
     cui_ctx *ui = A.ui;
-    row_data d = make_data(idx);
+    row_data d = make_data(idx, thumb_prio);
     cui_canvas_result c;
     if (G.collecting && G.ncells < GL_MAX) {   /* drawn by the overlay at its gliding place; the canvas only takes input */
         G.cells[G.ncells++] = (cell_rec){ idx, d };
@@ -634,6 +635,15 @@ static int build_cell(int idx) {
         return -1;
     }
     return item_input(idx, c.hovered && idx < A.vis_n, c.clicked, c.rect);
+}
+
+static void prefetch_rows(int r0, int r1, int cols, int prio) {
+    float sz = icon_size();
+    for (int r = r0; r < r1; r++)
+        for (int col = 0; col < cols; col++) {
+            int idx = r * cols + col;
+            if (idx < A.vis_n) ui_thumb_prefetch(idx, sz, prio);
+        }
 }
 
 void ui_grid_view(void) {
@@ -662,14 +672,27 @@ void ui_grid_view(void) {
     A.first_row = first; A.last_row = last;
     ui_band_begin();
     if (G.on) ui_overlay_set(paint_glide);
+    float cur_y = 0, cur_ty = 0, vh = 0;
+    ui_scroll_get("grid", &cur_y, &cur_ty, &vh);
+    if (vh <= 0) vh = A.content_h > 50 ? A.content_h : 600;
+    static int scroll_dir = 1;
+    float dy = (G.valid && G.list == (const void *)A.list) ? (cur_y - G.sy) : 0.0f;
+    if (dy > 1.0f) scroll_dir = 1;
+    else if (dy < -1.0f) scroll_dir = -1;
+    bool fast_scrub = fabsf(dy) > vh * 1.25f || fabsf(cur_ty - cur_y) > vh * 1.5f;
+    int vis_r0 = (int)floorf(cur_y / A.cell_h);
+    int vis_r1 = (int)ceilf((cur_y + vh) / A.cell_h);
+    if (vis_r0 < first) vis_r0 = first;
+    if (vis_r1 > last) vis_r1 = last;
     for (int r = first; r < last; r++) {
         int open_idx = -1;
+        int prio = (r >= vis_r0 && r < vis_r1) ? THUMBS_PRIO_VISIBLE : -1;
         cui_push_id_int(ui, r);
         ui_box_p(ui, CUI_ROW, CUI_FILL, CUI_PX(A.cell_h), 0, GPAD, 0, 0, 0) {
             for (int col = 0; col < cols; col++) {
                 int idx = r * cols + col;
                 cui_push_id_int(ui, col);
-                int opened = build_cell(idx);
+                int opened = build_cell(idx, prio);
                 if (opened >= 0) open_idx = opened;
                 cui_pop_id(ui);
             }
@@ -678,9 +701,18 @@ void ui_grid_view(void) {
         if (open_idx >= 0) { app_open_vis(open_idx); break; }
     }
     ui_vlist_end(ui);
+    if (!fast_scrub && A.thumb_settled && !preview_open() && A.vis_n > 0) {
+        /* Queue scroll-direction lookahead strictly AFTER all visible rows are queued. */
+        int la0 = scroll_dir >= 0 ? vis_r1 : (vis_r0 > 3 ? vis_r0 - 3 : 0);
+        int la1 = scroll_dir >= 0 ? (vis_r1 + 3 < rows ? vis_r1 + 3 : rows) : vis_r0;
+        prefetch_rows(la0, la1, cols, THUMBS_PRIO_LOOKAHEAD);
+        int os0 = scroll_dir >= 0 ? (vis_r0 > 1 ? vis_r0 - 1 : 0) : vis_r1;
+        int os1 = scroll_dir >= 0 ? vis_r0 : (vis_r1 + 1 < rows ? vis_r1 + 1 : rows);
+        prefetch_rows(os0, os1, cols, THUMBS_PRIO_OVERSCAN);
+    }
     if (G.collecting) {
         for (int k = 0; k < G.cnt; k++)   /* items that are only drawn as ghosts still need their picture data */
-            if (G.it[k].ng && !data_of(G.base + k) && G.nextra < GL_MAX) G.extra[G.nextra++] = (cell_rec){ G.base + k, make_data(G.base + k) };
+            if (G.it[k].ng && !data_of(G.base + k) && G.nextra < GL_MAX) G.extra[G.nextra++] = (cell_rec){ G.base + k, make_data(G.base + k, -1) };
         int opened = glide_input();
         if (opened >= 0) app_open_vis(opened);
     }
@@ -707,7 +739,7 @@ void ui_column_view(void) {
                 int idx = col * rows + row;
                 if (idx >= A.vis_n) break;
                 cui_push_id_int(ui, row);
-                int item = build_cell(idx);
+                int item = build_cell(idx, THUMBS_PRIO_VISIBLE);
                 if (item >= 0) opened = item;
                 cui_pop_id(ui);
             }

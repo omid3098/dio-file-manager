@@ -246,7 +246,7 @@ void dnd_frame_end(void) {
     int i = D.press;
     D.press = -1;
     if (!A.sel[i]) {
-        if (cui_key_mods(ui) & CUI_MOD_CTRL) { A.sel[i] = true; A.anchor = A.cursor = i; app_count_selection(); }
+        if (cui_key_mods(ui) & CUI_MOD_CTRL) { app_sel_set(i, true); A.anchor = A.cursor = i; }
         else { app_select_only(i); A.cursor = i; }
     }
     D.drag_posted = true;

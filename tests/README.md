@@ -4,7 +4,7 @@
 
 `dfm-crash` checks report privacy/schema bounds, numeric breadcrumbs, malformed reports,
 claim/dismiss isolation and executable RSDS hygiene. `dfm-update` also checks PDB-bearing PE fixtures.
-CTest runs 20 checks. `dfm-foldersize` retains its 25 ms responsiveness gate.
+CTest runs 24 checks. `dfm-foldersize` retains its 25 ms responsiveness gate.
 
 `tests/use/crash_smoke.py` requires DFM_EXE, DFM_USE_WORK and optionally DFM_CRASH_SHOTS.
 It uses the private desktop and preserves the clipboard. It exercises folder Open in Grid/List/Disk Tree,
@@ -163,7 +163,7 @@ the window and these modules are linked together.
 
 Build both console tests with `cmake --build build --config MinSizeRel`.
 Run `ctest --test-dir build -C MinSizeRel -j 4 -V` through the bounded runner with hidden
-console children. `test_ops.c` has 8 check groups; `test_thumbs.c` has 3.
+console children. `test_ops.c` has 8 check groups; `test_thumbs.c` covers multi-threaded WIC fast decode (PNG alpha, JPEG scaled decode), Shell fallback, priority ordering (`VISIBLE` ahead of `LOOKAHEAD`/`OVERSCAN`), off-screen cancellation, strict combined 64 MiB RGBA+blob RAM cap enforcement, compressed RAM cache (`thumbs_consumed`, `COMPRESSED` returning `THUMBS_MISSING`, fast re-inflate with source attribution), persistent local disk cache (`hit/miss`, `mtime`/`size` invalidation, generational LRU eviction cap, corruption recovery, cross-process concurrent read/write safety, and overlong `LOCALAPPDATA` sandbox guard), plus Windows Shell app icons.
 The thumbnail test creates its own `thumbs` directory below the same console work folder.
 Set that folder at configure time with `"-DDFM_TEST_WORK=E:/w/dio-file-manager/.agent-work/deliver-v1/console"`.
 Neither console test reuses its leaf sandbox; both remove their files on exit.

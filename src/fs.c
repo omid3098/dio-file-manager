@@ -59,6 +59,8 @@ static const struct { const char *ext; uint8_t kind; } kinds[] = {
     {"webp", FS_KIND_IMAGE}, {"svg", FS_KIND_IMAGE}, {"ico", FS_KIND_IMAGE}, {"tif", FS_KIND_IMAGE}, {"heic", FS_KIND_IMAGE},
     {"jfif", FS_KIND_IMAGE}, {"tiff", FS_KIND_IMAGE}, {"avif", FS_KIND_IMAGE}, {"jxl", FS_KIND_IMAGE}, {"heif", FS_KIND_IMAGE},
     {"dng", FS_KIND_IMAGE}, {"cr2", FS_KIND_IMAGE}, {"cr3", FS_KIND_IMAGE}, {"nef", FS_KIND_IMAGE}, {"arw", FS_KIND_IMAGE},
+    {"exr", FS_KIND_IMAGE}, {"tga", FS_KIND_IMAGE}, {"psd", FS_KIND_IMAGE}, {"hdr", FS_KIND_IMAGE}, {"dds", FS_KIND_IMAGE},
+    {"qoi", FS_KIND_IMAGE}, {"jp2", FS_KIND_IMAGE}, {"ppm", FS_KIND_IMAGE},
     {"mp3", FS_KIND_AUDIO}, {"wav", FS_KIND_AUDIO}, {"flac", FS_KIND_AUDIO}, {"ogg", FS_KIND_AUDIO}, {"m4a", FS_KIND_AUDIO},
     {"opus", FS_KIND_AUDIO}, {"aac", FS_KIND_AUDIO}, {"wma", FS_KIND_AUDIO}, {"aiff", FS_KIND_AUDIO}, {"aif", FS_KIND_AUDIO},
     {"mp4", FS_KIND_VIDEO}, {"mkv", FS_KIND_VIDEO}, {"avi", FS_KIND_VIDEO}, {"mov", FS_KIND_VIDEO}, {"webm", FS_KIND_VIDEO},
@@ -79,8 +81,9 @@ static const struct { const char *ext; uint8_t kind; } kinds[] = {
 static uint8_t kind_of(const char *name) {
     const char *e = fs_ext_of(name);
     if (!*e) return FS_KIND_FILE;
+    unsigned char c0 = (unsigned char)*e | 32u;
     for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
-        if (_stricmp(kinds[i].ext, e) == 0) return kinds[i].kind;
+        if (((unsigned char)kinds[i].ext[0] | 32u) == c0 && _stricmp(kinds[i].ext, e) == 0) return kinds[i].kind;
     return FS_KIND_FILE;
 }
 

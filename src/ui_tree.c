@@ -490,7 +490,7 @@ void ui_tree_view(void) {
                 return;
             }
             if (mods & CUI_MOD_SHIFT) { if (A.anchor < 0) A.anchor = vis; app_select_range(A.anchor, vis); }
-            else if (mods & CUI_MOD_CTRL) { A.sel[vis] = !A.sel[vis]; A.anchor = vis; }
+            else if (mods & CUI_MOD_CTRL) { app_sel_set(vis, !A.sel[vis]); A.anchor = vis; }
             else app_select_only(vis);
             A.cursor = vis;
             A.last_click_idx = vis; A.last_click_t = now;

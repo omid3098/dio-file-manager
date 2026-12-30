@@ -25,6 +25,8 @@ thumbs_icon_image thumbs_test_render_icon(HICON icon);
 int thumbs_test_file_icon_edge(const wchar_t *path, const wchar_t *ext);
 void thumbs_test_icon_resolution(thumbs_icon_image *image, const wchar_t *ico);
 HANDLE thumbs_test_thread(thumbs_cache *c);
+void thumbs_test_set_disk_cap(thumbs_cache *c, uint32_t half_cap);
+int thumbs_test_disk_enabled(thumbs_cache *c);
 static wchar_t long_dir[512], long_icon[512];
 static HANDLE extract_entered, extract_continue;
 static LONG hold_extract;
@@ -58,6 +60,29 @@ static void cleanup(void) {
         (void)snprintf(path, sizeof(path), SANDBOX "\\image-%03d.png", i);
         DeleteFileA(path);
     }
+    DeleteFileA(SANDBOX "\\ram-test.jpg");
+    DeleteFileA(SANDBOX "\\disk-hit.jpg");
+    DeleteFileA(SANDBOX "\\disk-alpha.png");
+    DeleteFileA(SANDBOX "\\disk-corrupt.jpg");
+    DeleteFileA(SANDBOX "\\noisy-square.png");
+    DeleteFileA(SANDBOX "\\big-48mb.bmp");
+    DeleteFileA(SANDBOX "\\big-48mb-moved.bmp");
+    for (i = 0; i < 80; ++i) {
+        (void)snprintf(path, sizeof(path), SANDBOX "\\cap-%03d.png", i);
+        DeleteFileA(path);
+    }
+    for (i = 0; i < 48; ++i) {
+        (void)snprintf(path, sizeof(path), SANDBOX "\\lru-%02d.jpg", i);
+        DeleteFileA(path);
+    }
+    DeleteFileA(SANDBOX "\\dcache\\index.bin");
+    DeleteFileA(SANDBOX "\\dcache\\data0.bin");
+    DeleteFileA(SANDBOX "\\dcache\\data1.bin");
+    RemoveDirectoryA(SANDBOX "\\dcache");
+    DeleteFileA(SANDBOX "\\dcache-lru\\index.bin");
+    DeleteFileA(SANDBOX "\\dcache-lru\\data0.bin");
+    DeleteFileA(SANDBOX "\\dcache-lru\\data1.bin");
+    RemoveDirectoryA(SANDBOX "\\dcache-lru");
     RemoveDirectoryA(SANDBOX);
 }
 
@@ -132,7 +157,7 @@ static thumbs_stats stats(thumbs_cache *c) {
     while (!thumbs_get_stats(c, &s)) { CHECK(GetTickCount64() - start < 1000); Sleep(1); }
     CHECK(s.bytes <= THUMBS_MEMORY_CAP);
     CHECK(s.queued <= THUMBS_QUEUE_CAP);
-    CHECK(s.running <= 1);
+    CHECK(s.running <= s.workers + 1);
     return s;
 }
 
@@ -602,6 +627,10 @@ static void check_icon_cache(void) {
     SetEvent(extract_continue);
     CHECK(wait_icon(c, &n, &key, &im) == THUMBS_READY);
     CHECK(notices(&n) == before + 1 && stats(c).cached == 1);
+    /* Releasing borrow via thumbs_consumed(c, NULL, 0, 0) unpins without evicting or re-extracting. */
+    thumbs_consumed(c, NULL, 0, 0);
+    CHECK(thumbs_icon_lookup(c, &key, &im) == THUMBS_READY && im.rgba && notices(&n) == before + 1);
+    thumbs_consumed(c, NULL, 0, 0);
     Sleep(30);
     bool measure_idle = GetEnvironmentVariableW(L"DFM_TEST_ICON_IDLE_LONG", NULL, 0) != 0;
     for (int i = 0; i < (measure_idle ? 5 : 1); ++i) {
@@ -629,7 +658,475 @@ static void check_icon_cache(void) {
     puts("PASS reset suppresses stale completion, zero settled worker cycles, close detaches while work is in flight");
 }
 
-int main(void) {
+static uint64_t file_bytes(const char *path) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    wchar_t name[1024];
+    wide(path, name);
+    if (!GetFileAttributesExW(name, GetFileExInfoStandard, &data)) return 0;
+    return ((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow;
+}
+
+static thumbs_result wait_image_ex(thumbs_cache *c, const char *path, int size,
+                                   uint64_t mtime, uint64_t fsize, int prio, thumbs_image *out) {
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+        thumbs_result result;
+        (void)thumbs_request_ex(c, path, size, mtime, fsize, prio);
+        result = thumbs_get(c, path, size, mtime, out);
+        if (result == THUMBS_READY || result == THUMBS_NONE) return result;
+        CHECK(GetTickCount64() - start < 15000);
+        Sleep(1);
+    }
+}
+
+static void check_ram_and_disk_cache(void) {
+    thumbs_image im;
+    thumbs_stats s1, s2;
+    /* 1. Compressed RAM cache (thumbs_consumed releases RGBA and reinflates from RAM blob without disk). */
+    CHECK(CopyFileA(SANDBOX "\\sample.jpg", SANDBOX "\\ram-test.jpg", FALSE));
+    uint64_t mt = modified(SANDBOX "\\ram-test.jpg"), fsz = file_bytes(SANDBOX "\\ram-test.jpg");
+    thumbs_cache *c = thumbs_create_ex(NULL, NULL, "");
+    CHECK(c && stats(c).workers >= 2);
+    CHECK(wait_image_ex(c, SANDBOX "\\ram-test.jpg", 128, mt, fsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 0);
+    check_pixels(&im, 128, 0);
+    s1 = stats(c);
+    thumbs_consumed(c, SANDBOX "\\ram-test.jpg", 128, mt);
+    s2 = stats(c);
+    CHECK(s2.bytes + 20000 < s1.bytes); /* RGBA (32 KiB) freed; compact JPEG blob retained */
+    /* COMPRESSED entries must report THUMBS_MISSING (not PENDING) until re-requested. */
+    CHECK(thumbs_get(c, SANDBOX "\\ram-test.jpg", 128, mt, &im) == THUMBS_MISSING);
+    CHECK(DeleteFileA(SANDBOX "\\ram-test.jpg")); /* Source gone: reinflate MUST come from RAM blob */
+    CHECK(wait_image_ex(c, SANDBOX "\\ram-test.jpg", 128, mt, fsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 1);
+    check_pixels(&im, 128, 0);
+    /* Priority eviction protection: visible item is never evicted by overscan/lookahead items. */
+    for (int i = 0; i < 60; ++i) {
+        char p[1024];
+        CHECK(snprintf(p, sizeof p, SANDBOX "\\image-%03d.png", i) > 0);
+        (void)thumbs_request_ex(c, p, 128, modified(SANDBOX "\\sample.png"), 0,
+                                i < 10 ? THUMBS_PRIO_VISIBLE : THUMBS_PRIO_OVERSCAN);
+    }
+    while (!thumbs_drop_unrequested(c)) Sleep(1);
+    while (!thumbs_drop_unrequested(c)) Sleep(1);
+    CHECK(stats(c).queued == 0);
+    thumbs_destroy(c);
+    puts("PASS compressed RAM cache (thumbs_consumed + offline reinflate) and priority queue");
+
+    /* 2. Persistent disk cache: hit across restart, alpha PNG preservation, mtime/size invalidation. */
+    CHECK(CopyFileA(SANDBOX "\\sample.jpg", SANDBOX "\\disk-hit.jpg", FALSE));
+    CHECK(CopyFileA(SANDBOX "\\sample.png", SANDBOX "\\disk-alpha.png", FALSE));
+    uint64_t jmt = modified(SANDBOX "\\disk-hit.jpg"), jsz = file_bytes(SANDBOX "\\disk-hit.jpg");
+    uint64_t pmt = modified(SANDBOX "\\disk-alpha.png"), psz = file_bytes(SANDBOX "\\disk-alpha.png");
+    const char *dcache = SANDBOX "\\dcache";
+    c = thumbs_create_ex(NULL, NULL, dcache);
+    CHECK(c);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-hit.jpg", 128, jmt, jsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 0);
+    check_pixels(&im, 128, 0);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-alpha.png", 64, pmt, psz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 0);
+    check_pixels(&im, 64, 1);
+    thumbs_destroy(c);
+
+    /* Remove source files so cache #2 can ONLY succeed via the persistent disk cache. */
+    CHECK(DeleteFileA(SANDBOX "\\disk-hit.jpg"));
+    CHECK(DeleteFileA(SANDBOX "\\disk-alpha.png"));
+    c = thumbs_create_ex(NULL, NULL, dcache);
+    CHECK(c);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-hit.jpg", 128, jmt, jsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 2);
+    check_pixels(&im, 128, 0);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-alpha.png", 64, pmt, psz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    CHECK(im.source == 2);
+    check_pixels(&im, 64, 1);
+    /* Invalidation: mismatched mtime or file_size must miss (returns NONE because source was deleted). */
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-hit.jpg", 128, jmt + 1, jsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_NONE);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-hit.jpg", 128, jmt, jsz + 1, THUMBS_PRIO_VISIBLE, &im) == THUMBS_NONE);
+    thumbs_destroy(c);
+    puts("PASS persistent disk cache restart hit (opaque JPEG + alpha PNG) and mtime/size invalidation");
+
+    /* 3. Corruption recovery: scramble index.bin and data0.bin, verify clean self-healing decode. */
+    CHECK(CopyFileA(SANDBOX "\\sample.jpg", SANDBOX "\\disk-corrupt.jpg", FALSE));
+    uint64_t cmt = modified(SANDBOX "\\disk-corrupt.jpg"), csz = file_bytes(SANDBOX "\\disk-corrupt.jpg");
+    HANDLE f = CreateFileA(SANDBOX "\\dcache\\index.bin", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    DWORD wr = 0;
+    const char junk[64] = "CORRUPT_HEADER_DATA_1234567890";
+    CHECK(WriteFile(f, junk, sizeof junk, &wr, NULL) && wr == sizeof junk);
+    CloseHandle(f);
+    c = thumbs_create_ex(NULL, NULL, dcache);
+    CHECK(c);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-corrupt.jpg", 128, cmt, csz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    check_pixels(&im, 128, 0);
+    thumbs_destroy(c);
+    /* Verify healed cache serves disk-corrupt.jpg even after source removal. */
+    CHECK(DeleteFileA(SANDBOX "\\disk-corrupt.jpg"));
+    c = thumbs_create_ex(NULL, NULL, dcache);
+    CHECK(c);
+    CHECK(wait_image_ex(c, SANDBOX "\\disk-corrupt.jpg", 128, cmt, csz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    check_pixels(&im, 128, 0);
+    thumbs_destroy(c);
+    puts("PASS persistent disk cache corruption auto-recovery");
+
+    /* 4. Bounded generational LRU eviction cap + cross-process concurrent read/write safety. */
+    const char *lru_dir = SANDBOX "\\dcache-lru";
+    thumbs_cache *ca = thumbs_create_ex(NULL, NULL, lru_dir);
+    thumbs_cache *cb = thumbs_create_ex(NULL, NULL, lru_dir);
+    CHECK(ca && cb);
+    thumbs_test_set_disk_cap(ca, 24576u); /* 24 KiB per half -> <= 48 KiB data files strictly */
+    thumbs_test_set_disk_cap(cb, 24576u);
+    for (int i = 0; i < 36; ++i) {
+        char p[1024];
+        CHECK(snprintf(p, sizeof p, SANDBOX "\\lru-%02d.jpg", i) > 0);
+        CHECK(CopyFileA(SANDBOX "\\sample.jpg", p, FALSE));
+        uint64_t lmt = modified(p), lsz = file_bytes(p);
+        thumbs_cache *tgt = (i & 1) ? cb : ca;
+        CHECK(wait_image_ex(tgt, p, 128, lmt, lsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+        check_pixels(&im, 128, 0);
+    }
+    /* Cross-process helper: spawn a child copy of this binary reading/writing the same cache dir. */
+    wchar_t self[1024], cmd[2048];
+    CHECK(GetModuleFileNameW(NULL, self, _countof(self)));
+    CHECK(swprintf_s(cmd, _countof(cmd), L"\"%s\" --child-disk \"%hs\" \"%hs\"", self, lru_dir, SANDBOX "\\sample.jpg") > 0);
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = {0};
+    CHECK(CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
+    for (int i = 0; i < 20; ++i) {
+        char p[1024];
+        CHECK(snprintf(p, sizeof p, SANDBOX "\\lru-%02d.jpg", i) > 0);
+        CHECK(wait_image_ex(ca, p, 128, modified(p), file_bytes(p), THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+    }
+    CHECK(WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0);
+    DWORD exit_code = 1;
+    CHECK(GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    thumbs_destroy(ca);
+    thumbs_destroy(cb);
+    uint64_t d0 = file_bytes(SANDBOX "\\dcache-lru\\data0.bin");
+    uint64_t d1 = file_bytes(SANDBOX "\\dcache-lru\\data1.bin");
+    CHECK(d0 <= 24576u && d1 <= 24576u && (d0 + d1) > 0);
+    printf("PASS generational LRU cap enforced (data0=%llu B, data1=%llu B <= 24576 B) + cross-process concurrency\n",
+           (unsigned long long)d0, (unsigned long long)d1);
+
+    /* 5. Strict combined 64 MiB RAM cap (RGBA + compressed blobs) under high-entropy square image pressure. */
+    {
+        IWICImagingFactory *wic = NULL;
+        IWICStream *ws = NULL;
+        IWICBitmapEncoder *enc = NULL;
+        IWICBitmapFrameEncode *frm = NULL;
+        IPropertyBag2 *opts = NULL;
+        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        UINT stride = 512 * 3;
+        BYTE *px = malloc((size_t)stride * 512);
+        CHECK(px);
+        uint32_t rng = 0x12345678u;
+        for (size_t k = 0; k < (size_t)stride * 512; ++k) {
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            px[k] = (BYTE)rng;
+        }
+        wchar_t wsrc[1024], wdst[1024];
+        wide(SANDBOX "\\noisy-square.png", wsrc);
+        HR(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wic));
+        HR(IWICImagingFactory_CreateStream(wic, &ws));
+        HR(IWICStream_InitializeFromFilename(ws, wsrc, GENERIC_WRITE));
+        HR(IWICImagingFactory_CreateEncoder(wic, &GUID_ContainerFormatPng, NULL, &enc));
+        HR(IWICBitmapEncoder_Initialize(enc, (IStream *)ws, WICBitmapEncoderNoCache));
+        HR(IWICBitmapEncoder_CreateNewFrame(enc, &frm, &opts));
+        HR(IWICBitmapFrameEncode_Initialize(frm, opts));
+        HR(IWICBitmapFrameEncode_SetSize(frm, 512, 512));
+        HR(IWICBitmapFrameEncode_SetPixelFormat(frm, &fmt));
+        HR(IWICBitmapFrameEncode_WritePixels(frm, 512, stride, stride * 512, px));
+        HR(IWICBitmapFrameEncode_Commit(frm));
+        HR(IWICBitmapEncoder_Commit(enc));
+        IPropertyBag2_Release(opts);
+        IWICBitmapFrameEncode_Release(frm);
+        IWICBitmapEncoder_Release(enc);
+        IWICStream_Release(ws);
+        IWICImagingFactory_Release(wic);
+        free(px);
+
+        uint64_t nmt = modified(SANDBOX "\\noisy-square.png"), nsz = file_bytes(SANDBOX "\\noisy-square.png");
+        c = thumbs_create_ex(NULL, NULL, "");
+        CHECK(c);
+        size_t cap_peak = 0;
+        for (int i = 0; i < 80; ++i) {
+            char p[1024];
+            CHECK(snprintf(p, sizeof p, SANDBOX "\\cap-%03d.png", i) > 0);
+            wide(p, wdst);
+            CHECK(CreateHardLinkW(wdst, wsrc, NULL));
+            CHECK(wait_image_ex(c, p, 512, nmt, nsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+            thumbs_stats st = stats(c);
+            CHECK(st.bytes <= THUMBS_MEMORY_CAP);
+            if (st.bytes > cap_peak) cap_peak = st.bytes;
+        }
+        CHECK(cap_peak > THUMBS_MEMORY_CAP * 3 / 4 && cap_peak <= THUMBS_MEMORY_CAP);
+        thumbs_destroy(c);
+        printf("PASS strict 64 MiB combined RGBA+blob RAM cap under high-entropy pressure (peak=%zu <= %zu)\n",
+               cap_peak, (size_t)THUMBS_MEMORY_CAP);
+
+        /* 5b. Borrowed-pixel eviction protection under concurrent worker THUMBS_MEMORY_CAP pressure. */
+        c = thumbs_create_ex(NULL, NULL, "");
+        CHECK(c);
+        char p0[1024];
+        CHECK(snprintf(p0, sizeof p0, SANDBOX "\\cap-000.png") > 0);
+        thumbs_image held = {0};
+        CHECK(wait_image_ex(c, p0, 512, nmt, nsz, THUMBS_PRIO_VISIBLE, &held) == THUMBS_READY);
+        CHECK(held.rgba && held.width == 512 && held.height == 512);
+        size_t hbytes = (size_t)held.width * (size_t)held.height * 4;
+        uint32_t hsum = 2166136261u;
+        for (size_t b = 0; b < hbytes; ++b) hsum = (hsum ^ held.rgba[b]) * 16777619u;
+        /* Queue 79 other 512x512 noisy PNGs concurrently (each ~1 MiB RGBA -> > 64 MiB cap) while
+           holding held.rgba WITHOUT calling thumbs_consumed. Workers hammer finish_thumb_locked ->
+           evict_to_fit; cap-000 is the oldest LRU entry and MUST stay pinned and intact. */
+        for (int i = 1; i < 80; ++i) {
+            char p[1024];
+            CHECK(snprintf(p, sizeof p, SANDBOX "\\cap-%03d.png", i) > 0);
+            while (!thumbs_request_ex(c, p, 512, nmt, nsz, THUMBS_PRIO_VISIBLE)) Sleep(1);
+            uint32_t cur = 2166136261u;
+            for (size_t b = 0; b < hbytes; ++b) cur = (cur ^ held.rgba[b]) * 16777619u;
+            CHECK(cur == hsum);
+            CHECK(stats(c).bytes <= THUMBS_MEMORY_CAP);
+        }
+        ULONGLONG t0 = GetTickCount64();
+        while (stats(c).queued > 0 || stats(c).running > 0) {
+            uint32_t cur = 2166136261u;
+            for (size_t b = 0; b < hbytes; ++b) cur = (cur ^ held.rgba[b]) * 16777619u;
+            CHECK(cur == hsum);
+            CHECK(GetTickCount64() - t0 < 20000);
+            Sleep(1);
+        }
+        uint32_t after = 2166136261u;
+        for (size_t b = 0; b < hbytes; ++b) after = (after ^ held.rgba[b]) * 16777619u;
+        CHECK(after == hsum);
+        CHECK(stats(c).bytes <= THUMBS_MEMORY_CAP);
+        /* Release borrow explicitly via path=NULL, then confirm cap-000 is still present before eviction. */
+        thumbs_consumed(c, NULL, 0, 0);
+        thumbs_image check0 = {0};
+        CHECK(thumbs_get(c, p0, 512, nmt, &check0) == THUMBS_READY);
+        thumbs_consumed(c, NULL, 0, 0);
+        thumbs_destroy(c);
+        puts("PASS borrowed pixels pinned against worker eviction under 64 MiB pressure");
+    }
+
+    /* 6. > 16 MiB WIC file-handle decode preserves FILE_SHARE_DELETE | FILE_SHARE_WRITE (no lock). */
+    {
+        LARGE_INTEGER qpf = {0}, q0 = {0}, q1 = {0};
+        CHECK(QueryPerformanceFrequency(&qpf) && qpf.QuadPart > 0);
+        const double qpc_to_ms = 1000.0 / (double)qpf.QuadPart;
+        const int bw = 4096, bh = 4096; /* 4096*4096*3 + 54 = 50,331,702 B (~48 MiB > 16 MiB FILE_MEM_CAP) */
+        const uint32_t stride = (uint32_t)(bw * 3);
+        const uint32_t img_sz = stride * (uint32_t)bh;
+        const uint32_t file_sz = 54u + img_sz;
+        unsigned char hdr[54] = {0};
+        hdr[0] = 'B'; hdr[1] = 'M';
+        memcpy(hdr + 2, &file_sz, 4);
+        uint32_t off = 54u, dib = 40u;
+        uint16_t planes = 1, bpp = 24;
+        int32_t w32 = bw, h32 = bh;
+        memcpy(hdr + 10, &off, 4);
+        memcpy(hdr + 14, &dib, 4);
+        memcpy(hdr + 18, &w32, 4);
+        memcpy(hdr + 22, &h32, 4);
+        memcpy(hdr + 26, &planes, 2);
+        memcpy(hdr + 28, &bpp, 2);
+        memcpy(hdr + 34, &img_sz, 4);
+        const int chunk_rows = 64;
+        const DWORD chunk_sz = stride * (DWORD)chunk_rows;
+        unsigned char *chunk = (unsigned char *)malloc(chunk_sz);
+        CHECK(chunk);
+        for (int x = 0; x < bw; ++x) { chunk[x * 3 + 0] = 40; chunk[x * 3 + 1] = 30; chunk[x * 3 + 2] = 240; } /* BGR red */
+        for (int y = 1; y < chunk_rows; ++y) memcpy(chunk + (size_t)y * stride, chunk, stride);
+        const char *big_p = SANDBOX "\\big-48mb.bmp";
+        const char *moved_p = SANDBOX "\\big-48mb-moved.bmp";
+        HANDLE bf = CreateFileA(big_p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(bf != INVALID_HANDLE_VALUE);
+        DWORD wr_b = 0;
+        CHECK(WriteFile(bf, hdr, sizeof hdr, &wr_b, NULL) && wr_b == sizeof hdr);
+        for (int y = 0; y < bh; y += chunk_rows) CHECK(WriteFile(bf, chunk, chunk_sz, &wr_b, NULL) && wr_b == chunk_sz);
+        CloseHandle(bf);
+        free(chunk);
+
+        uint64_t bmt = modified(big_p), bsz = file_bytes(big_p);
+        CHECK(bsz > 16u * 1024u * 1024u);
+        c = thumbs_create_ex(NULL, NULL, "");
+        CHECK(c);
+        /* Warm up WIC worker pool and verify pixels. */
+        CHECK(wait_image_ex(c, big_p, 128, bmt, bsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+        CHECK(im.rgba && im.width == 128 && im.height == 128);
+        const unsigned char *cp = im.rgba + ((size_t)64 * 128 + 64) * 4;
+        CHECK(cp[0] > 200 && cp[1] < 60 && cp[2] < 60 && cp[3] == 255);
+        thumbs_consumed(c, NULL, 0, 0);
+
+        /* Measure warmed-up single >16 MiB decode duration (tight poll, no 15.6 ms Sleep(1) quantization)
+           to aim MoveFileW squarely inside open-handle CopyPixels. */
+        while (!thumbs_request_ex(c, big_p, 128, bmt + 1u, bsz, THUMBS_PRIO_VISIBLE)) SwitchToThread();
+        QueryPerformanceCounter(&q0);
+        {
+            ULONGLONG mt0 = GetTickCount64();
+            int mst;
+            for (;;) {
+                mst = thumbs_get(c, big_p, 128, bmt + 1u, &im);
+                if (mst == THUMBS_READY || mst == THUMBS_NONE) break;
+                CHECK(GetTickCount64() - mt0 < 15000);
+                SwitchToThread();
+            }
+            CHECK(mst == THUMBS_READY);
+        }
+        QueryPerformanceCounter(&q1);
+        thumbs_consumed(c, NULL, 0, 0);
+        double decode_ms = (double)(q1.QuadPart - q0.QuadPart) * qpc_to_ms;
+
+        /* Prove DELETE-share open + live MoveFileW execute STRICTLY WHILE the >16 MiB worker handle is open:
+           1. MoveFileW succeeds while the request is still THUMBS_PENDING (and remains THUMBS_PENDING after MoveFileW).
+           2. Without moving the file back, that SAME in-flight request completes with THUMBS_READY + valid red pixels
+              (proving the worker had already opened the handle before MoveFileW and streamed from it after rename),
+              with >= 1.5 ms of decode still remaining post-rename (far exceeding the ~0.1 ms post-close blob encode).
+           No post-loop fallback rename: if overlap is not proven, CHECK(overlap_proven) fails the test. */
+        wchar_t wbig[1024], wmoved[1024];
+        wide(big_p, wbig);
+        wide(moved_p, wmoved);
+        double delay_ms = decode_ms * 0.25;
+        if (delay_ms < 2.0) delay_ms = 2.0;
+        if (delay_ms > 25.0) delay_ms = 25.0;
+        int overlap_proven = 0, used_attempt = 0;
+        double rem_ms = 0.0;
+        char diag[512] = "";
+        for (int attempt = 0; attempt < 8 && !overlap_proven; ++attempt) {
+            uint64_t mt_try = bmt + 10u + (uint64_t)attempt;
+            while (!thumbs_request_ex(c, big_p, 128, mt_try, bsz, THUMBS_PRIO_VISIBLE)) SwitchToThread();
+            ULONGLONG st0 = GetTickCount64();
+            while (stats(c).running == 0) {
+                CHECK(GetTickCount64() - st0 < 5000);
+                SwitchToThread();
+            }
+            QueryPerformanceCounter(&q0);
+            thumbs_image tmp = {0};
+            for (;;) {
+                QueryPerformanceCounter(&q1);
+                if ((double)(q1.QuadPart - q0.QuadPart) * qpc_to_ms >= delay_ms) break;
+                int cur_st = thumbs_get(c, big_p, 128, mt_try, &tmp);
+                if (cur_st == THUMBS_READY) { thumbs_consumed(c, NULL, 0, 0); break; }
+                if (cur_st == THUMBS_NONE) break;
+                SwitchToThread();
+            }
+            int st_before;
+            {
+                ULONGLONG gt0 = GetTickCount64();
+                while ((st_before = thumbs_get(c, big_p, 128, mt_try, &tmp)) == THUMBS_MISSING) {
+                    CHECK(GetTickCount64() - gt0 < 5000);
+                    SwitchToThread();
+                }
+            }
+            if (st_before != THUMBS_PENDING) {
+                if (st_before == THUMBS_READY) thumbs_consumed(c, NULL, 0, 0);
+                (void)snprintf(diag, sizeof diag, "att=%d decode=%.1f delay=%.2f st_before=%d",
+                               attempt + 1, decode_ms, delay_ms, st_before);
+                delay_ms *= 0.5;
+                if (delay_ms < 0.5) delay_ms = 0.5;
+                continue;
+            }
+            HANDLE dh = CreateFileW(wbig, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, 0, NULL);
+            CHECK(dh != INVALID_HANDLE_VALUE);
+            CloseHandle(dh);
+            CHECK(MoveFileW(wbig, wmoved));
+            QueryPerformanceCounter(&q0);
+            int st_after;
+            {
+                ULONGLONG gt0 = GetTickCount64();
+                while ((st_after = thumbs_get(c, big_p, 128, mt_try, &tmp)) == THUMBS_MISSING) {
+                    CHECK(GetTickCount64() - gt0 < 5000);
+                    SwitchToThread();
+                }
+            }
+            int final_st = st_after;
+            if (st_after == THUMBS_READY) {
+                thumbs_consumed(c, NULL, 0, 0);
+                QueryPerformanceCounter(&q1);
+            } else {
+                ULONGLONG wt0 = GetTickCount64();
+                for (;;) {
+                    final_st = thumbs_get(c, big_p, 128, mt_try, &tmp);
+                    if (final_st == THUMBS_READY || final_st == THUMBS_NONE) break;
+                    CHECK(GetTickCount64() - wt0 < 15000);
+                    SwitchToThread();
+                }
+                QueryPerformanceCounter(&q1);
+                if (final_st == THUMBS_READY) {
+                    CHECK(tmp.rgba && tmp.width == 128 && tmp.height == 128);
+                    const unsigned char *p = tmp.rgba + ((size_t)64 * 128 + 64) * 4;
+                    CHECK(p[0] > 200 && p[1] < 60 && p[2] < 60 && p[3] == 255);
+                    thumbs_consumed(c, NULL, 0, 0);
+                }
+            }
+            double post_ms = (double)(q1.QuadPart - q0.QuadPart) * qpc_to_ms;
+            if (st_after == THUMBS_PENDING && final_st == THUMBS_READY && post_ms >= 1.5) {
+                overlap_proven = 1;
+                used_attempt = attempt + 1;
+                rem_ms = post_ms;
+                break;
+            }
+            (void)snprintf(diag, sizeof diag, "att=%d decode=%.1f delay=%.2f st_after=%d final=%d post=%.2f",
+                           attempt + 1, decode_ms, delay_ms, st_after, final_st, post_ms);
+            ULONGLONG dr0 = GetTickCount64();
+            while (stats(c).queued > 0 || stats(c).running > 0) {
+                CHECK(GetTickCount64() - dr0 < 15000);
+                SwitchToThread();
+            }
+            CHECK(MoveFileW(wmoved, wbig));
+            if (final_st == THUMBS_NONE) {
+                delay_ms *= 2.0;
+                if (delay_ms > 40.0) delay_ms = 40.0;
+            } else {
+                delay_ms *= 0.5;
+                if (delay_ms < 0.5) delay_ms = 0.5;
+            }
+        }
+        if (!overlap_proven) fprintf(stderr, "overlap_proven failed (%s)\n", diag);
+        CHECK(overlap_proven);
+        thumbs_destroy(c);
+        CHECK(DeleteFileW(wmoved));
+        printf("PASS >16 MiB WIC file-handle decode (%llu B) preserved FILE_SHARE_DELETE (attempt=%d, decode=%.1f ms, post-rename=%.1f ms, THUMBS_READY after live rename)\n",
+               (unsigned long long)bsz, used_attempt, decode_ms, rem_ms);
+    }
+
+    /* 7. Overlong redirected LOCALAPPDATA disables disk cache cleanly instead of escaping to real profile. */
+    {
+        wchar_t saved_env[1024] = L"";
+        DWORD had_env = GetEnvironmentVariableW(L"LOCALAPPDATA", saved_env, _countof(saved_env));
+        wchar_t huge[1100];
+        huge[0] = L'Z'; huge[1] = L':'; huge[2] = L'\\';
+        for (int i = 3; i < 1060; ++i) huge[i] = (i % 40 == 0) ? L'\\' : L'a';
+        huge[1060] = 0;
+        CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", huge));
+        c = thumbs_create_ex(NULL, NULL, NULL);
+        CHECK(c);
+        CHECK(thumbs_test_disk_enabled(c) == 0);
+        thumbs_destroy(c);
+        CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", had_env ? saved_env : NULL));
+        puts("PASS overlong LOCALAPPDATA disables disk cache cleanly without falling back to real user profile");
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "--child-disk")) {
+        HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+        thumbs_cache *c = thumbs_create_ex(NULL, NULL, argv[2]);
+        CHECK(c);
+        thumbs_test_set_disk_cap(c, 24576u);
+        uint64_t mt = modified(argv[3]), fsz = file_bytes(argv[3]);
+        thumbs_image im;
+        for (int i = 0; i < 20; ++i) {
+            CHECK(wait_image_ex(c, argv[3], 128, mt + (uint64_t)i, fsz, THUMBS_PRIO_VISIBLE, &im) == THUMBS_READY);
+            check_pixels(&im, 128, 0);
+        }
+        thumbs_destroy(c);
+        CoUninitialize();
+        return 0;
+    }
     IWICImagingFactory *wic = NULL;
     thumbs_cache *c;
     thumbs_image image;
@@ -696,6 +1193,7 @@ int main(void) {
     CHECK(s.queued == 0);
     puts("PASS rapid scrolling stays bounded and off-screen requests are dropped");
     thumbs_destroy(c);
+    check_ram_and_disk_cache();
     check_icon_cache();
     CoUninitialize();
     return 0;

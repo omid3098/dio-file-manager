@@ -71,6 +71,7 @@ void fsearch_end(void) {
 }
 
 static void begin(void) {
+    ui_band_cancel();
     stop_job();
     fs_list *l = calloc(1, sizeof *l);
     if (!l) return;
@@ -84,7 +85,7 @@ static void begin(void) {
     A.searching = true;
     A.vis_n = 0;
     if (A.sel && A.vis_cap) memset(A.sel, 0, (size_t)A.vis_cap * sizeof *A.sel);
-    A.sel_n = 0; A.sel_bytes = 0; A.cursor = A.anchor = -1;
+    app_clear_selection();
     A.reveal1 = 0;
     A.reset_scroll = true;
     memset(&st, 0, sizeof st);

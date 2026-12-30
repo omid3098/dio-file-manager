@@ -1573,8 +1573,12 @@ void ui_status_pill(void) {
     char buf[400] = "";
     bool loading = app_list_state() == FS_LOADING;
     if (A.sel_n == 1) {
-        int idx = -1;
-        for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) { idx = i; break; }
+        int idx = A.sel_only_idx;
+        if (idx < 0 || idx >= A.vis_n || !A.sel[idx]) {
+            idx = -1;
+            for (int i = 0; i < A.vis_n; i++) if (A.sel[i]) { idx = i; break; }
+            A.sel_only_idx = idx;
+        }
         if (idx >= 0) {
             const fs_entry *e = app_item(idx);
             char tail[64] = " selected";   /* the name gives way at whole characters, never these words */

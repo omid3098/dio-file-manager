@@ -739,6 +739,8 @@ void ui_list_scroll_to(const char *id, float y) {
 static struct {
     bool pending, dragging, taken;   /* taken: the box owns the press (from the start on the background, from the first 4 px on an item's blank part) */
     bool *saved;
+    int saved_n;
+    int prev_lo, prev_hi;
     cui_vec2 anchor, press;
     cui_rect box;
     cui_id owner;
@@ -972,6 +974,48 @@ void ui_overlay_set(void (*fn)(cui_ctx *, cui_rect, cui_vec2)) {
     ui->nodes[scroll].flags |= CUI_NF_PAINT_AFTER;
 }
 
+static int details_row_at(float y) {
+    int a = 0, z = A.vis_n;
+    while (a < z) {
+        int m = a + (z - a) / 2;
+        if (ui_list_row_y(m + 1) <= y) a = m + 1;
+        else z = m;
+    }
+    return a;
+}
+
+static void band_span(cui_rect b, int *lo_out, int *hi_out) {
+    int lo = 0, hi = A.vis_n;
+    if (A.zoom == Z_DETAILS) {
+        lo = details_row_at(b.y - 40.0f);
+        hi = details_row_at(b.y + b.h - 40.0f) + 1;
+    } else if (A.zoom == Z_LIST && A.column_rows > 0) {
+        lo = (int)floorf(b.x / 240.0f) * A.column_rows;
+        hi = ((int)floorf((b.x + b.w) / 240.0f) + 1) * A.column_rows;
+    } else if (A.cols > 0 && A.cell_h > 0) {
+        lo = (int)floorf(b.y / A.cell_h) * A.cols;
+        hi = ((int)floorf((b.y + b.h) / A.cell_h) + 1) * A.cols;
+        if (ui_grid_gliding()) {
+            lo = CUI_MIN(lo, A.first_row * A.cols);
+            hi = CUI_MAX(hi, A.last_row * A.cols);
+        }
+    }
+    lo = CUI_CLAMP(lo, 0, A.vis_n);
+    hi = CUI_CLAMP(hi, lo, A.vis_n);
+    *lo_out = lo; *hi_out = hi;
+}
+
+/* O(1) hit lookup in Grid/List, O(log N) in Details (avoiding O(N) scans across 90,000 items on click). */
+static int band_hit_at(cui_vec2 p, float width, cui_rect *out_rect) {
+    int lo = 0, hi = 0;
+    band_span((cui_rect){ p.x, p.y, 0, 0 }, &lo, &hi);
+    for (int i = lo; i < hi; i++) {
+        cui_rect ir = band_item(i, width);
+        if (rect_has(ir, p.x, p.y)) { *out_rect = ir; return i; }
+    }
+    return -1;
+}
+
 void ui_band_begin(void) {
     cui_ctx *ui = A.ui;
     int scroll = cui__current(ui);
@@ -990,24 +1034,19 @@ void ui_band_begin(void) {
         /* A press on an item's icon or name text is the item's own; a press on the rest of an item (a row's blank part, a cell's
          * padding) is an item press until the pointer moves, then it becomes the box (see below), so a click and a double click
          * there act as they always did. */
-        int hit = -1;
-        bool content = false;
-        for (int i = 0; i < A.vis_n; i++) {
-            cui_rect ir = band_item(i, view.w);
-            if (!rect_has(ir, p.x, p.y)) continue;
-            hit = i;
-            content = A.zoom == Z_DETAILS ? ui_list_content_at(i, ui->mx) : ui_grid_content_at(i, ir, p);
-            break;
-        }
+        cui_rect ir = { 0 };
+        int hit = band_hit_at(p, view.w, &ir);
+        bool content = hit >= 0 && (A.zoom == Z_DETAILS ? ui_list_content_at(hit, ui->mx) : ui_grid_content_at(hit, ir, p));
         /* Scrollbar and floating controls keep their own press, even over empty space. */
         bool bar = (A.zoom == Z_LIST && ui->my >= view.y + view.h - 12) ||
                    (A.zoom != Z_LIST && ui->mx >= view.x + view.w - 12);
         if (!content && !bar && !ui_sidebar_edge_held() && (!ui->hot_layer) && (hit >= 0 || !ui->active || ui->hot == n->id || A.zoom == Z_DETAILS)) {
             ui_band_cancel();
-            band.saved = calloc((size_t)A.vis_n, sizeof *band.saved);
+            band.saved_n = A.vis_n;
+            band.saved = calloc((size_t)(A.vis_n > 0 ? A.vis_n : 1), sizeof *band.saved);
             if (!band.saved) return;
             bool add = (ui->mods & (CUI_MOD_CTRL | CUI_MOD_SHIFT)) != 0;
-            if (add) memcpy(band.saved, A.sel, (size_t)A.vis_n * sizeof *A.sel);
+            if (add && A.vis_n > 0) memcpy(band.saved, A.sel, (size_t)A.vis_n * sizeof *A.sel);
             band.pending = true; band.anchor = p; band.press = (cui_vec2){ui->mx, ui->my};
             band.owner = n->id ^ 0xBA4Du;
             if (hit < 0) { if (!add) app_clear_selection(); band.taken = true; ui->active = band.owner; ui->focus = 0; A.last_click_idx = -1; }
@@ -1024,10 +1063,22 @@ void ui_band_begin(void) {
         p.x = clampf(ui->mx, clip.x, clip.x + clip.w) - view.x + n->scroll_x;
         p.y = clampf(ui->my, clip.y, clip.y + clip.h) - view.y + n->scroll_y;
         band.box = (cui_rect){ CUI_MIN(p.x, band.anchor.x), CUI_MIN(p.y, band.anchor.y), fabsf(p.x-band.anchor.x), fabsf(p.y-band.anchor.y) };
-        for (int i = 0; i < A.vis_n; i++) {
-            cui_rect r = band_item(i, view.w), b = band.box;
-            A.sel[i] = band.saved[i] || (b.x <= r.x+r.w && b.x+b.w >= r.x && b.y <= r.y+r.h && b.y+b.h >= r.y);
+        int lo = 0, hi = 0;
+        band_span(band.box, &lo, &hi);
+        int u0 = band.prev_hi > band.prev_lo ? CUI_MIN(lo, band.prev_lo) : lo;
+        int u1 = band.prev_hi > band.prev_lo ? CUI_MAX(hi, band.prev_hi) : hi;
+        if (u1 > A.vis_n) u1 = A.vis_n;
+        cui_rect b = band.box;
+        for (int i = u0; i < u1; i++) {
+            bool hit = false;
+            if (i >= lo && i < hi) {
+                cui_rect r = band_item(i, view.w);
+                hit = (b.x <= r.x + r.w && b.x + b.w >= r.x && b.y <= r.y + r.h && b.y + b.h >= r.y);
+            }
+            bool was = i < band.saved_n ? band.saved[i] : false;
+            app_sel_set(i, was || hit);
         }
+        band.prev_lo = lo; band.prev_hi = hi;
         if (ui->mdown[0]) {
             cui_scroll_state *st = cui_state(ui, n->id, sizeof *st);
             float edge = A.zoom == Z_LIST ? ui->mx : ui->my;

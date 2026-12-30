@@ -3,36 +3,49 @@
 /* One UI thread owns this cache. Each frame: request every visible UTF-8 path,
    get ready images and upload them immediately, then drop_unrequested(). Pass
    the listing's FILETIME as mtime; size is the longest edge, 1..1024 pixels.
-   Frame calls never wait for the worker or touch disk. A false return means
+   Frame calls never wait for workers or touch disk. A false return means
    busy/full/invalid: retry next frame. get returns MISSING until accepted.
    Pixels are borrowed, top-down straight RGBA, valid until the next request,
-   drop_unrequested or destroy. Windows' installed handlers supply video/PDF.
-   Destroy joins the worker and may wait for an active Shell extraction. */
+   consumed, drop_unrequested or destroy. Multi-threaded WIC decodes images;
+   Windows' installed Shell handlers supply video/PDF and fallback codecs. */
 #include <stddef.h>
 #include <stdint.h>
 
 #define THUMBS_MEMORY_CAP ((size_t)64 * 1024 * 1024)
-#define THUMBS_QUEUE_CAP 32
+#define THUMBS_QUEUE_CAP 512
+
+enum {
+    THUMBS_PRIO_OVERSCAN  = 0,
+    THUMBS_PRIO_LOOKAHEAD = 1,
+    THUMBS_PRIO_VISIBLE   = 2,
+};
 
 typedef struct thumbs_cache thumbs_cache;
 typedef struct thumbs_image {
     const unsigned char *rgba;
     int width, height;
+    uint8_t source; /* 0 = cold decode, 1 = compressed RAM re-inflate, 2 = persistent disk cache */
 } thumbs_image;
 typedef enum thumbs_result {
     THUMBS_MISSING, THUMBS_PENDING, THUMBS_NONE, THUMBS_READY
 } thumbs_result;
 typedef struct thumbs_stats {
-    size_t bytes; /* Owned metadata, paths and pixels, including worker reservations.
+    size_t bytes; /* Owned metadata, paths, compressed blobs and pixels, including reservations.
                     Excludes Windows/COM's temporary bitmap and handler memory. */
-    unsigned cached, queued, running;
+    unsigned cached, queued, running, workers;
 } thumbs_stats;
 
 thumbs_cache *thumbs_create(void);
+/* disk_dir: NULL uses %LOCALAPPDATA%\dio-file-manager\thumbcache, "" disables disk cache. */
+thumbs_cache *thumbs_create_ex(void (*notify)(void *ctx), void *ctx, const char *disk_dir);
 void thumbs_destroy(thumbs_cache *cache);
 int thumbs_request(thumbs_cache *cache, const char *path, int size, uint64_t mtime);
+int thumbs_request_ex(thumbs_cache *cache, const char *path, int size, uint64_t mtime,
+                      uint64_t file_size, int priority);
 thumbs_result thumbs_get(thumbs_cache *cache, const char *path, int size,
                          uint64_t mtime, thumbs_image *out);
+/* Release borrowed pixels after upload (or pass path=NULL to only unpin without freeing RGBA). */
+void thumbs_consumed(thumbs_cache *cache, const char *path, int size, uint64_t mtime);
 int thumbs_drop_unrequested(thumbs_cache *cache);
 int thumbs_get_stats(thumbs_cache *cache, thumbs_stats *out);
 

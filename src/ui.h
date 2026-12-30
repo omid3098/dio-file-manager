@@ -44,10 +44,11 @@ typedef struct app_t {
     int skel_frames;                 /* test state: frames that drew them, so a check sees a fast folder draw none */
     int *vis;                        /* indices into list->items after the filters */
     bool *sel;                       /* parallel to vis */
-    int vis_n, vis_cap, sel_n;
+    int vis_n, vis_cap, sel_n, sel_only_idx;
     int cursor, anchor;              /* vis indices, -1 for none */
     uint64_t sel_bytes;              /* file sizes plus the folder sizes known so far */
     bool sel_pending;                /* a selected folder's size is still being measured */
+    bool sel_dirty;                  /* selection changed since app_count_selection() last ran */
 
     /* view settings */
     int view, zoom, last_icon;       /* zoom: the stop the continuous value rounds to (mode and layout style); view keeps the header shortcuts */
@@ -109,6 +110,7 @@ void app_open_vis(int vis_index);
 const fs_entry *app_item(int vis_index);
 const char *app_item_name(int vis_index);
 void app_select_only(int vis_index);
+void app_sel_set(int vis_index, bool on);
 void app_select_range(int from, int to);
 void app_select_all(void);
 void app_clear_selection(void);
@@ -351,6 +353,7 @@ void ui_growth_test_log(const char *path);
 
 /* ui_thumbs.c */
 #define WM_APP_ICON_READY (WM_APP + 23)
+#define WM_DFM_THUMBS     (WM_APP + 30)
 typedef struct ui_thumb { cui_texture tex; int w, h; } ui_thumb;
 typedef enum ui_art_kind {
     UI_ART_DRAWN = 0,   /* Draw Dio built-in file icon (ui_draw_file / ui_kind_icon) */
@@ -370,10 +373,14 @@ bool ui_thumb_lookup(const char *path, uint64_t mtime, int px, ui_thumb *out);
 void ui_thumb_end(void);
 bool ui_warm_thumb(const char *path, uint64_t stamp, ui_art *out);
 void ui_file_icons_set_notify(void (*notify)(void *ctx), void *ctx);
+void ui_thumbs_set_notify(void (*notify)(void *ctx), void *ctx);
 void ui_file_icons_invalidate(void);
 void ui_file_icons_shutdown(void);
 void ui_preview_icon(int vis_index, ui_art *out);
 ui_art_kind ui_file_art_lookup(int vis_index, float logical_px, bool allow_thumbnail, ui_art *out);
+ui_art_kind ui_file_art_lookup_prio(int vis_index, float logical_px, bool allow_thumbnail, int priority, ui_art *out);
+void ui_thumb_prefetch(int vis_index, float logical_px, int priority);
+void ui_thumbs_snapshot(FILE *f);
 void ui_draw_art_fit(cui_ctx *ui, const ui_art *art, float cx, float cy, float fit, float rad, float alpha, bool shadow);
 
 /* Lightweight preview occupies the whole client area. */
@@ -499,6 +506,7 @@ int sizes_cell(const fs_entry *e, const char *name, char *buf, size_t cap);   /*
 void sizes_selection(uint64_t *bytes, bool *pending);         /* the selected folders' total */
 bool sizes_settled(void);
 int sizes_open(void);
+unsigned sizes_version(void);
 void app_resort_keep(void);                                   /* main.c: sort again, keeping the selection and the scroll anchored */
 
 /* ui_tree.c: the disk tree (the open folder as a treemap) */
