@@ -335,18 +335,17 @@ def window(label, stop, theme='dark', size='1080x720'):
         app.close()
 
 
-def settled(app, reference):
+def settled(app, expected):
     t = time.monotonic()
     def ready():
         state, image = screenshot(app)
         if not state['file_icons'] or not state['icon_wakes']:
             return False
         stop = state['zoom']
-        # A failed video thumbnail hands off to the Shell icon worker after the
-        # photo and archive can already be visible. Wait for that handoff too.
+        # Per-file icons and Shell fallbacks finish independently. Wait for every
+        # icon the caller will compare, even if the archive and video are ready.
         return (stop == 0 or near(center_rgb(state, image, PHOTO), PHOTO_RGB)) and all(
-            icon_match(state, image, name, *fitted_icon(reference[name], stop)) >= .8
-            for name in (ZIP, 'Clip.mkv'))
+            icon_match(state, image, name, *art) >= .8 for name, art in expected.items())
     app.until('Shell art and photo did not finish loading', ready, 5)
     state, image = screenshot(app)
     assert state['icon_wakes'] > 0
@@ -435,9 +434,10 @@ def check_large_list(ext):
         app.close()
 
 
-def check_two_windows(app, reference):
+def check_two_windows(app, reference, expected):
+    # Both List and Details use the same 16 px Shell art.
     with window('peer-details', 0) as peer:
-        settled(peer, reference)
+        settled(peer, expected)
         main_menu(app)
         toggle(app, False, overlap=True)
         off, image = screenshot(app)
@@ -450,7 +450,7 @@ def check_two_windows(app, reference):
         main_menu(peer)
         toggle(peer, True)
         app.until('First window did not turn App Icons on', lambda: app.state()['file_icons'])
-        settled(app, reference)
+        settled(app, expected)
     print('Passed two-window toggle sync in both directions and List thumbnails with icons off', flush=True)
 
 
@@ -474,14 +474,18 @@ def inside():
     for stop, theme in states:
         label = f'{names[stop]}-{theme}'
         with window(label, stop, theme) as app:
-            state, image = settled(app, ref)
             px = EDGE[stop]
             fit = px if stop < 2 else .88 * px
             associated = (ZIP, 'Backup.rar', 'Clip.mkv', LINK, HIGH)
+            expected = {}
             for name in (*associated, LOW, BLUE, *((LEGACY,) if stop >= 2 else ())):
-                icon, edge = fitted_icon(ref[name], stop, bare_link if name == LINK else None,
-                                         32 if name in (LOW, LEGACY) else 256)
-                check_icon(state, image, name, icon, edge)
+                expected[name] = fitted_icon(ref[name], stop, bare_link if name == LINK else None,
+                                             32 if name in (LOW, LEGACY) else 256)
+            if stop >= 2:
+                expected[HIDDEN] = (*fitted_icon(ref[HIDDEN], stop), .38)
+            state, image = settled(app, expected)
+            for name, art in expected.items():
+                check_icon(state, image, name, *art)
             if stop < 2:
                 # The overlay must be in the actual pixels, even though its target is absent.
                 no_arrow = bare_link[16]
@@ -489,7 +493,6 @@ def inside():
                 assert icon_match(state, image, LINK, ref[LINK][16], 16) > icon_match(state, image, LINK, no_arrow, 16)
             else:
                 assert near(center_rgb(state, image, PHOTO), PHOTO_RGB)
-                check_icon(state, image, HIDDEN, *fitted_icon(ref[HIDDEN], stop), opacity=.38)
             if stop == 5:
                 check_icon(state, image, HIGH, ref[HIGH][256], fit)
                 cx, cy = icon_center(state, LEGACY)
@@ -501,11 +504,11 @@ def inside():
                 wakes = app.state()['icon_wakes']
                 app.key(0x74)  # F5
                 app.until('F5 did not request fresh app icons', lambda: app.state()['icon_wakes'] > wakes)
-                settled(app, ref)
+                settled(app, expected)
                 wakes = app.state()['icon_wakes']
                 app.msg(0x8000 + 25)  # Ask the app to emit the real Shell event on the private desktop.
                 app.until('Windows association change did not request fresh icons', lambda: app.state()['icon_wakes'] > wakes)
-                settled(app, ref)
+                settled(app, expected)
                 folder = center_rgb(state, image, 'Projects')
                 unknown = center_rgb(state, image, UNKNOWN)
                 app.click(*icon_center(state, ZIP))
@@ -528,7 +531,7 @@ def inside():
                     assert app.state()['selection'] == [ZIP]
                 capture(app, label + '-on')
                 if stop == 1:
-                    check_two_windows(app, ref)
+                    check_two_windows(app, ref, expected)
         if stop == 3 and theme == 'dark':
             with window('restart-off', stop) as app:
                 off, image = screenshot(app)
@@ -536,7 +539,7 @@ def inside():
                 assert icon_match(off, image, LINK, *fitted_icon(ref[LINK], stop, bare_link)) < .5
                 main_menu(app)
                 toggle(app, True)
-                settled(app, ref)
+                settled(app, expected)
     with window('narrow', 3, size='360x280') as app:
         main_menu(app, narrow=True)
         capture(app, 'narrow-360x280-menu-dark', (360, 280))

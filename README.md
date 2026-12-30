@@ -23,6 +23,7 @@ The window follows the Windows light or dark setting.
 
 - **Fast Preview Mode (Space or right-click Preview):** full-window preview with `Left`/`Right` navigation across items and instant dismissal (`Esc`). Supports images (EXIF orientation, transparency checkerboard, zoom/pan, animated GIF and WebP with adjacent prefetch), multi-page PDFs with Persian/RTL rendering and zoom, vector SVGs with XML source toggle (`V`), direct video and audio playback with scrub bar and metadata in a disposable isolated helper process, fast text/code preview (bounded 256 KB read with Persian/RTL), ZIP archive listings without extraction, folder and shortcut summary cards, Trash preview with Restore, and Delete with Undo without locking files.
 - Grid view with four icon sizes and a list view (Name, Size, Modified, Type), joined by one continuous zoom slider, with per-folder view and sort persistence (inherited by subfolders, with Set as Default and Reset).
+- In Grid, List, Details and Disk Tree, normal files and folders keep their usual appearance, hidden items look dimmer and system items carry a shield. Recent, Starred and Trash keep the same cues and always show all three groups. The main menu remembers **Show Hidden Files** (Ctrl+H) and **Show System Files** separately.
 - Folder sizes in the list view, measured on background threads so the window never waits.
 - A disk tree (Ctrl+3, or the third toggle in the view menu): the open folder as a treemap, where each file or folder is a rectangle as big as its share, with the biggest folders opened one level down. Use it to see what fills a drive.
 - A sidebar with Recent, Just Made, Starred, Trash, your folders and your drives, each drive with a bar showing how full it is. Add or remove any row. Right-click a drive here or in Other Locations to open it, open a terminal, copy its path, see Windows options and properties, or eject a removable drive.
@@ -30,7 +31,8 @@ The window follows the Windows light or dark setting.
 - Just Made: tracks files created on your fixed drives over the last 24 hours, grouped by folder with file count and total size, with one-key Move to Trash and Undo.
 - Copy, move, rename, new folder and Move to Trash with Undo, on worker threads, with a progress ring and a dialog for name conflicts (Replace, Keep Both, Skip).
 - Compare two pictures: select two images and choose Compare Pictures to wipe between A and B with a split handle, hold Space to flip, or blink every half second.
-- Windows app file icons (default on, with a Show App Icons toggle in the main menu), real thumbnails for images, videos and PDFs, and full Persian right-to-left text shaping and editing.
+- Fast thumbnails in folders with 90,000+ images. Dio decodes visible images first across multiple cores using Windows Imaging Component (WIC), with Windows Shell fallback for videos, PDFs and render formats. It keeps compressed thumbnails in RAM and automatically limits the disk cache in `%LOCALAPPDATA%\dio-file-manager\thumbcache` to 512 MiB.
+- Windows app file icons (default on, with a Show App Icons toggle in the main menu) and full Persian right-to-left text shaping and editing.
 - Windows shell context menu (`More Options` or `Shift+Right-click`) with cascading submenus (such as 7-Zip and Send to) running in an isolated helper process.
 - Fast entrance animations across menus, popovers, dialogs, the narrow sidebar sheet and search, following Windows' reduced-motion setting with zero idle redraws.
 - Drag files out to other programs and drop files in.
@@ -38,7 +40,7 @@ The window follows the Windows light or dark setting.
 - Search inside a folder and everything below it; queries still match when typed on the wrong keyboard layout between English and Persian.
 - Right-click a folder or the folder background for Open in Terminal. Other actions include Open With, Properties, Copy Path, and Open File Location for shortcuts.
 - The folder you are looking at updates by itself when files are added, renamed or removed.
-- Back and forward with Alt+Left and Alt+Right or the mouse buttons. In a folder, press Ctrl+L and enter a path, or type `cmd` for Command Prompt or `pws` for PowerShell in that folder.
+- Back and forward with Alt+Left and Alt+Right or the mouse buttons. Press Ctrl+L in any view to enter a path, including quoted paths, Windows variables such as `%Temp%` and `%AppData%`, and places such as `shell:Downloads`. A file path opens its folder and selects the file. In a folder, type `cmd` for Command Prompt or `pws` for PowerShell there.
 - Built-in verified GitHub release updates with rollback, plus local privacy-safe crash reports.
 - Optional: use it as the program Windows opens folders with, Win+E included. It can be switched off again and restores the previous setting exactly.
 
@@ -117,7 +119,7 @@ If Win+E still fails after an interrupted setup, turn off Default File Manager, 
 1. Turn off **Use as Default File Manager**. If turning it off reports an error, run the `--default-fm off` command above before removing the app.
 2. Close Dio File Manager. If you manually replaced the executable just before turning off the default, sign out and back in so that executable can finish cleanup. Delete the installed folder `%LOCALAPPDATA%\Programs\Dio File Manager` and the **Dio File Manager** shortcut in your Start menu's Programs folder (`shell:Programs`). For a manual install, delete the executable from the folder you chose.
 3. If Dio still handles Win+E, it opens Explorer until Explorer restarts. If you sign out first, cleanup runs at your next sign-in.
-4. To remove your saved settings and history too, delete `%APPDATA%\dio-file-manager`.
+4. To remove your saved settings and history too, delete `%APPDATA%\dio-file-manager`. To clear the thumbnail cache, delete `%LOCALAPPDATA%\dio-file-manager\thumbcache`.
 
 ### Command line
 
